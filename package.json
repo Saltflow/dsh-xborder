@@ -1,0 +1,51 @@
+{
+  "name": "dsh-xborder",
+  "version": "1.1.0",
+  "type": "module",
+  "description": "跨市场投研：输入公司代码，自动比较同行并计算 5%/7%/9% hurdle 买入价。",
+  "icon": "./icon.svg",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "PUBLISHING.md",
+    "engine/xborder/**/*.py",
+    "engine/data/manual/*.csv",
+    "engine/requirements.txt",
+    "engine/README.md"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Saltflow/dsh-xborder.git"
+  },
+  "homepage": "https://github.com/Saltflow/dsh-xborder#readme",
+  "bugs": "https://github.com/Saltflow/dsh-xborder/issues",
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "scripts": {
+    "pack": "node -e \"require('node:fs').mkdirSync('dist', {recursive: true})\" && npm pack --pack-destination dist",
+    "pack:dry": "npm pack --dry-run"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

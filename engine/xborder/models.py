@@ -1,0 +1,369 @@
+"""Core data model for the cross-market research plugin.
+
+All monetary values are stored in the company's *financial reporting*
+currency.  Market prices are stored in the price currency and, where it
+differs, also converted into the financial currency with the historical FX
+rate for the same date.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date
+from typing import Any, Iterable
+
+
+@dataclass(frozen=True)
+class Company:
+    """Static metadata for one listed security."""
+
+    key: str
+    name: str
+    name_en: str
+    market: str
+    exchange: str
+    sector: str
+    subsector: str
+    financial_currency: str
+    price_currency: str
+    fiscal_year_end: str
+    yahoo: str
+    description: str
+    business_tags: tuple[str, ...] = ()
+    eastmoney: str | None = None
+    sec_ticker: str | None = None
+    stockanalysis: str | None = None
+    dual_listing: str | None = None
+    scale_hint_usd_bn: float | None = None
+
+    @property
+    def is_financial(self) -> bool:
+        return self.sector == "financial"
+
+
+@dataclass
+class FiscalYear:
+    """One fiscal year of reported / normalized fundamentals."""
+
+    year: int
+    period_end: date
+    currency: str
+    revenue: float | None = None
+    net_income: float | None = None
+    eps: float | None = None
+    bvps: float | None = None
+    equity: float | None = None
+    shares: float | None = None
+    cfo: float | None = None
+    capex: float | None = None
+    fcf: float | None = None
+    cash: float | None = None
+    debt: float | None = None
+    dps: float | None = None
+    dividends_paid: float | None = None
+    buybacks: float | None = None
+    roe: float | None = None
+    net_margin: float | None = None
+    gross_margin: float | None = None
+    payout: float | None = None
+    fcf_conversion: float | None = None
+    filing_date: date | None = None
+    sources: dict[str, str] = field(default_factory=dict)
+    flags: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.fcf is None and self.cfo is not None and self.capex is not None:
+            self.fcf = self.cfo - abs(self.capex)
+        if self.net_margin is None and self.revenue and self.net_income is not None:
+            self.net_margin = self.net_income / self.revenue
+        if self.roe is None and self.equity and self.net_income is not None:
+            self.roe = self.net_income / self.equity
+        if self.bvps is None and self.equity and self.shares:
+            self.bvps = self.equity / self.shares
+        if self.eps is None and self.net_income is not None and self.shares:
+            self.eps = self.net_income / self.shares
+        if self.payout is None and self.dps is not None and self.eps:
+            self.payout = self.dps / self.eps
+        if (
+            self.fcf_conversion is None
+            and self.fcf is not None
+            and self.net_income not in (None, 0)
+        ):
+            self.fcf_conversion = self.fcf / self.net_income
+
+    @property
+    def label(self) -> str:
+        return f"FY{self.year}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "year": self.year,
+            "period_end": self.period_end.isoformat(),
+            "currency": self.currency,
+            "revenue": self.revenue,
+            "net_income": self.net_income,
+            "eps": self.eps,
+            "bvps": self.bvps,
+            "equity": self.equity,
+            "shares": self.shares,
+            "cfo": self.cfo,
+            "capex": self.capex,
+            "fcf": self.fcf,
+            "cash": self.cash,
+            "debt": self.debt,
+            "dps": self.dps,
+            "dividends_paid": self.dividends_paid,
+            "buybacks": self.buybacks,
+            "roe": self.roe,
+            "net_margin": self.net_margin,
+            "gross_margin": self.gross_margin,
+            "payout": self.payout,
+            "fcf_conversion": self.fcf_conversion,
+            "filing_date": self.filing_date.isoformat() if self.filing_date else None,
+            "sources": dict(self.sources),
+            "flags": list(self.flags),
+        }
+
+
+@dataclass
+class MarketYear:
+    """Year-end market observation for one fiscal year."""
+
+    year: int
+    period_end: date
+    price: float
+    price_currency: str
+    price_fin: float
+    financial_currency: str
+    fx: float
+    pe: float | None = None
+    pb: float | None = None
+    dividend_yield: float | None = None
+    adj_close: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "year": self.year,
+            "period_end": self.period_end.isoformat(),
+            "price": self.price,
+            "price_currency": self.price_currency,
+            "price_fin": self.price_fin,
+            "financial_currency": self.financial_currency,
+            "fx": self.fx,
+            "pe": self.pe,
+            "pb": self.pb,
+            "dividend_yield": self.dividend_yield,
+            "adj_close": self.adj_close,
+        }
+
+
+@dataclass
+class CompanyHistory:
+    """Seven-year fundamental and market history for one company."""
+
+    company: Company
+    years: list[FiscalYear]
+    market: dict[int, MarketYear]
+    current_price: float
+    current_price_date: date
+    current_price_fin: float
+    fx_current: float
+    current_shares: float | None = None
+    ttm_revenue: float | None = None
+    ttm_net_income: float | None = None
+    adjusted_close: dict[date, float] = field(default_factory=dict)
+    source_notes: dict[str, str] = field(default_factory=dict)
+    flags: list[str] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.years.sort(key=lambda y: y.period_end)
+        if len(self.years) > 7:
+            self.years = self.years[-7:]
+
+    @property
+    def latest(self) -> FiscalYear:
+        return self.years[-1]
+
+    @property
+    def first(self) -> FiscalYear:
+        return self.years[0]
+
+    def series(self, field_name: str) -> list[float]:
+        values: list[float] = []
+        for year in self.years:
+            value = getattr(year, field_name)
+            if value is not None:
+                values.append(float(value))
+        return values
+
+    def cagr(self, field_name: str) -> float | None:
+        """CAGR across the available observations (N points -> N-1 periods)."""
+        pairs = [
+            (year.period_end, float(getattr(year, field_name)))
+            for year in self.years
+            if getattr(year, field_name) is not None
+        ]
+        if len(pairs) < 2:
+            return None
+        first, last = pairs[0], pairs[-1]
+        if first[1] <= 0 or last[1] <= 0:
+            return None
+        periods = (last[0] - first[0]).days / 365.25
+        if periods <= 0:
+            return None
+        return (last[1] / first[1]) ** (1.0 / periods) - 1.0
+
+    def average(self, field_name: str) -> float | None:
+        values = self.series(field_name)
+        return sum(values) / len(values) if values else None
+
+    def median(self, field_name: str) -> float | None:
+        values = sorted(self.series(field_name))
+        if not values:
+            return None
+        mid = len(values) // 2
+        if len(values) % 2:
+            return values[mid]
+        return (values[mid - 1] + values[mid]) / 2.0
+
+    @property
+    def tsr(self) -> float | None:
+        """Annualized total return from the first to the last fiscal year-end."""
+        points = [
+            (year.period_end, self.market[year.year].adj_close)
+            for year in self.years
+            if year.year in self.market and self.market[year.year].adj_close
+        ]
+        if len(points) < 2:
+            return None
+        start, end = points[0], points[-1]
+        periods = (end[0] - start[0]).days / 365.25
+        if periods <= 0 or start[1] <= 0:
+            return None
+        return (end[1] / start[1]) ** (1.0 / periods) - 1.0
+
+    @property
+    def price_return(self) -> float | None:
+        points = [
+            (year.period_end, self.market[year.year].price)
+            for year in self.years
+            if year.year in self.market
+        ]
+        if len(points) < 2:
+            return None
+        start, end = points[0], points[-1]
+        periods = (end[0] - start[0]).days / 365.25
+        if periods <= 0 or start[1] <= 0:
+            return None
+        return (end[1] / start[1]) ** (1.0 / periods) - 1.0
+
+    @property
+    def market_cap_fin(self) -> float | None:
+        shares = self.current_shares or self.latest.shares
+        if shares:
+            return shares * self.current_price_fin
+        return None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "company": self.company.key,
+            "name": self.company.name,
+            "current_price": self.current_price,
+            "current_price_date": self.current_price_date.isoformat(),
+            "current_price_fin": self.current_price_fin,
+            "current_shares": self.current_shares,
+            "ttm_revenue": self.ttm_revenue,
+            "ttm_net_income": self.ttm_net_income,
+            "price_currency": self.company.price_currency,
+            "financial_currency": self.company.financial_currency,
+            "fx_current": self.fx_current,
+            "years": [year.to_dict() for year in self.years],
+            "market": [self.market[y.year].to_dict() for y in self.years if y.year in self.market],
+            "tsr": self.tsr,
+            "source_notes": dict(self.source_notes),
+            "flags": list(self.flags),
+        }
+
+
+@dataclass
+class Assumptions:
+    """Base-case drivers plus low/high scenario values."""
+
+    sector: str
+    base: dict[str, float]
+    low: dict[str, float]
+    high: dict[str, float]
+    rationale: dict[str, str] = field(default_factory=dict)
+    fixed: dict[str, float] = field(default_factory=dict)
+
+    def scenario(self, name: str) -> dict[str, float]:
+        if name == "base":
+            return dict(self.base)
+        if name == "low":
+            return dict(self.low)
+        if name == "high":
+            return dict(self.high)
+        raise ValueError(f"unknown scenario: {name}")
+
+
+@dataclass
+class ProjectionYear:
+    year: int
+    revenue: float | None
+    net_income: float | None
+    eps: float | None
+    dps: float | None
+    bvps: float | None
+    fcf: float | None
+    shares: float | None
+    equity: float | None
+
+
+@dataclass
+class Projection:
+    scenario: str
+    label: str
+    years: list[ProjectionYear]
+    terminal_value: float
+    terminal_multiple: float
+    terminal_basis: str
+    assumptions: dict[str, float]
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ValuationResult:
+    scenario: str
+    label: str
+    projection: Projection
+    hurdle_prices: dict[float, float]
+    current_irr: float | None
+    current_price: float
+    current_price_fin: float
+    implied_growth: float | None
+    implied_exit_multiple: float | None
+    implied_roe: float | None
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass
+class ReportBundle:
+    target: CompanyHistory
+    peers: list[CompanyHistory]
+    assumptions: Assumptions
+    valuations: dict[str, ValuationResult]
+    selection_notes: list[str]
+    generated_at: date
+    data_notes: list[str]
+    risks: list[str]
+    model_failure: list[str]
+    dual_listing: dict[str, object] | None = None
+    sensitivity: list[dict[str, object]] = field(default_factory=list)
+    heatmap: dict[str, object] | None = None
+
+
+def cagr_from_values(values: Iterable[float], periods: int) -> float | None:
+    values = list(values)
+    if len(values) < 2 or periods <= 0 or values[0] <= 0 or values[-1] <= 0:
+        return None
+    return (values[-1] / values[0]) ** (1.0 / periods) - 1.0

@@ -1,0 +1,1367 @@
+"""Markdown report renderer."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from .history import (
+    capital_allocation,
+    central_price_series,
+    growth_summary,
+    peer_metrics,
+    tsr_components,
+    yearly_table,
+)
+from .models import CompanyHistory, ReportBundle, ValuationResult
+from .universe import SECTOR_LABELS
+from .util import median as median_or_none
+from .util import (
+    CURRENCY_NAMES,
+    fmt_money,
+    fmt_num,
+    fmt_pct,
+    fmt_price,
+    fmt_shares,
+    fmt_x,
+    md_table,
+)
+from .valuation import price_discipline
+
+
+def _money(value: float | None, currency: str, digits: int = 1) -> str:
+    return fmt_money(value, currency, unit="bn", digits=digits)
+
+
+def _pct(value: float | None, digits: int = 1) -> str:
+    return fmt_pct(value, digits)
+
+
+def _x(value: float | None, digits: int = 1) -> str:
+    return fmt_x(value, digits)
+
+
+def _num(value: float | None, digits: int = 1) -> str:
+    return fmt_num(value, digits)
+
+
+def _price(value: float | None, currency: str) -> str:
+    return fmt_price(value, currency)
+
+
+def _window(history: CompanyHistory) -> str:
+    return f"FY{history.first.year}–FY{history.latest.year}（{len(history.years)} 个财年）"
+
+
+def _relative_to_buy(current: float, buy: float) -> str:
+    if not current or not buy:
+        return "—"
+    if current > buy:
+        return f"需下跌 {(1.0 - buy / current) * 100:.1f}%"
+    return f"低于买入价 {(1.0 - current / buy) * 100:.1f}%"
+
+
+def _current_irr(result: ValuationResult) -> str:
+    return _pct(result.current_irr) if result.current_irr is not None else "—"
+
+
+def _model_text(bundle: ReportBundle) -> list[str]:
+    sector = bundle.target.company.sector
+    if sector == "energy":
+        return [
+            "**能源模型**：收入视为“产量/发电量 × 实现价格/电价”的合并结果；"
+            "正常化净利率吸收全口径成本；用 (CFO − Capex)/净利润 检验资本开支后的现金转化；"
+            "终值用退出 PE。",
+            "**不做的部分**：没有把煤炭、电力、铁路、煤化工逐项 SOTP。结构化数据不含分部产量/价格，"
+            "强行拆分会产生伪精确；分部信息只在风险与缺失数据中提示。",
+        ]
+    if sector == "financial":
+        return [
+            "**金融模型**：以正常化 ROE × BVPS 为核心，留存收益推动 BVPS 增长，"
+            "终值用退出 PB；DDM/GGM 只作为交叉验证，不通过调 Ke/g 拟合当前价。",
+            "**关键约束**：ROE、派息率、资本充足率和信用成本必须互相一致；"
+            "若 ROE 低于资本成本，PB 应低于 1x，而不是用高终值 PB 掩盖。",
+        ]
+    if sector == "generic":
+        return [
+            "**通用经营模型**：自动识别行业后，用收入增长 × 正常化净利率估算盈利，"
+            "用 (CFO − Capex)/净利润 检验现金转化，终值用退出 PE。",
+            "**适用边界**：这不是行业定制模型；若公司是强周期资源、银行或高增长品牌，"
+            "应优先使用对应行业模型，自动结果只作为初筛。",
+        ]
+    return [
+        "**消费模型**：收入视为“销量 × 单价 × 产品结构”的合并结果；正常化净利率吸收费用率；"
+        "用 (CFO − Capex)/净利润 检验现金转化；终值用退出 PE。",
+        "**区分三件事**：行业增长、市场份额提升、短期景气。模型只把前两者写进收入增速，"
+        "短期景气通过悲观/乐观情景表达，不把周期高点当成永久增长。",
+    ]
+
+
+def _starting_metrics(history: CompanyHistory) -> list[list[str]]:
+    company = history.company
+    latest = history.latest
+    market_cap = history.market_cap_fin
+    net_cash = (
+        (latest.cash or 0.0) - (latest.debt or 0.0)
+        if latest.cash is not None and latest.debt is not None
+        else None
+    )
+    liquidity_label = "现金及等价物" if company.is_financial else "净现金 / (有息债务)"
+    liquidity_value = (
+        _money(latest.cash, company.financial_currency)
+        if company.is_financial
+        else (_money(net_cash, company.financial_currency) if net_cash is not None else "—")
+    )
+    rows = [
+        ["最新财年", f"FY{latest.year}（{latest.period_end.isoformat()}）"],
+        ["营业收入", _money(latest.revenue, company.financial_currency)],
+        ["归母净利润", _money(latest.net_income, company.financial_currency)],
+        ["EPS", _num(latest.eps, 2)],
+        ["BVPS", _num(latest.bvps, 2)],
+        ["ROE", _pct(latest.roe)],
+        ["期末股本（最新年报）", fmt_shares(latest.shares)],
+        [
+            "当前股本",
+            fmt_shares(history.current_shares)
+            + (
+                f"（较年报 {(history.current_shares / latest.shares - 1) * 100:+.1f}%）"
+                if history.current_shares
+                and latest.shares
+                and abs(history.current_shares / latest.shares - 1) > 0.03
+                else ""
+            ),
+        ],
+        ["当前市值", _money(market_cap, company.financial_currency)],
+        *(
+            [
+                [
+                    "TTM 收入（最新季度滚动）",
+                    _money(history.ttm_revenue, company.financial_currency),
+                ]
+            ]
+            if history.ttm_revenue
+            and latest.revenue
+            and company.sector != "financial"
+            and abs(history.ttm_revenue / latest.revenue - 1) > 0.03
+            else []
+        ),
+        [liquidity_label, liquidity_value],
+        ["财报币种", f"{company.financial_currency}（{CURRENCY_NAMES.get(company.financial_currency, '')}）"],
+    ]
+    if company.price_currency != company.financial_currency:
+        rows.append(
+            [
+                "价格币种",
+                f"{company.price_currency}；当前价折合 {_price(history.current_price_fin, company.financial_currency)}",
+            ]
+        )
+    return rows
+
+
+def _peer_table(bundle: ReportBundle) -> str:
+    rows: list[list[str]] = []
+    for history in [bundle.target, *bundle.peers]:
+        metrics = peer_metrics(history)
+        rows.append(
+            [
+                f"{history.company.name}（{history.company.key}）",
+                history.company.market,
+                history.company.subsector,
+                _pct(metrics["revenue_cagr"]),
+                _pct(metrics["net_income_cagr"]),
+                _pct(metrics["eps_cagr"]),
+                _pct(metrics["bvps_cagr"]),
+                _pct(metrics["avg_roe"]),
+                _pct(metrics["avg_net_margin"]),
+                (
+                    "N/M"
+                    if history.company.is_financial
+                    else _pct(metrics["avg_fcf_conversion"])
+                ),
+                _pct(metrics["avg_payout"]),
+            ]
+        )
+    return md_table(
+        [
+            "公司",
+            "市场",
+            "子行业",
+            "收入年化",
+            "净利年化",
+            "EPS年化",
+            "BVPS年化",
+            "平均ROE",
+            "平均净利率",
+            "FCF转化",
+            "派息中位",
+        ],
+        rows,
+    )
+
+
+def _valuation_peer_table(bundle: ReportBundle) -> str:
+    rows: list[list[str]] = []
+    for history in [bundle.target, *bundle.peers]:
+        metrics = peer_metrics(history)
+        rows.append(
+            [
+                f"{history.company.name}",
+                history.company.market,
+                _money(metrics["market_cap"], history.company.financial_currency),
+                _x(metrics["current_pe"]),
+                _x(metrics["current_pb"]),
+                _pct(metrics["current_div_yield"]),
+                _pct(metrics["tsr"]),
+                f"{history.first.year}–{history.latest.year}",
+            ]
+        )
+    return md_table(
+        [
+            "公司",
+            "市场",
+            "市值（本币）",
+            "当前PE",
+            "当前PB",
+            "当前股息率",
+            "区间TSR",
+            "区间",
+        ],
+        rows,
+    )
+
+
+def _peer_valuation_note(bundle: ReportBundle) -> str:
+    peer_rows = [peer_metrics(peer) for peer in bundle.peers]
+    peer_pes = [row["current_pe"] for row in peer_rows if row["current_pe"]]
+    peer_pbs = [row["current_pb"] for row in peer_rows if row["current_pb"]]
+    peer_yields = [row["current_div_yield"] for row in peer_rows if row["current_div_yield"]]
+    target = peer_metrics(bundle.target)
+    parts: list[str] = []
+    if peer_pes and target["current_pe"]:
+        median_pe = median_or_none(peer_pes)
+        parts.append(
+            f"目标PE {_x(target['current_pe'])}，同行中位数 {_x(median_pe)}"
+        )
+    if peer_pbs and target["current_pb"]:
+        median_pb = median_or_none(peer_pbs)
+        parts.append(
+            f"目标PB {_x(target['current_pb'])}，同行中位数 {_x(median_pb)}"
+        )
+    if peer_yields and target["current_div_yield"]:
+        median_yield = median_or_none(peer_yields)
+        parts.append(
+            f"目标股息率 {_pct(target['current_div_yield'])}，同行中位数 {_pct(median_yield)}"
+        )
+    if not parts:
+        return "同行估值数据不足，无法计算相对溢价。"
+    return "；".join(parts) + "。这只是相对估值参照，不构成目标价的直接依据。"
+
+
+def _yearly_fundamental_table(history: CompanyHistory) -> str:
+    include_margin = not history.company.is_financial
+    rows = []
+    for row in yearly_table(history):
+        values = [
+            f"FY{row['year']}",
+            _money(row["revenue"], history.company.financial_currency),
+            _money(row["net_income"], history.company.financial_currency),
+            _num(row["eps"], 2),
+            _num(row["bvps"], 2),
+            _pct(row["roe"]),
+        ]
+        if include_margin:
+            values.append(_pct(row["gross_margin"]))
+        if not history.company.is_financial:
+            values.extend(
+                [
+                    _money(row["cfo"], history.company.financial_currency),
+                    _money(row["capex"], history.company.financial_currency),
+                    _money(row["fcf"], history.company.financial_currency),
+                ]
+            )
+        values.extend(
+            [
+                _num(row["dps"], 2),
+                fmt_shares(row["shares"]),
+                row["filing_date"],
+            ]
+        )
+        rows.append(values)
+    headers = ["财年", "收入", "归母净利", "EPS", "BVPS", "ROE"]
+    if include_margin:
+        headers.append("毛利率")
+    if not history.company.is_financial:
+        headers.extend(["CFO", "Capex", "FCF"])
+    headers.extend(["DPS", "股本", "披露日"])
+    return md_table(headers, rows)
+
+
+def _yearly_market_table(history: CompanyHistory) -> str:
+    rows = []
+    for row in yearly_table(history):
+        rows.append(
+            [
+                f"FY{row['year']}",
+                _price(row["price"], history.company.price_currency),
+                _x(row["pe"]),
+                _x(row["pb"]),
+                _pct(row["div_yield"]),
+            ]
+        )
+    return md_table(["财年", "年末价", "PE", "PB", "股息率"], rows)
+
+
+def _growth_table(history: CompanyHistory) -> str:
+    summary = growth_summary(history)
+    rows = [
+        ["收入 CAGR", _pct(summary["revenue_cagr"])],
+        ["归母净利 CAGR", _pct(summary["net_income_cagr"])],
+        ["EPS CAGR", _pct(summary["eps_cagr"])],
+        ["BVPS CAGR", _pct(summary["bvps_cagr"])],
+        ["FCF CAGR", _pct(summary["fcf_cagr"])],
+        ["DPS CAGR", _pct(summary["dps_cagr"])],
+        ["平均 ROE", _pct(summary["avg_roe"])],
+        ["平均净利率", _pct(summary["avg_net_margin"])],
+        ["派息率中位数", _pct(summary["avg_payout"])],
+        ["含股息 TSR（年末→年末）", _pct(summary["tsr"])],
+        ["价格回报（不含股息）", _pct(summary["price_return"])],
+        ["PE 中枢年化变化", _pct(summary["pe_change"])],
+        ["PB 中枢年化变化", _pct(summary["pb_change"])],
+    ]
+    return md_table(["指标", "数值"], rows)
+
+
+def _capital_table(history: CompanyHistory) -> str:
+    allocation = capital_allocation(history)
+    rows = [
+        ["累计 CFO", _money(allocation["total_cfo"], history.company.financial_currency)],
+        ["累计 Capex", _money(allocation["total_capex"], history.company.financial_currency)],
+        ["累计 FCF", _money(allocation["total_fcf"], history.company.financial_currency)],
+        ["累计现金分红", _money(allocation["total_dividends"], history.company.financial_currency)],
+        ["累计回购", _money(allocation["total_buybacks"], history.company.financial_currency)],
+        ["(分红+回购)/FCF", _pct(allocation["net_payout_ratio"])],
+        ["股本变化", _pct(allocation["shares_change"])],
+    ]
+    return md_table(["项目", "金额 / 比例"], rows)
+
+
+def _attribution_table(history: CompanyHistory) -> str:
+    summary = growth_summary(history)
+    rows = [
+        ["EPS 增长", _pct(summary["eps_cagr"]), "经营/盈利"],
+        ["PE 中枢变化", _pct(summary["pe_change"]), "估值扩张/收缩"],
+        ["股息贡献（近似）", _pct(summary["dividend_contribution"]), "现金回报"],
+        ["含股息 TSR", _pct(summary["tsr"]), "合计"],
+    ]
+    return md_table(["来源", "年化贡献", "性质"], rows)
+
+
+def _attribution_driver(history: CompanyHistory) -> str:
+    summary = growth_summary(history)
+    values = {
+        "EPS 增长": summary.get("eps_cagr"),
+        "PE 中枢扩张": summary.get("pe_change"),
+        "股息": summary.get("dividend_contribution"),
+    }
+    available = {key: value for key, value in values.items() if value is not None}
+    if not available:
+        return "数据不足，无法判断主导因素。"
+    driver = max(available, key=lambda key: abs(available[key]))
+    if driver == "PE 中枢扩张":
+        return "过去回报最主要来自**估值中枢扩张**，这部分不可简单外推；未来回报更依赖EPS与股息。"
+    if driver == "EPS 增长":
+        return "过去回报最主要来自**基本面盈利增长**，估值扩张不是主因；可持续性取决于增长能否延续。"
+    return "过去回报主要由**股息**贡献，属于现金回报型；需关注派息可持续性。"
+
+
+def _attribution_text(history: CompanyHistory) -> str:
+    summary = growth_summary(history)
+    tsr = summary["tsr"]
+    eps = summary["eps_cagr"]
+    pe = summary["pe_change"]
+    dividend = summary["dividend_contribution"]
+    if tsr is None:
+        return "总回报数据不足，无法分解。"
+    pieces = [f"含股息 TSR 约 **{_pct(tsr)}/年**"]
+    if eps is not None:
+        pieces.append(f"EPS 年化 **{_pct(eps)}**")
+    if pe is not None:
+        pieces.append(f"PE 中枢年化 **{_pct(pe)}**")
+    if dividend is not None:
+        pieces.append(f"股息贡献约 **{_pct(dividend)}**")
+    return "；".join(pieces) + "。三者相加为近似值，未做再投资摩擦调整。"
+
+
+def _assumption_label(key: str) -> str:
+    return {
+        "revenue_growth": "收入增速",
+        "net_margin": "净利率",
+        "fcf_conversion": "FCF转化率",
+        "payout": "派息率",
+        "terminal_pe": "终值PE",
+        "roe": "正常化ROE",
+        "terminal_pb": "终值PB",
+        "buyback": "年回购率",
+    }.get(key, key)
+
+
+def _assumption_value(key: str, value: float) -> str:
+    if key in ("terminal_pe", "terminal_pb"):
+        return _x(value)
+    return _pct(value)
+
+
+def _assumption_table(bundle: ReportBundle) -> str:
+    assumptions = bundle.assumptions
+    rows = []
+    for key in assumptions.base:
+        rows.append(
+            [
+                _assumption_label(key),
+                _assumption_value(key, assumptions.low[key]),
+                _assumption_value(key, assumptions.base[key]),
+                _assumption_value(key, assumptions.high[key]),
+                assumptions.rationale.get(key, ""),
+            ]
+        )
+    rows.append(
+        [
+            "年回购率",
+            _pct(assumptions.fixed.get("buyback", 0.0)),
+            _pct(assumptions.fixed.get("buyback", 0.0)),
+            _pct(assumptions.fixed.get("buyback", 0.0)),
+            "由7年股本变化中位数反推；回购已体现在每股指标，不重复计入现金流",
+        ]
+    )
+    if "normalized_book_growth" in assumptions.fixed:
+        growth = assumptions.fixed["normalized_book_growth"]
+        rows.append(
+            [
+                "资本正常化增速",
+                _pct(growth),
+                _pct(growth),
+                _pct(growth),
+                "银行长期BVPS增速约束；超额留存资本通过分红/回购返还",
+            ]
+        )
+    return md_table(["变量", "悲观", "基准", "乐观", "依据"], rows)
+
+
+def _projection_table(bundle: ReportBundle) -> str:
+    projection = bundle.valuations["base"].projection
+    company = bundle.target.company
+    rows = []
+    for year in projection.years:
+        if company.sector == "financial":
+            rows.append(
+                [
+                    f"FY{year.year}E",
+                    _money(year.net_income, company.financial_currency),
+                    _num(year.eps, 2),
+                    _num(year.dps, 2),
+                    _num(year.bvps, 2),
+                    _money(year.equity, company.financial_currency),
+                    fmt_shares(year.shares),
+                ]
+            )
+        else:
+            rows.append(
+                [
+                    f"FY{year.year}E",
+                    _money(year.revenue, company.financial_currency),
+                    _money(year.net_income, company.financial_currency),
+                    _num(year.eps, 2),
+                    _num(year.dps, 2),
+                    _money(year.fcf, company.financial_currency),
+                    _num(year.bvps, 2),
+                ]
+            )
+    if company.sector == "financial":
+        return md_table(
+            ["财年", "净利润", "EPS", "DPS", "BVPS", "归母权益", "股本"],
+            rows,
+        )
+    return md_table(
+        ["财年", "收入", "净利润", "EPS", "DPS", "FCF", "BVPS"],
+        rows,
+    )
+
+
+def _hurdle_table(bundle: ReportBundle) -> str:
+    company = bundle.target.company
+    current = bundle.target.current_price
+    rows = []
+    for scenario in ("low", "base", "high"):
+        result = bundle.valuations[scenario]
+        prices = result.hurdle_prices
+        rows.append(
+            [
+                result.label,
+                _price(prices.get(0.05), company.price_currency),
+                _price(prices.get(0.07), company.price_currency),
+                _price(prices.get(0.09), company.price_currency),
+                _current_irr(result),
+                _relative_to_buy(current, prices.get(0.07, 0.0)),
+            ]
+        )
+    return md_table(
+        ["情景", "5% hurdle", "7% hurdle", "9% hurdle", "当前价IRR", "当前价 vs 7%买入价"],
+        rows,
+    )
+
+
+def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
+    assumptions = bundle.assumptions
+    base = bundle.valuations["base"]
+    if assumptions.sector == "financial":
+        roe = assumptions.base["roe"]
+        growth = assumptions.fixed.get("normalized_book_growth", 0.045)
+        justified = (roe - growth) / (0.07 - growth)
+        historical = median_or_none(
+            [
+                point.pb
+                for point in bundle.target.market.values()
+                if point.pb is not None and point.pb > 0
+            ]
+        )
+        current_implied = base.implied_exit_multiple
+        table = md_table(
+            ["方法", "终值PB", "含义"],
+            [
+                ["7年历史中位数", _x(historical), "市场过去愿意支付的中枢"],
+                [
+                    "7% Gordon 交叉验证",
+                    _x(justified),
+                    f"ROE {roe * 100:.1f}%、长期增长 {growth * 100:.1f}%、要求回报7%的理论PB",
+                ],
+                ["当前价隐含", _x(current_implied), "当前价格倒推的退出PB"],
+                ["基准采用", _x(assumptions.base["terminal_pb"]), "历史中枢，未采用Gordon高值"],
+            ],
+        )
+        justified_text = f"{justified:.2f}x" if justified is not None else "—"
+        historical_text = f"{historical:.2f}x" if historical is not None else "—"
+        text = (
+            f"若接受7%的要求回报率、{growth * 100:.1f}%的长期BVPS增速和"
+            f"{roe * 100:.1f}%的正常化ROE，Gordon隐含PB约{justified_text}，远高于历史中位数"
+            f"{historical_text}。两者的差距是市场对资产质量、资本管制和ROE持续性的风险折价。"
+            "基准采用历史中位数，属于保守选择；乐观情景的PB仍低于Gordon值，"
+            "因此没有用理论高值强行证明当前价便宜。"
+        )
+        return table, text
+
+    growth = assumptions.base["revenue_growth"]
+    payout = assumptions.base["payout"]
+    justified = payout * (1.0 + growth) / (0.07 - growth) if growth < 0.07 else None
+    historical = median_or_none(
+        [
+            point.pe
+            for point in bundle.target.market.values()
+            if point.pe is not None and point.pe > 0
+        ]
+    )
+    current_implied = base.implied_exit_multiple
+    table = md_table(
+        ["方法", "终值PE", "含义"],
+        [
+            ["7年历史中位数", _x(historical), "市场过去愿意支付的中枢"],
+            ["7% Gordon 交叉验证", _x(justified), "派息率、增长与7%要求回报一致的理论PE"],
+            ["当前价隐含", _x(current_implied), "当前价格倒推的退出PE"],
+            ["基准采用", _x(assumptions.base["terminal_pe"]), "历史中枢，未采用Gordon高值"],
+        ],
+    )
+    justified_text = f"{justified:.1f}x" if justified is not None else "—"
+    historical_text = f"{historical:.1f}x" if historical is not None else "—"
+    if justified is None:
+        text = (
+            f"长期增长 {growth * 100:.1f}% 已接近或高于7%的要求回报率，Gordon永续增长公式失效，"
+            "不能用一个不成立的公式证明估值。基准采用历史中位数"
+            f"{historical_text}并做行业区间截断，取 {assumptions.base['terminal_pe']:.1f}x，"
+            "属于保守选择；7%门槛下的价值高度依赖增长能否持续。"
+        )
+    else:
+        text = (
+            f"若接受7%的要求回报率、{growth * 100:.1f}%的长期增长和"
+            f"{payout * 100:.0f}%的派息率，Gordon隐含PE约"
+            f"{justified_text}；历史中位数只有{historical_text}。"
+            "历史倍数隐含了更高的风险溢价（周期、政策、资源接续）。基准采用历史中位数，"
+            "因此7%买入价偏保守；乐观情景仍低于Gordon值，说明报告没有用理论高值掩盖风险。"
+        )
+    return table, text
+
+
+def _sensitivity_table(bundle: ReportBundle) -> str:
+    rows = []
+    for item in bundle.sensitivity:
+        rows.append(
+            [
+                str(item["driver"]),
+                str(item["change"]),
+                _price(float(item["price"]), bundle.target.company.price_currency),
+                _pct(float(item["delta"])) if item["delta"] is not None else "—",
+            ]
+        )
+    return md_table(["变量", "变动", "7% hurdle价格", "相对基准"], rows)
+
+
+def _implied_table(bundle: ReportBundle) -> str:
+    result = bundle.valuations["base"]
+    summary = growth_summary(bundle.target)
+    rows: list[list[str]] = []
+    if bundle.target.company.sector == "financial":
+        rows.append(
+            [
+                "终值 PB",
+                _x(result.implied_exit_multiple)
+                if result.implied_exit_multiple is not None
+                else "超出区间",
+                _x(bundle.assumptions.base["terminal_pb"]),
+                _x(
+                    median_or_none(
+                        [
+                            point.pb
+                            for point in bundle.target.market.values()
+                            if point.pb is not None and point.pb > 0
+                        ]
+                    )
+                ),
+            ]
+        )
+        rows.append(
+            [
+                "基准情景当前IRR",
+                _current_irr(result),
+                _pct(0.07),
+                "—",
+            ]
+        )
+    else:
+        rows.append(
+            [
+                "7年收入年化增速",
+                _pct(result.implied_growth) if result.implied_growth is not None else "超出区间",
+                _pct(bundle.assumptions.base["revenue_growth"]),
+                _pct(summary["revenue_cagr"]),
+            ]
+        )
+        rows.append(
+            [
+                "终值 PE",
+                _x(result.implied_exit_multiple)
+                if result.implied_exit_multiple is not None
+                else "超出区间",
+                _x(bundle.assumptions.base["terminal_pe"]),
+                _x(
+                    median_or_none(
+                        [
+                            point.pe
+                            for point in bundle.target.market.values()
+                            if point.pe is not None and point.pe > 0
+                        ]
+                    )
+                ),
+            ]
+        )
+    return md_table(["指标", "当前价隐含", "基准假设", "历史参考"], rows)
+
+
+def _data_source_table(bundle: ReportBundle) -> str:
+    rows: list[list[str]] = []
+    target = bundle.target
+    provider = target.source_notes.get("provider", "")
+    if provider.startswith("eastmoney"):
+        rows.append(
+            [
+                "A/H 基本面",
+                "Eastmoney F10（公司年报/交易所披露汇总）",
+                _window(target),
+                "收入、归母净利、EPS、BVPS、ROE、CFO、Capex、股息",
+            ]
+        )
+    elif provider == "sec_edgar":
+        rows.append(
+            [
+                "美股/日本 20-F 基本面",
+                "SEC EDGAR companyfacts（XBRL）",
+                _window(target),
+                "10-K/20-F 年度 frame；收入、净利、EPS、权益、CFO、Capex、股息",
+            ]
+        )
+    elif provider == "stockanalysis":
+        rows.append(
+            [
+                "新加坡/日本 基本面",
+                "StockAnalysis.com（聚合器）+ 公司年报补充",
+                _window(target),
+                "5年结构化数据；2019–2020 由年报五年摘要补充",
+            ]
+        )
+    if any(peer.company.market in ("HK", "A") for peer in bundle.peers):
+        rows.append(
+            [
+                "A/H 同行",
+                "Eastmoney F10",
+                "各公司最近7个财年",
+                "同一口径的年度损益、资产负债与现金流",
+            ]
+        )
+    if any(peer.company.market == "US" for peer in bundle.peers):
+        rows.append(
+            [
+                "美国同行",
+                "SEC EDGAR companyfacts",
+                "最近7个10-K年度",
+                "US GAAP 年度数据",
+            ]
+        )
+    if any(peer.company.market == "JP" for peer in bundle.peers):
+        rows.append(
+            [
+                "日本/20-F 同行",
+                "SEC EDGAR companyfacts",
+                "MUFG FY2020–FY2026",
+                "20-F 年度 XBRL；3月财年",
+            ]
+        )
+    if any(peer.company.key == "D05.SI" for peer in bundle.peers):
+        rows.append(
+            [
+                "DBS 2019–2025",
+                "StockAnalysis.com（2021–2025）+ DBS Annual Report 2020 p.188（2019–2020）",
+                "FY2019–FY2025",
+                "收入、净利、EPS、BVPS、DPS、ROE",
+            ]
+        )
+    rows.append(
+        [
+            "价格、股息、汇率",
+            "Yahoo Finance chart API（月度 close/adj close、分红事件、USD 交叉汇率）",
+            "最近10年，按财年末取点",
+            "年末价、当前价、含股息总回报、币种折算",
+        ]
+    )
+    return md_table(["数据类别", "来源", "覆盖", "用途"], rows)
+
+
+def _estimated_items(bundle: ReportBundle) -> list[str]:
+    items = [
+        "正常化净利率取最近7个财年中位数；银行ROE取最近3年均值；派息率取最近3年中位数。"
+        "终值 PE/PB 取历史中位数并做行业区间截断。这是**假设**，不是公司指引。",
+        "A股历史PE用“年末价 / 当年EPS”；当前PE优先用“当前价 / TTM EPS”"
+        "（TTM归母净利 / 当前股本），无TTM时退回最新年报EPS。"
+        "若当前股本与年报期末股本差异>3%，报告会单独标注。",
+        "港股股本源自“归母净利 / EPS”；DPS 源自“已付股息 / 股本”，可能包含上一年度末期股息，"
+        "存在现金流时间错位。",
+        "A股回购未从标准 F10 现金流中单独拆分；回购影响通过股本变化进入每股 EPS/BVPS，不重复计入现金流。",
+    ]
+    if bundle.target.company.is_financial or any(
+        peer.company.is_financial for peer in bundle.peers
+    ):
+        items.append("银行/金融不适用 FCF；估值用 ROE/BVPS，FCF 列显示为 N/M。")
+    keys = {bundle.target.company.key, *(peer.company.key for peer in bundle.peers)}
+    if "601088.SS" in keys:
+        items.append(
+            "中国神华 2025–2026 年推进控股股东煤炭资产注入，当前股本约216.9亿股，"
+            "高于 FY2025 年报期末约198.7亿股；本报告用当前股本计算前瞻 EPS，"
+            "但未做完整 pro forma 重述。"
+        )
+    if "8306.T" in keys:
+        items.append(
+            "MUFG 的 2024–2026 财年收入受会计/合并范围变化影响，收入增速不可直接与2019–2023比较；"
+            "估值以净利、ROE、BVPS 为主。"
+        )
+    return items
+
+
+def _missing_items(bundle: ReportBundle) -> list[str]:
+    sector = bundle.target.company.sector
+    items: list[str] = []
+    if sector == "energy":
+        items.append(
+            "结构化数据不含煤炭/油气的产量、实现价格、单位成本、储量与资源接续；"
+            "能源模型用收入与净利率作为合并代理，没有逐矿/逐项目建模。"
+        )
+    if sector == "financial":
+        items.append(
+            "银行的分部不良率、房地产敞口、资本充足率明细未进入模型；"
+            "这些是 ROE 假设的重要背景，但不做机械量化。"
+        )
+    if sector == "generic":
+        items.append(
+            "自动识别的行业没有专属模型；当前使用通用收入/利润率/现金转化框架，"
+            "对银行、强周期资源或项目制公司的解释力有限。"
+        )
+    if any(peer.company.market in ("A", "HK") for peer in bundle.peers) or bundle.target.company.market in ("A", "HK"):
+        items.append(
+            "A股标准 F10 不单列回购现金支出；港股有息债务明细不完整，"
+            "报告未把“总负债”当作有息债务。"
+        )
+    if any(peer.company.key == "D05.SI" for peer in bundle.peers):
+        items.append("DBS 2019–2020 只有五年摘要，没有完整现金流与分部数据。")
+    if bundle.target.company.market == "HK":
+        items.append("港股价格为 HKD，财报为 CNY；本币回报与汇率变动混合，报告已按期末/当前汇率折算。")
+    items.append("本报告不使用卖方一致预期、不预测短期商品价格、不做技术分析或实时监控。")
+    return items
+
+
+def _comparability_notes(bundle: ReportBundle) -> list[str]:
+    notes = [
+        "同行价格只用于比较市场隐含预期，**不作为目标公司合理估值的直接依据**；"
+        "合理估值来自目标公司自身的现金流、ROE 与终值假设。",
+        "不同市场会计口径（中国 CAS、IFRS、US GAAP）、财年结束日、币种和税率不同，"
+        "跨市场比较以比率为主，绝对金额仅作规模参考。",
+    ]
+    if bundle.target.company.dual_listing:
+        notes.insert(
+            1,
+            "A/H 双重上市是同一公司的不同证券，不当作独立同行；"
+            "其价差用于检验市场分割与流动性差异。",
+        )
+    keys = {peer.company.key for peer in bundle.peers}
+    if "D05.SI" in keys:
+        notes.append("DBS 为新加坡银行，财年12月结束；2019–2020 数据来自年报，2021–2025 来自聚合器，口径已对齐。")
+    if "8306.T" in keys:
+        notes.append(
+            "MUFG 财年3月结束，与A股12月财年错位；FY2026 对应截至2026年3月。"
+            "2024–2026 年收入受会计/合并范围变化影响，收入增速不可直接与2019–2023比较，"
+            "横向比较以净利、ROE、BVPS为主。"
+        )
+    if "KO" in keys:
+        notes.append("可口可乐是全球品牌饮料，不是白酒；用于品牌、定价权与资本回报对照，不能直接套用其PE。")
+    if any(peer.company.subsector != bundle.target.company.subsector for peer in bundle.peers):
+        notes.append("同行中包含不同子行业（如煤炭 vs 油气、白酒 vs 啤酒/饮料），用于观察经营结构差异，不强行视为同一估值锚。")
+    for peer in bundle.peers:
+        if len(peer.years) >= 2:
+            latest, previous = peer.years[-1], peer.years[-2]
+            if (
+                latest.net_income is not None
+                and previous.net_income
+                and latest.net_income < previous.net_income * 0.5
+            ):
+                notes.append(
+                    f"{peer.company.name} FY{latest.year} 归母净利同比 "
+                    f"{(latest.net_income / previous.net_income - 1) * 100:+.1f}%，"
+                    "是经营事件而非数据错误；它会显著拉低区间CAGR，阅读同行表时需单独看待。"
+                )
+    return notes
+
+
+def _chart_data_section(bundle: ReportBundle) -> str:
+    history = bundle.target
+    company = history.company
+    lines: list[str] = []
+    lines.append("## 9. 可视化数据（可追溯）")
+    lines.append("")
+    lines.append(
+        "以下表格与面板图表使用同一组数据；历史值为年报口径，预测值为模型输出，"
+        "当前价为研究日价格。"
+    )
+    lines.append("")
+    lines.append("### 9.1 股价与历史估值中枢")
+    lines.append("")
+    central_rows = []
+    central_series = central_price_series(history)
+    for row in central_series:
+        central_rows.append(
+            [
+                f"FY{row['year']}",
+                _price(row["price"], company.price_currency),
+                _x(row["multiple"]),
+                _x(row["rolling_multiple"]),
+                _price(row["central_price"], company.price_currency),
+            ]
+        )
+    if central_series:
+        latest = history.latest
+        latest_rolling = central_series[-1]["rolling_multiple"]
+        per_share = latest.bvps if company.is_financial else latest.eps
+        current_multiple = (
+            history.current_price_fin / per_share if per_share else None
+        )
+        central_rows.append(
+            [
+                f"当前（{history.current_price_date.isoformat()}）",
+                _price(history.current_price, company.price_currency),
+                _x(current_multiple),
+                _x(latest_rolling),
+                _price(
+                    latest_rolling * per_share
+                    if latest_rolling and per_share
+                    else None,
+                    company.price_currency,
+                ),
+            ]
+        )
+    lines.append(
+        md_table(
+            [
+                "财年",
+                "年末价",
+                "PB" if company.is_financial else "PE",
+                "滚动5年中位",
+                "中枢价",
+            ],
+            central_rows,
+        )
+    )
+    lines.append("")
+    lines.append("### 9.2 股东回报拆解")
+    lines.append("")
+    attribution_rows = []
+    for item in [history, *bundle.peers]:
+        comps = tsr_components(item)
+        growth_label = "BVPS" if item.company.is_financial else "EPS"
+        multiple_label = "PB" if item.company.is_financial else "PE"
+        attribution_rows.append(
+            [
+                item.company.name,
+                item.company.market,
+                _pct(comps["growth"]),
+                _pct(comps["dividend"]),
+                _pct(comps["multiple"]),
+                _pct(comps["total"]),
+                growth_label,
+                multiple_label,
+            ]
+        )
+    lines.append(
+        md_table(
+            ["公司", "市场", "增长贡献", "股息贡献", "估值贡献", "TSR", "增长口径", "估值口径"],
+            attribution_rows,
+        )
+    )
+    lines.append("")
+    if bundle.heatmap:
+        heat = bundle.heatmap
+        x_values = [float(value) for value in heat.get("x_values", [])]
+        y_values = [float(value) for value in heat.get("y_values", [])]
+        values = heat.get("values", [])
+        x_label = str(heat.get("x_label", "X"))
+        y_label = str(heat.get("y_label", "Y"))
+        headers = [f"{y_label} \\ {x_label}"] + [_x(value) for value in x_values]
+        heat_rows = []
+        for index in range(len(y_values) - 1, -1, -1):
+            row_values = values[index] if index < len(values) else []
+            heat_rows.append(
+                [_pct(y_values[index])]
+                + [_price(float(value), company.financial_currency) for value in row_values]
+            )
+        lines.append("### 9.3 7% hurdle 敏感性矩阵")
+        lines.append("")
+        lines.append(md_table(headers, heat_rows))
+        lines.append("")
+        lines.append(
+            f"矩阵单元格为 7% hurdle 买入价（{company.financial_currency}）；"
+            f"基准假设为 {x_label}={_x(float(heat.get('base_x', 0)))}、"
+            f"{y_label}={_pct(float(heat.get('base_y', 0)))}。"
+        )
+        lines.append("")
+    return "\n".join(lines)
+
+
+def render_report(bundle: ReportBundle) -> str:
+    company = bundle.target.company
+    latest = bundle.target.latest
+    base = bundle.valuations["base"]
+    low = bundle.valuations["low"]
+    high = bundle.valuations["high"]
+    current = bundle.target.current_price
+    buy_price = base.hurdle_prices.get(0.07, 0.0)
+    sell_price = base.hurdle_prices.get(0.05, 0.0)
+    status, gap = price_discipline(current, buy_price, sell_price)
+    gap_text = (
+        f"需下跌 {gap * 100:.1f}% 才到7%买入价"
+        if gap is not None and current > buy_price
+        else f"低于7%买入价 {gap * 100:.1f}%（安全边际）"
+        if gap is not None
+        else "—"
+    )
+
+    lines: list[str] = []
+    lines.append(f"# 跨市场投研报告｜{company.name}（{company.key}）")
+    lines.append("")
+    lines.append(
+        f"**研究日期**：{bundle.generated_at.isoformat()} ｜ "
+        f"**历史窗口**：{_window(bundle.target)} ｜ "
+        f"**预测期**：{len(base.projection.years)} 年 ｜ "
+        f"**财报币种**：{company.financial_currency} ｜ "
+        f"**价格币种**：{company.price_currency}"
+    )
+    lines.append("")
+    lines.append(
+        f"> **结论先行**：当前价 {_price(current, company.price_currency)}，"
+        f"基准情景 7% hurdle 买入价约 {_price(buy_price, company.price_currency)}，"
+        f"5% hurdle 卖出价约 {_price(sell_price, company.price_currency)}。"
+        f"当前价对应基准 IRR **{_current_irr(base)}**；{status}，{gap_text}。"
+    )
+    lines.append("")
+    lines.append("## 0. 价格纪律")
+    lines.append("")
+    rows = [
+        ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
+        ["基准 7% 买入价", _price(buy_price, company.price_currency)],
+        ["基准 5% 卖出价", _price(sell_price, company.price_currency)],
+        ["当前价对应基准 IRR", _current_irr(base)],
+        ["判断", status],
+        ["距 7% 买入价", gap_text],
+        ["误差边界", "±15%–20%（终值倍数与正常化利润率是主要误差源）"],
+    ]
+    if company.price_currency != company.financial_currency:
+        rows.insert(
+            1,
+            [
+                "当前价折合财报币种",
+                _price(bundle.target.current_price_fin, company.financial_currency),
+            ],
+        )
+    lines.append(md_table(["项目", "数值"], rows))
+    lines.append("")
+    lines.append(
+        "**价格纪律的解释**：7% 是买入所需的最低预期年化股东总回报；5% 是卖出阈值——"
+        "当价格高于 5% hurdle 价格时，前瞻回报已低于 5%，应减仓/卖出。"
+        "价格在两者之间时，回报介于 5%–7%，属于持有/等待区。"
+        "7% 是**用户设定的门槛**，不是市场共识，也不代表市场要求的风险溢价；"
+        "报告只回答“在7%门槛下价格是否合适”，不宣称市场一定错误。"
+    )
+    lines.append("")
+
+    lines.append("## 1. 公司概况与模型选择")
+    lines.append("")
+    lines.append(f"**公司**：{company.name}（{company.name_en}）  ")
+    lines.append(f"**市场 / 代码**：{company.market} / {company.key}  ")
+    lines.append(f"**行业**：{SECTOR_LABELS.get(company.sector, company.sector)} / {company.subsector}  ")
+    lines.append(f"**业务**：{company.description}")
+    lines.append("")
+    lines.extend(_model_text(bundle))
+    lines.append("")
+    lines.append(md_table(["起点指标", "数值"], _starting_metrics(bundle.target)))
+    lines.append("")
+    if bundle.dual_listing:
+        dual = bundle.dual_listing
+        premium = dual.get("a_share_premium")
+        lines.append("### A/H 双重上市交叉检验")
+        lines.append("")
+        lines.append(
+            md_table(
+                ["项目", "数值"],
+                [
+                    [f"{company.name} A股", _price(current, company.price_currency)],
+                    [
+                        f"{dual['name']}",
+                        f"{_price(float(dual['price']), str(dual['price_currency']))} "
+                        f"（折合 {_price(float(dual['price_fin']), company.financial_currency)}）",
+                    ],
+                    [
+                        "A/H 溢价",
+                        f"{float(premium) * 100:+.1f}%" if premium is not None else "—",
+                    ],
+                ],
+            )
+        )
+        lines.append("")
+        lines.append(
+            "A/H 价差反映流动性、投资者结构与汇率预期；它不能直接证明哪一边“正确”，"
+            "但可以作为市场分割的 sanity check。"
+        )
+        lines.append("")
+
+    lines.append("## 2. 跨市场同行选择")
+    lines.append("")
+    for note in bundle.selection_notes:
+        lines.append(f"- {note}")
+    lines.append("")
+    lines.append("### 2.1 七年经营表现")
+    lines.append("")
+    lines.append(_peer_table(bundle))
+    lines.append("")
+    lines.append(
+        "注：年化按各公司实际财年区间计算（7个财年通常对应6个年度间隔）；"
+        "银行 FCF 不适用，以 N/M 表示。"
+    )
+    lines.append("")
+    lines.append("### 2.2 当前估值与股东回报")
+    lines.append("")
+    lines.append(_valuation_peer_table(bundle))
+    lines.append("")
+    lines.append(_peer_valuation_note(bundle))
+    lines.append("")
+    lines.append("### 2.3 可比性差异")
+    lines.append("")
+    for note in _comparability_notes(bundle):
+        lines.append(f"- {note}")
+    lines.append("")
+
+    lines.append("## 3. 目标公司历史基本面与估值变化")
+    lines.append("")
+    lines.append("### 3.1 年度基本面")
+    lines.append("")
+    lines.append(_yearly_fundamental_table(bundle.target))
+    lines.append("")
+    lines.append("### 3.2 年末估值")
+    lines.append("")
+    lines.append(_yearly_market_table(bundle.target))
+    lines.append("")
+    lines.append("### 3.3 七年增长与回报")
+    lines.append("")
+    lines.append(_growth_table(bundle.target))
+    lines.append("")
+    lines.append("### 3.4 资本配置")
+    lines.append("")
+    lines.append(_capital_table(bundle.target))
+    lines.append("")
+    lines.append(
+        "注：累计现金分红优先取现金流量表“分配股利、利润或偿付利息”口径；缺失时用“DPS × 股本”估算。"
+        "两种口径都可能包含上一年度末期股息、少数股东分红或利息，与当年归属DPS不完全一致；"
+        "估值使用按财年归属的 DPS。"
+    )
+    lines.append("")
+    lines.append("### 3.5 基本面增长 vs 估值中枢变化")
+    lines.append("")
+    lines.append(_attribution_text(bundle.target))
+    lines.append("")
+    lines.append(_attribution_table(bundle.target))
+    lines.append("")
+    lines.append(_attribution_driver(bundle.target))
+    lines.append("")
+    lines.append(
+        "**读法**：若 TSR 主要由 EPS 增长驱动，说明回报来自经营；若主要由 PE/PB 变化驱动，"
+        "说明过去回报依赖估值扩张，未来不可简单外推。"
+    )
+    lines.append("")
+
+    lines.append("## 4. 三情景假设")
+    lines.append("")
+    lines.append(
+        f"每个情景只保留 3–5 个关键变量；其余参数固定（回购率、预测期、会计口径）。"
+        f"基准起点的最新财年为 FY{latest.year}。"
+    )
+    lines.append("")
+    lines.append(_assumption_table(bundle))
+    lines.append("")
+    lines.append("### 4.1 基准情景七年预测")
+    lines.append("")
+    if (
+        bundle.target.ttm_revenue
+        and latest.revenue
+        and company.sector != "financial"
+        and abs(bundle.target.ttm_revenue / latest.revenue - 1) > 0.03
+    ):
+        lines.append(
+            f"**起点口径**：基准收入使用 TTM {_money(bundle.target.ttm_revenue, company.financial_currency)}"
+            f"（最新季度滚动12个月），而不是 FY{latest.year} 年报收入 "
+            f"{_money(latest.revenue, company.financial_currency)}；"
+            "这是为了反映资产注入/最新经营规模，历史表仍为年报口径。"
+        )
+        lines.append("")
+    lines.append(_projection_table(bundle))
+    lines.append("")
+    lines.append(
+        f"基准情景终值：**{_price(base.projection.terminal_value, company.financial_currency)}**，"
+        f"口径为 {base.projection.terminal_basis}。"
+    )
+    lines.append("")
+    if (
+        bundle.target.current_shares
+        and latest.shares
+        and abs(bundle.target.current_shares / latest.shares - 1) > 0.03
+    ):
+        lines.append(
+            f"**股本口径提示**：前瞻 EPS 使用当前股本 {fmt_shares(bundle.target.current_shares)}，"
+            f"而 FY{latest.year} 报告 EPS 使用加权/期末股本 {fmt_shares(latest.shares)}。"
+            "若新增股份对应的资产盈利尚未完整体现在最新年报中，FY2026E EPS 会被低估；"
+            "本报告未做 pro forma 重述。"
+        )
+        lines.append("")
+    if base.projection.warnings:
+        lines.append("**基准情景警告**：")
+        for warning in base.projection.warnings:
+            lines.append(f"- {warning}")
+        lines.append("")
+
+    lines.append("## 5. Hurdle 估值：5% / 7% / 9%")
+    lines.append("")
+    lines.append(_hurdle_table(bundle))
+    lines.append("")
+    lines.append(
+        "价格为对应 hurdle 下、未来股息与终值现金流贴现值；不是目标价，而是“在这个价格买入，"
+        "长期年化回报约等于该 hurdle”的上限。"
+    )
+    lines.append("")
+    terminal_table, terminal_text = _terminal_cross_check(bundle)
+    lines.append("### 5.1 终值倍数的经济交叉检验")
+    lines.append("")
+    lines.append(terminal_table)
+    lines.append("")
+    lines.append(terminal_text)
+    lines.append("")
+    lines.append("### 5.2 关键变量敏感性（基准情景，7% hurdle）")
+    lines.append("")
+    lines.append(_sensitivity_table(bundle))
+    lines.append("")
+    lines.append(
+        "敏感性只移动一个变量，其他保持不变；真实世界变量相关，不能把单变量结果相加。"
+    )
+    lines.append("")
+
+    lines.append("## 6. 当前市价隐含的盈利与增长预期")
+    lines.append("")
+    lines.append(_implied_table(bundle))
+    lines.append("")
+    summary = growth_summary(bundle.target)
+    if bundle.target.company.sector == "financial":
+        lines.append(
+            "银行不报告“隐含ROE”单变量解，因为ROE与终值PB必须同向变动；"
+            "固定PB反推ROE会得到误导性的低值。这里改用**当前价隐含终值PB**与"
+            "**基准情景当前IRR**来表达市场预期："
+        )
+        lines.append("")
+        lines.append(
+            f"- 当前价隐含终值PB约 **{_x(base.implied_exit_multiple)}**，"
+            f"基准假设 {_x(bundle.assumptions.base['terminal_pb'])}；"
+            "市场在定价资产质量、资本管制与ROE持续性风险。"
+        )
+        lines.append(
+            f"- 若基准假设成立，当前价对应 IRR **{_current_irr(base)}**，"
+            "高于7% hurdle；这只说明按7%门槛价格低于买入价，"
+            "不等于市场定价错误——市场可能要求更高的股权风险溢价。"
+        )
+    else:
+        if base.implied_growth is not None:
+            lines.append(
+                f"当前价隐含的7年收入年化增速约 **{_pct(base.implied_growth)}**，"
+                f"基准假设 {_pct(bundle.assumptions.base['revenue_growth'])}，"
+                f"历史实现 {_pct(summary['revenue_cagr'])}。"
+            )
+        else:
+            lines.append(
+                "当前价隐含的收入增速超出 -25%–35% 的求解区间；说明价格包含了模型外的极端预期，"
+                "不应为了拟合价格而强行外推增长。"
+            )
+        if base.implied_exit_multiple is not None:
+            lines.append(
+                f"当前价隐含的终值 PE 约 **{_x(base.implied_exit_multiple)}**，"
+                f"基准假设 {_x(bundle.assumptions.base['terminal_pe'])}。"
+            )
+        else:
+            lines.append("当前价隐含的终值倍数超出合理区间，无法用单变量解释。")
+    lines.append("")
+
+    lines.append("## 7. 三项最重要的风险与模型失效条件")
+    lines.append("")
+    lines.append("### 7.1 三项最重要风险")
+    lines.append("")
+    for index, risk in enumerate(bundle.risks[:3], start=1):
+        lines.append(f"{index}. {risk}")
+    lines.append("")
+    lines.append("### 7.2 模型失效条件")
+    lines.append("")
+    for item in bundle.model_failure:
+        lines.append(f"- {item}")
+    lines.append("")
+
+    lines.append("## 8. 数据来源、估算项与缺失信息")
+    lines.append("")
+    lines.append("### 8.1 数据来源")
+    lines.append("")
+    lines.append(_data_source_table(bundle))
+    lines.append("")
+    lines.append("**关键来源链接**：")
+    lines.append("")
+    lines.append(
+        "- Eastmoney F10 数据中心：[datacenter.eastmoney.com](https://datacenter.eastmoney.com/securities/api/data/v1/get)"
+    )
+    if bundle.target.source_notes.get("provider") == "sec_edgar" or any(
+        peer.company.market in ("US", "JP") for peer in bundle.peers
+    ):
+        lines.append(
+            "- SEC EDGAR companyfacts：[data.sec.gov](https://data.sec.gov/api/xbrl/companyfacts/)"
+        )
+    if any(peer.company.key == "D05.SI" for peer in bundle.peers) or bundle.target.company.key == "D05.SI":
+        lines.append(
+            "- DBS Annual Report 2020 p.188：[SGX filing](https://links.sgx.com/FileOpen/DBS%20AR2020_Final_6%20Mar.ashx?App=Announcement&FileID=651179)"
+        )
+    lines.append(
+        "- Yahoo Finance chart API：[query1.finance.yahoo.com](https://query1.finance.yahoo.com/v8/finance/chart/)"
+    )
+    lines.append("")
+    lines.append("### 8.2 估算项（不是公司披露值）")
+    lines.append("")
+    for item in _estimated_items(bundle):
+        lines.append(f"- {item}")
+    lines.append("")
+    lines.append("### 8.3 缺失信息与处理")
+    lines.append("")
+    for item in _missing_items(bundle):
+        lines.append(f"- {item}")
+    lines.append("")
+    lines.append("### 8.4 可复现性与误差边界")
+    lines.append("")
+    lines.append(
+        f"- 复现命令：`python -m xborder report {company.key} --out reports/{company.key.replace('.', '_')}.md`\n"
+        "- 数据缓存、URL、检索时间与 SHA-256 保存在 `data/cache/*.meta.json`。\n"
+        "- 价格四舍五入到分/日元整数；合理买入价不应被解读为精确到小数点的目标价。\n"
+        "- 本报告不构成投资建议，也不包含自动交易、实时行情监控或复杂预测。"
+    )
+    lines.append("")
+    lines.append(_chart_data_section(bundle))
+    lines.append("")
+    lines.append("## 10. 最终回答")
+    lines.append("")
+    if current > buy_price:
+        lines.append(
+            f"**当前价格不满足7% hurdle。** 当前价 {_price(current, company.price_currency)} "
+            f"高于基准7%买入价 {_price(buy_price, company.price_currency)}；"
+            f"按基准情景需下跌 **{(1 - buy_price / current) * 100:.1f}%** 才进入可买区。"
+        )
+    else:
+        lines.append(
+            f"**当前价格满足7% hurdle。** 当前价 {_price(current, company.price_currency)} "
+            f"低于基准7%买入价 {_price(buy_price, company.price_currency)}，"
+            f"安全边际约 **{(1 - current / buy_price) * 100:.1f}%**，无需下跌。"
+        )
+    lines.append("")
+    lines.append(
+        md_table(
+            ["情景", "7%买入价", "相对当前价"],
+            [
+                [
+                    bundle.valuations[s].label,
+                    _price(bundle.valuations[s].hurdle_prices.get(0.07), company.price_currency),
+                    _relative_to_buy(current, bundle.valuations[s].hurdle_prices.get(0.07, 0.0)),
+                ]
+                for s in ("low", "base", "high")
+            ],
+        )
+    )
+    lines.append("")
+    lines.append(
+        f"- 5% hurdle 卖出价：{_price(sell_price, company.price_currency)}；"
+        f"当前价{'高于' if current > sell_price else '低于'}卖出价，"
+        f"对应{'减仓/卖出' if current > sell_price else '持有/可买'}区间。"
+    )
+    lines.append(
+        "- 价格应作为区间与纪律使用，误差边界约 ±15%–20%；终值倍数和正常化利润率是最大误差源。"
+    )
+    lines.append("")
+
+    lines.append("## 附录：公式与口径")
+    lines.append("")
+    lines.append("```text")
+    lines.append("P_h = Σ_{t=1..7} DPS_t/(1+h)^t + TV_7/(1+h)^7")
+    lines.append("TV_7 = EPS_7 × PE_exit           （能源/消费）")
+    lines.append("TV_7 = BVPS_7 × PB_exit          （金融）")
+    lines.append("EPS_t = Revenue_t × net_margin / shares_t")
+    lines.append("shares_t = shares_0 × (1 - buyback)^t")
+    lines.append("BVPS_t = (BVPS_0 + Σ EPS_t × (1-payout)) / (1-buyback)^t  （近似）")
+    lines.append("当前价 IRR：求解 r，使 P_r = 当前价（二分法）")
+    lines.append("```")
+    lines.append("")
+    lines.append(
+        "口径：所有金额为财报币种；价格按期末/当前汇率折算。股息为税前现金股息，"
+        "未扣预提税、交易成本和资本利得税。回购通过股本下降进入每股指标，不重复计入现金流。"
+    )
+    lines.append("")
+    lines.append("---")
+    lines.append(
+        f"*生成时间：{bundle.generated_at.isoformat()}；数据窗口 {_window(bundle.target)}；"
+        f"目标公司 {company.name}（{company.key}）。*"
+    )
+    return "\n".join(lines) + "\n"

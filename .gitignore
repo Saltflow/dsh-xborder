@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.env
+.env.*
+.npmrc
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.cache/
+.tmp/
+*.log
+engine/data/cache/
+engine/data/snapshots/
+engine/reports/
