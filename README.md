@@ -56,7 +56,10 @@ python -m pip install -r engine/requirements.txt
 
 数据缓存默认写到 `~/.cache/xborder-research`，不写进插件包。
 
-## 打包 / 导出 / 发布
+## 私有 Git 分发 / 本地安装
+
+通过私有 GitHub 仓库或本地 tarball 分发，不需要注册或登录 npm。
+`private: true` 禁止将此包发布到 npm registry；GitHub 仓库可见性需单独设置为 Private。
 
 ```bash
 cd dsh-xborder
@@ -66,8 +69,8 @@ npm run pack                    # 生成 dist/dsh-xborder-1.1.0.tgz
 
 - `npm pack` 生成的是可安装的 npm tarball，内含 `index.js`、`client.js`、`engine/`、
   locale、icon 和 README。
-- npm 包名为 `dsh-xborder`；维护者登录 npm 后运行 `npm publish --access public`。
-- 源码仓库：<https://github.com/Saltflow/dsh-xborder>。
+- 包名为 `dsh-xborder`，仅用于 Git 或本地安装。
+- 目标私有源码仓库：<https://github.com/Saltflow/dsh-xborder>，访问者需具有 GitHub 仓库权限。
 - 也可以把整个 `dsh-xborder/` 目录压缩为 zip 分发；解压后直接用
   `plugin_manager install_bundle` 指向该目录。
 

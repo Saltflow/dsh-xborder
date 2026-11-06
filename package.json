@@ -1,6 +1,7 @@
 {
   "name": "dsh-xborder",
   "version": "1.1.0",
+  "private": true,
   "type": "module",
   "description": "跨市场投研：输入公司代码，自动比较同行并计算 5%/7%/9% hurdle 买入价。",
   "icon": "./icon.svg",
@@ -27,14 +28,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Saltflow/dsh-xborder.git"
+    "url": "git+ssh://git@github.com/Saltflow/dsh-xborder.git"
   },
   "homepage": "https://github.com/Saltflow/dsh-xborder#readme",
   "bugs": "https://github.com/Saltflow/dsh-xborder/issues",
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org/"
-  },
   "scripts": {
     "pack": "node -e \"require('node:fs').mkdirSync('dist', {recursive: true})\" && npm pack --pack-destination dist",
     "pack:dry": "npm pack --dry-run"
