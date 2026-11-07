@@ -391,6 +391,137 @@ def _attribution_text(history: CompanyHistory) -> str:
     return "；".join(pieces) + "。三者相加为近似值，未做再投资摩擦调整。"
 
 
+def _growth_quality_table(bundle: ReportBundle) -> str:
+    diagnostics = bundle.diagnostics or {}
+    rows = [
+        [
+            "7年首尾收入CAGR",
+            _pct(diagnostics.get("reported_cagr")),
+            "历史报表口径，可能受并购/追溯调整影响",
+        ],
+        [
+            "最近2年收入CAGR",
+            _pct(diagnostics.get("recent_2y_cagr")),
+            "用最近3个财年计算",
+        ],
+        [
+            diagnostics.get("latest_yoy_label") or "最新报告期同比",
+            _pct(diagnostics.get("latest_yoy")),
+            "优先使用最新中报/三季报同比",
+        ],
+        [
+            "最新年度EPS增速",
+            _pct(diagnostics.get("latest_annual_eps_growth")),
+            "用于识别 EPS 与收入背离",
+        ],
+        [
+            "7年去极值增长",
+            _pct(diagnostics.get("trimmed_growth")),
+            "6个年度增速去掉2高2低后的均值；仅作参考",
+        ],
+        [
+            "基准收入增长",
+            _pct(diagnostics.get("base_growth")),
+            "本次预测实际采用值",
+        ],
+        [
+            "趋势断裂",
+            "是" if diagnostics.get("trend_break") else "否",
+            "；".join(diagnostics.get("trend_break_reasons") or []) or "未触发",
+        ],
+        [
+            "数据置信度",
+            str(diagnostics.get("confidence") or "unknown"),
+            "低置信度不代表数字无效，而是需要更多披露/复核",
+        ],
+    ]
+    return md_table(["指标", "数值", "说明"], rows)
+
+
+def _eps_bridge_table(bundle: ReportBundle) -> str:
+    bridge = (bundle.diagnostics or {}).get("eps_bridge") or {}
+    if not bridge:
+        return "EPS bridge 数据不足（缺少连续两年 EPS/净利率/股本）。"
+    rows = [
+        [
+            f"收入增长（FY{bridge.get('previous_year')}→FY{bridge.get('year')}）",
+            _pct(bridge.get("revenue_growth")),
+        ],
+        ["净利率变化（相对变化）", _pct(bridge.get("margin_growth"))],
+        [
+            "净利率变化（百分点）",
+            f"{bridge['margin_delta_pp']:+.1f}pp"
+            if bridge.get("margin_delta_pp") is not None
+            else "—",
+        ],
+        ["股本变化（回购为正）", _pct(bridge.get("share_effect"))],
+        ["并购/一次性/交叉项残差", _pct(bridge.get("residual"))],
+        ["EPS 增长", _pct(bridge.get("eps_growth"))],
+    ]
+    return md_table(["桥接项", "贡献"], rows)
+
+
+def _event_table(bundle: ReportBundle) -> str:
+    events = (bundle.events or {}).get("events") or []
+    if not events:
+        return "未登记并购/股本/一次性事件；基准不包含未公告的并购。"
+    rows = []
+    for event in events:
+        stake = event.get("stake")
+        rows.append(
+            [
+                str(event.get("close_date") or "—"),
+                str(event.get("type") or "—"),
+                str(event.get("target") or "—"),
+                f"{stake * 100:.0f}%" if stake is not None else "—",
+                "是" if event.get("same_control") is True else "否" if event.get("same_control") is False else "未知",
+                "、".join(str(year) for year in event.get("restated_years") or []) or "—",
+                _money(event.get("acquired_revenue"), bundle.target.company.financial_currency)
+                if event.get("acquired_revenue") is not None
+                else "未披露",
+                _money(event.get("acquired_net_income"), bundle.target.company.financial_currency)
+                if event.get("acquired_net_income") is not None
+                else "未披露",
+                str(event.get("confidence") or "unknown"),
+                str(event.get("status") or "needs_review"),
+                f"[来源]({event.get('source_url')})"
+                if event.get("source_url")
+                else "—",
+            ]
+        )
+    return md_table(
+        [
+            "日期",
+            "类型",
+            "标的",
+            "比例",
+            "同一控制",
+            "追溯年度",
+            "并表收入",
+            "并表净利",
+            "置信度",
+            "状态",
+            "来源",
+        ],
+        rows,
+    )
+
+
+def _growth_quality_text(bundle: ReportBundle) -> str:
+    diagnostics = bundle.diagnostics or {}
+    if diagnostics.get("trend_break"):
+        reasons = "；".join(diagnostics.get("trend_break_reasons") or [])
+        return (
+            "**增长质量警告**："
+            f"{reasons}。因此基准收入增长取 **{_pct(diagnostics.get('base_growth'))}**，"
+            "而不是把历史 7 年 CAGR 直接外推；乐观情景也只给明确催化，不默认均值回归。"
+        )
+    return (
+        "**增长质量判断**：未触发趋势断裂；基准增长是近期趋势与长期去极值的混合，"
+        f"并限制在近期增速附近（基准 {_pct(diagnostics.get('base_growth'))}）。"
+    )
+
+
 def _assumption_label(key: str) -> str:
     return {
         "revenue_growth": "收入增速",
@@ -743,8 +874,12 @@ def _data_source_table(bundle: ReportBundle) -> str:
 
 def _estimated_items(bundle: ReportBundle) -> list[str]:
     items = [
-        "正常化净利率取最近7个财年中位数；银行ROE取最近3年均值；派息率取最近3年中位数。"
-        "终值 PE/PB 取历史中位数并做行业区间截断。这是**假设**，不是公司指引。",
+        "正常化净利率/FCF转化率取最近7个财年去极值均值（7年以上去2高2低，5–6年去1高1低）；"
+        "银行ROE取最近3年均值；派息率取最近3年中位数。"
+        "终值 PE/PB 取历史中位数并做行业区间截断，趋势断裂时下调。这是**假设**，不是公司指引。",
+        "收入增长不使用单一7年CAGR：先看最近2年与最新报告期同比，"
+        "若历史CAGR为正但近期为负，基准增长降为0%，不自动假设均值回归；"
+        "并购只计入已公告且可量化的部分。",
         "A股历史PE用“年末价 / 当年EPS”；当前PE优先用“当前价 / TTM EPS”"
         "（TTM归母净利 / 当前股本），无TTM时退回最新年报EPS。"
         "若当前股本与年报期末股本差异>3%，报告会单独标注。",
@@ -954,6 +1089,37 @@ def _chart_data_section(bundle: ReportBundle) -> str:
             f"{y_label}={_pct(float(heat.get('base_y', 0)))}。"
         )
         lines.append("")
+    diagnostics = bundle.diagnostics or {}
+    if diagnostics:
+        lines.append("### 9.4 增长质量桥数据")
+        lines.append("")
+        rows = [
+            ["7年首尾收入CAGR", _pct(diagnostics.get("reported_cagr"))],
+            ["最近2年收入CAGR", _pct(diagnostics.get("recent_2y_cagr"))],
+            [str(diagnostics.get("latest_yoy_label") or "最新报告期同比"), _pct(diagnostics.get("latest_yoy"))],
+            ["7年去极值增长", _pct(diagnostics.get("trimmed_growth"))],
+            ["基准收入增长", _pct(diagnostics.get("base_growth"))],
+            ["悲观收入增长", _pct(diagnostics.get("low_growth"))],
+            ["乐观收入增长", _pct(diagnostics.get("high_growth"))],
+            ["趋势断裂", "是" if diagnostics.get("trend_break") else "否"],
+        ]
+        lines.append(md_table(["指标", "数值"], rows))
+        lines.append("")
+        bridge = diagnostics.get("eps_bridge") or {}
+        if bridge:
+            lines.append(
+                md_table(
+                    ["EPS桥接项", "贡献"],
+                    [
+                        ["收入增长", _pct(bridge.get("revenue_growth"))],
+                        ["净利率相对变化", _pct(bridge.get("margin_growth"))],
+                        ["股本变化", _pct(bridge.get("share_effect"))],
+                        ["残差", _pct(bridge.get("residual"))],
+                        ["EPS增长", _pct(bridge.get("eps_growth"))],
+                    ],
+                )
+            )
+            lines.append("")
     return "\n".join(lines)
 
 
@@ -993,6 +1159,14 @@ def render_report(bundle: ReportBundle) -> str:
         f"当前价对应基准 IRR **{_current_irr(base)}**；{status}，{gap_text}。"
     )
     lines.append("")
+    if (bundle.diagnostics or {}).get("trend_break"):
+        lines.append(
+            "> **增长质量警告**："
+            + "；".join((bundle.diagnostics or {}).get("trend_break_reasons") or [])
+            + f"。基准收入增长已降为 **{_pct((bundle.diagnostics or {}).get('base_growth'))}**，"
+            "没有把历史 7 年 CAGR 直接外推。"
+        )
+        lines.append("")
     lines.append("## 0. 价格纪律")
     lines.append("")
     rows = [
@@ -1124,6 +1298,35 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append(
         "**读法**：若 TSR 主要由 EPS 增长驱动，说明回报来自经营；若主要由 PE/PB 变化驱动，"
         "说明过去回报依赖估值扩张，未来不可简单外推。"
+    )
+    lines.append("")
+    lines.append("### 3.6 增长质量与假设桥")
+    lines.append("")
+    lines.append(_growth_quality_text(bundle))
+    lines.append("")
+    lines.append(_growth_quality_table(bundle))
+    lines.append("")
+    lines.append("#### EPS bridge（最新年度）")
+    lines.append("")
+    lines.append(_eps_bridge_table(bundle))
+    lines.append("")
+    lines.append(
+        "EPS 增长若明显高于收入增长，必须由净利率、股本或并购/一次性因素解释；"
+        "不能把残差当成可持续增长。"
+    )
+    lines.append("")
+    lines.append("#### 并购/股本/一次性事件")
+    lines.append("")
+    lines.append(_event_table(bundle))
+    lines.append("")
+    event_flags = (bundle.events or {}).get("flags") or []
+    if event_flags:
+        for flag in event_flags:
+            lines.append(f"- {flag}")
+        lines.append("")
+    lines.append(
+        "事件表是结构化输入：`null` 表示未披露，不表示 0；基准不包含未公告并购。"
+        "同一控制下并购和追溯调整会降低 7 年 CAGR 的可比性。"
     )
     lines.append("")
 

@@ -120,6 +120,33 @@ def _ttm_value(rows: list[dict[str, Any]], field: str) -> float | None:
     return annual_value + latest_value - prior_value
 
 
+def _latest_yoy(rows: list[dict[str, Any]], field: str) -> float | None:
+    """Latest reported period versus the same period one year earlier."""
+
+    valid = [
+        row
+        for row in rows
+        if row.get("REPORT_DATE") and _to_float(row.get(field)) is not None
+    ]
+    if not valid:
+        return None
+    valid.sort(key=lambda row: str(row["REPORT_DATE"]), reverse=True)
+    latest = valid[0]
+    latest_date = str(latest["REPORT_DATE"])[:10]
+    prior_date = f"{int(latest_date[:4]) - 1}{latest_date[4:]}"
+    prior = next(
+        (row for row in valid if str(row["REPORT_DATE"])[:10] == prior_date),
+        None,
+    )
+    if prior is None:
+        return None
+    latest_value = _to_float(latest.get(field))
+    prior_value = _to_float(prior.get(field))
+    if latest_value is None or not prior_value:
+        return None
+    return latest_value / prior_value - 1.0
+
+
 class EastmoneyProvider:
     def __init__(self, cache: Cache):
         self.cache = cache
@@ -340,6 +367,8 @@ class EastmoneyProvider:
         current_shares = _first(main[-1].get("TOTAL_SHARE")) if main else None
         ttm_revenue = _ttm_value(all_main, "TOTALOPERATEREVE")
         ttm_net_income = _ttm_value(all_main, "PARENTNETPROFIT")
+        latest_yoy_revenue = _latest_yoy(all_main, "TOTALOPERATEREVE")
+        latest_yoy_net_income = _latest_yoy(all_main, "PARENTNETPROFIT")
         return years, {
             "provider": "eastmoney",
             "main_url": f"{EM_BASE}?reportName={A_MAIN}&filter=(SECUCODE=\"{secucode}\")",
@@ -347,6 +376,8 @@ class EastmoneyProvider:
             "current_shares": str(current_shares) if current_shares else "",
             "ttm_revenue": str(ttm_revenue) if ttm_revenue else "",
             "ttm_net_income": str(ttm_net_income) if ttm_net_income else "",
+            "latest_yoy_revenue": str(latest_yoy_revenue) if latest_yoy_revenue is not None else "",
+            "latest_yoy_net_income": str(latest_yoy_net_income) if latest_yoy_net_income is not None else "",
         }
 
     # ------------------------------------------------------------------

@@ -159,20 +159,28 @@ class ResearchRepository:
             current_shares = years[-1].shares
         ttm_revenue = None
         ttm_net_income = None
+        latest_yoy_revenue = None
+        latest_yoy_net_income = None
         for field, target in (
             ("ttm_revenue", "ttm_revenue"),
             ("ttm_net_income", "ttm_net_income"),
+            ("latest_yoy_revenue", "latest_yoy_revenue"),
+            ("latest_yoy_net_income", "latest_yoy_net_income"),
         ):
             raw = fundamentals_notes.get(field)
-            if raw:
+            if raw not in (None, ""):
                 try:
                     value = float(raw)
                 except ValueError:
                     value = None
                 if target == "ttm_revenue":
                     ttm_revenue = value
-                else:
+                elif target == "ttm_net_income":
                     ttm_net_income = value
+                elif target == "latest_yoy_revenue":
+                    latest_yoy_revenue = value
+                else:
+                    latest_yoy_net_income = value
 
         flags: list[str] = []
         if (
@@ -227,6 +235,8 @@ class ResearchRepository:
             current_shares=current_shares,
             ttm_revenue=ttm_revenue,
             ttm_net_income=ttm_net_income,
+            latest_yoy_revenue=latest_yoy_revenue,
+            latest_yoy_net_income=latest_yoy_net_income,
             adjusted_close={
                 point.period_end: point.adj_close
                 for point in market.values()
@@ -307,13 +317,18 @@ class ResearchRepository:
             target_key if isinstance(target_key, Company) else COMPANIES[target_key]
         )
         target = self.load_company(target_company)
-        if auto_peers:
-            peer_companies = list(auto_peers)
+        if auto_peers or target_company.key not in COMPANIES:
+            peer_companies = list(auto_peers or [])
             selection_notes = [
                 f"自动识别行业：{target_company.subsector}（{target_company.sector}）",
                 f"从同行业板块动态发现 {len(peer_companies)} 家候选同行；"
                 "数据不足或重复上市的同行会在加载时剔除。",
             ]
+            if not peer_companies:
+                selection_notes.append(
+                    "警告：未发现可用的动态同行；本次仅做公司自身分析，"
+                    "同行比较的统计意义有限。"
+                )
             if explicit_peers:
                 peer_companies = [COMPANIES[key] for key in explicit_peers]
                 selection_notes.append("用户显式指定同行，覆盖动态同行。")

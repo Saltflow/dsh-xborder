@@ -18,6 +18,8 @@ from statistics import median
 from typing import Callable
 
 from .config import Settings
+from .diagnostics import growth_diagnostics
+from .events import EventSet
 from .models import (
     Assumptions,
     CompanyHistory,
@@ -47,10 +49,15 @@ def _market_median(history: CompanyHistory, field: str) -> float | None:
     return median_or_none(values)
 
 
-def derive_assumptions(history: CompanyHistory, settings: Settings) -> Assumptions:
+def derive_assumptions(
+    history: CompanyHistory,
+    settings: Settings,
+    events: EventSet | None = None,
+) -> Assumptions:
     company = history.company
     shares_change = _share_change(history)
     buyback = clip(-shares_change, -0.01, 0.03)
+    diagnostics = growth_diagnostics(history, events)
 
     if company.sector in ("energy", "consumer", "generic"):
         raw_growth = history.cagr("revenue") or 0.0
@@ -61,7 +68,15 @@ def derive_assumptions(history: CompanyHistory, settings: Settings) -> Assumptio
             if company.sector == "energy"
             else 0.08
         )
-        growth = clip(raw_growth, -0.02, growth_cap)
+        growth = clip(
+            float(diagnostics.get("base_growth") or 0.0), -0.05, growth_cap
+        )
+        low_growth = clip(
+            float(diagnostics.get("low_growth") or 0.0), -0.20, growth_cap
+        )
+        high_growth = clip(
+            float(diagnostics.get("high_growth") or 0.0), growth, 0.15
+        )
         margin_cap = (
             0.55
             if company.sector == "consumer"
@@ -70,12 +85,20 @@ def derive_assumptions(history: CompanyHistory, settings: Settings) -> Assumptio
             else 0.45
         )
         margin = clip(
-            median_or_none(history.series("net_margin")) or 0.08,
+            float(
+                diagnostics.get("normalized_margin")
+                or median_or_none(history.series("net_margin"))
+                or 0.08
+            ),
             0.02,
             margin_cap,
         )
         conversion = clip(
-            median_or_none(history.series("fcf_conversion")) or 0.75,
+            float(
+                diagnostics.get("normalized_fcf_conversion")
+                or median_or_none(history.series("fcf_conversion"))
+                or 0.75
+            ),
             0.35,
             1.30,
         )
@@ -92,13 +115,27 @@ def derive_assumptions(history: CompanyHistory, settings: Settings) -> Assumptio
         market_pe = _market_median(history, "pe")
         if company.sector == "energy":
             terminal_pe = clip(market_pe or 8.0, 6.0, 14.0)
-            growth_delta, margin_delta, pe_delta = 0.03, 0.02, 2.0
+            margin_delta, pe_delta = 0.02, 2.0
         elif company.sector == "consumer":
             terminal_pe = clip(market_pe or 20.0, 12.0, 26.0)
-            growth_delta, margin_delta, pe_delta = 0.03, 0.02, 3.0
+            margin_delta, pe_delta = 0.02, 3.0
         else:
             terminal_pe = clip(market_pe or 12.0, 6.0, 20.0)
-            growth_delta, margin_delta, pe_delta = 0.02, 0.015, 1.5
+            margin_delta, pe_delta = 0.015, 1.5
+        if diagnostics.get("trend_break"):
+            # Do not carry a high-growth multiple into a no-growth base.
+            terminal_pe = max(5.0, terminal_pe - pe_delta * 0.75)
+        # A terminal multiple must be consistent with the growth anchor.  This
+        # is a coarse guardrail, not a precise fair-multiple model.
+        if growth < 0.05:
+            ceiling = (
+                7.0 + growth * 100
+                if company.sector == "energy"
+                else 18.0 + growth * 100
+                if company.sector == "consumer"
+                else 12.0 + growth * 100
+            )
+            terminal_pe = min(terminal_pe, max(5.0, ceiling))
 
         base = {
             "revenue_growth": growth,
@@ -108,14 +145,14 @@ def derive_assumptions(history: CompanyHistory, settings: Settings) -> Assumptio
             "terminal_pe": terminal_pe,
         }
         low = {
-            "revenue_growth": growth - growth_delta,
+            "revenue_growth": low_growth,
             "net_margin": max(0.005, margin - margin_delta),
             "fcf_conversion": max(0.2, conversion - 0.10),
             "payout": max(0.10, payout - 0.10),
             "terminal_pe": max(4.0, terminal_pe - pe_delta),
         }
         high = {
-            "revenue_growth": growth + growth_delta,
+            "revenue_growth": high_growth,
             "net_margin": margin + margin_delta,
             "fcf_conversion": conversion + 0.10,
             "payout": min(0.95, payout + 0.10),
@@ -123,17 +160,26 @@ def derive_assumptions(history: CompanyHistory, settings: Settings) -> Assumptio
         }
         rationale = {
             "revenue_growth": (
-                f"7年收入CAGR {raw_growth * 100:.1f}%（量价合并）；"
-                f"按{growth_cap * 100:.0f}%长期上限截断后取 {growth * 100:.1f}%，"
-                "避免把历史高增长永久外推"
+                f"{diagnostics.get('rationale', '')} "
+                f"基准 {growth * 100:.1f}%（悲观 {low_growth * 100:.1f}%，"
+                f"乐观 {high_growth * 100:.1f}%）。7年首尾CAGR {raw_growth * 100:.1f}%，"
+                "未直接外推。"
             ),
-            "net_margin": f"7年净利率中位数 {margin * 100:.1f}%，作为正常化利润率",
-            "fcf_conversion": f"7年(CFO-Capex)/净利润中位数 {conversion * 100:.0f}%，用于检验分红可持续性",
+            "net_margin": (
+                f"7年去极值净利率 {margin * 100:.1f}%，作为正常化利润率；"
+                f"最新报告期 {float(diagnostics.get('latest_margin') or 0) * 100:.1f}%。"
+            ),
+            "fcf_conversion": (
+                f"7年去极值(CFO-Capex)/净利润 {conversion * 100:.0f}%，"
+                "用于检验分红可持续性"
+            ),
             "payout": f"最近3年派息率中位数 {payout * 100:.0f}%（反映当前资本分配政策）",
             "terminal_pe": (
-                f"7年历史PE中位数 {market_pe:.1f}x，截断后取 {terminal_pe:.1f}x"
+                f"7年历史PE中位数 {market_pe:.1f}x，"
+                f"{'趋势断裂/低增长约束后取' if diagnostics.get('trend_break') or growth < 0.05 else '截断后取'} "
+                f"{terminal_pe:.1f}x"
                 if market_pe is not None
-                else f"历史PE不足，按行业区间取 {terminal_pe:.1f}x"
+                else f"历史PE不足，按行业区间与增长一致性取 {terminal_pe:.1f}x"
             ),
         }
         return Assumptions(
@@ -143,6 +189,7 @@ def derive_assumptions(history: CompanyHistory, settings: Settings) -> Assumptio
             high=high,
             rationale=rationale,
             fixed={"buyback": buyback, "forecast_years": float(settings.forecast_years)},
+            diagnostics=diagnostics,
         )
 
     # Financials: ROE / BVPS framework.  Use the latest three years for ROE
@@ -207,6 +254,7 @@ def derive_assumptions(history: CompanyHistory, settings: Settings) -> Assumptio
             "buyback": buyback,
             "forecast_years": float(settings.forecast_years),
         },
+        diagnostics=diagnostics,
     )
 
 

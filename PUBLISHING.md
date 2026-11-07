@@ -11,7 +11,7 @@ npm pack --dry-run
 npm run pack
 ```
 
-产物：`dist/dsh-xborder-1.1.0.tgz`。
+产物：`dist/dsh-xborder-1.2.0.tgz`。
 
 这个 tarball 内含：
 
@@ -23,7 +23,7 @@ npm run pack
 安装：
 
 ```bash
-plugin_manager install_bundle /absolute/path/to/dsh-xborder-1.1.0.tgz
+plugin_manager install_bundle /absolute/path/to/dsh-xborder-1.2.0.tgz
 ```
 
 首次运行前安装 Python 依赖：

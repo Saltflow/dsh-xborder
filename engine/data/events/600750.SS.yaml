@@ -1,0 +1,45 @@
+company: 华润江中
+company_key: 600750.SS
+source_note: >
+  事件字段来自 2025 年年度报告摘要/审计报告。并表收入与并表净利润未在摘要中
+  单独披露，因此保留为 null，不按 0 处理；需要研究员或后续 Agent 从年报附注补全。
+events:
+  - event_id: 600750-2024-12-jiangzhong-yinpian
+    type: acquisition
+    close_date: 2024-12-01
+    target: 江中饮片
+    stake: 0.51
+    same_control: true
+    restated_years: [2023]
+    consideration: null
+    shares_issued: 0
+    acquired_revenue: null
+    acquired_net_income: null
+    consolidation_months: 1
+    one_off_gain: null
+    source_url: https://finance.sina.cn/2026-03-20/detail-inhrqimp7125199.d.html?vt=4
+    source_page: 2025 年年度报告摘要 / 审计报告
+    quote: 2024 年 12 月，公司以自有资金取得控股股东持有的江中饮片 51% 股权，属于同一控制下企业合并，并对 2023 年同期数据做了追溯调整。
+    confidence: medium
+    status: needs_review
+    notes: 同一控制下并购，历史比较期不可比；并表收入/净利润待年报附注补全。
+
+  - event_id: 600750-2025-jingcheng-huiyao
+    type: acquisition
+    close_date: 2025-06-30
+    target: 精诚徽药
+    stake: 0.70
+    same_control: null
+    restated_years: []
+    consideration: null
+    shares_issued: 0
+    acquired_revenue: null
+    acquired_net_income: null
+    consolidation_months: null
+    one_off_gain: null
+    source_url: https://finance.sina.cn/2026-03-20/detail-inhrqimp7125199.d.html?vt=4
+    source_page: 2025 年年度报告摘要
+    quote: 报告期内，公司完成精诚徽药的并购，补充六味地黄口服液、脑力静糖浆等品种。
+    confidence: low
+    status: needs_review
+    notes: 交割月份、并表收入和并表净利润未在摘要中确认；不纳入基准增长。

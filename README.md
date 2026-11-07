@@ -29,7 +29,8 @@
    - 可展开的参数论证和完整 Markdown 报告。
 
 图表控制：可切换基准/悲观/乐观、三情景/仅选中、含预测/仅历史，
-以及同行市场（全部/A/H/US/SG/JP）。所有图表数据同时写入 Markdown 报告第 9 节。
+以及同行市场（全部/A/H/US/SG/JP）。情景与时间范围只影响预测图；同行市场只影响同行对比表/散点；
+价格图始终是历史价格与当前 hurdle。所有图表数据同时写入 Markdown 报告第 9 节。
 
 ## 自动识别（A 股 / 港股）
 
@@ -44,6 +45,16 @@
 - 行业不属于三大专属模型时使用**通用经营模型**，并在报告中明确标注解释力边界。
 - 美股/新加坡/日本暂不支持任意代码自动识别；请使用内置代码，后续再扩展。
 - 未知或不支持的代码会返回可读原因，不再显示进程退出码。
+
+## 增长质量与事件层
+
+- 报告新增“增长质量与假设桥”、EPS bridge、并购/股本事件表。
+- 7 年收入 CAGR 为正但最近 2 年/最新报告期同比为负时，基准增长降为 0%，
+  不把历史 CAGR 直接外推。
+- 利润率/FCF 转化率使用 7 年去极值均值；终值 PE 与增长锚做一致性约束。
+- 事件文件位于 `engine/data/events/`；`600750.SS` 已登记江中饮片/精诚徽药事件。
+- Agent 可把事件候选写成 JSON，再执行
+  `python -m xborder events-import 600750.SS candidates.json` 导入并校验。
 
 ## 依赖
 
@@ -64,7 +75,7 @@ python -m pip install -r engine/requirements.txt
 ```bash
 cd dsh-xborder
 npm pack --dry-run               # 先检查打包内容
-npm run pack                    # 生成 dist/dsh-xborder-1.1.0.tgz
+npm run pack                    # 生成 dist/dsh-xborder-1.2.0.tgz
 ```
 
 - `npm pack` 生成的是可安装的 npm tarball，内含 `index.js`、`client.js`、`engine/`、

@@ -11,6 +11,7 @@ from pathlib import Path
 from . import __version__
 from .autoprovider import resolve_target
 from .config import resolve_peer_keys, settings_for
+from .events import events_from_candidates, save_events
 from .history import peer_metrics
 from .models import ReportBundle
 from .pipeline import build_bundle
@@ -87,6 +88,8 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         "dual_listing": bundle.dual_listing,
         "sensitivity": bundle.sensitivity,
         "heatmap": bundle.heatmap,
+        "events": bundle.events,
+        "diagnostics": bundle.diagnostics,
     }
 
 
@@ -197,6 +200,20 @@ def cmd_data(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_events_import(args: argparse.Namespace) -> int:
+    payload = json.loads(Path(args.json).read_text(encoding="utf-8-sig"))
+    rows = payload.get("events") if isinstance(payload, dict) else payload
+    event_set = events_from_candidates(args.company, rows or [])
+    path = save_events(
+        event_set,
+        Path(args.out) if args.out else None,
+    )
+    print(f"events: {path} ({len(event_set.events)} accepted)")
+    for flag in event_set.flags():
+        print(f"- {flag}")
+    return 0
+
+
 def cmd_list(_: argparse.Namespace) -> int:
     print("Companies:")
     for key, company in COMPANIES.items():
@@ -252,6 +269,15 @@ def build_parser() -> argparse.ArgumentParser:
     data.add_argument("--refresh", action="store_true")
     data.add_argument("--verbose", action="store_true")
     data.set_defaults(func=cmd_data)
+
+    events = sub.add_parser(
+        "events-import",
+        help="validate Agent/analyst JSON candidates and write a structured event file",
+    )
+    events.add_argument("company", help="company key, e.g. 600750.SS")
+    events.add_argument("json", help="JSON file containing an events array")
+    events.add_argument("--out", help="event directory (default: data/events)")
+    events.set_defaults(func=cmd_events_import)
 
     listing = sub.add_parser("list", help="list the curated universe")
     listing.set_defaults(func=cmd_list)

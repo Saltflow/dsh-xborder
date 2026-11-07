@@ -343,6 +343,8 @@ function summarize(bundle) {
     assumptions: bundle?.assumptions?.base ?? {},
     rationale: bundle?.assumptions?.rationale ?? {},
     fixed: bundle?.assumptions?.fixed ?? {},
+    diagnostics: bundle?.diagnostics ?? {},
+    events: bundle?.events ?? {},
     implied: {
       growth: number(base.implied_growth),
       exitMultiple: number(base.implied_exit_multiple),

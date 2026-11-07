@@ -46,7 +46,38 @@ window.__ModuleLoader__.load({
         sell: '5% 卖出',
         sensitivity: '9% 价格',
         peers: '同行',
+        peerComparison: '同行对比与行业位置',
+        peerEmpty: '没有符合当前市场筛选的同行；请切换到“全部”或检查行业数据。',
+        peerIndustry: '行业竞争力',
+        peerRelative: '相对估值',
+        peerRevenue: '收入CAGR',
+        peerRoe: '平均ROE',
+        peerPe: '当前PE',
+        peerPb: '当前PB',
+        peerTsr: 'TSR',
+        peerTarget: '目标公司',
+        peerMedian: '同行中位',
+        peerAbove: '高于',
+        peerBelow: '低于',
+        peerPremium: '溢价',
+        peerDiscount: '折价',
+        peerScopeHint: '同行市场只影响同行表/散点；情景与时间范围只影响预测图。',
         assumptions: '基准假设',
+        growthQuality: '增长质量',
+        growthWarning: '增长质量警告',
+        growth7y: '7年收入CAGR',
+        growth2y: '近2年收入CAGR',
+        growthTtm: '最新报告期同比',
+        growthBase: '基准增长',
+        growthLow: '悲观增长',
+        growthHigh: '乐观增长',
+        growthTrendBreak: '趋势断裂',
+        growthConfidence: '数据置信度',
+        growthEpsBridge: 'EPS桥',
+        growthEvents: '并购/事件',
+        growthRevenue: '收入',
+        growthYes: '是',
+        growthNo: '否',
         report: '完整 Markdown 报告',
         reportHint: '包含同行表、历史归因、终值交叉检验、风险和数据来源。',
         asOf: '数据截至 {date}',
@@ -161,7 +192,38 @@ window.__ModuleLoader__.load({
         sell: '5% sell',
         sensitivity: '9% price',
         peers: 'Peers',
+        peerComparison: 'Peer comparison and industry position',
+        peerEmpty: 'No peer matches the current market filter; switch to All or check the industry data.',
+        peerIndustry: 'Industry competitiveness',
+        peerRelative: 'Relative valuation',
+        peerRevenue: 'Revenue CAGR',
+        peerRoe: 'Average ROE',
+        peerPe: 'Current PE',
+        peerPb: 'Current PB',
+        peerTsr: 'TSR',
+        peerTarget: 'Target',
+        peerMedian: 'Peer median',
+        peerAbove: 'above',
+        peerBelow: 'below',
+        peerPremium: 'premium',
+        peerDiscount: 'discount',
+        peerScopeHint: 'The peer market filter only affects the peer table/scatter; scenario and time range only affect forecast charts.',
         assumptions: 'Base assumptions',
+        growthQuality: 'Growth quality',
+        growthWarning: 'Growth-quality warning',
+        growth7y: '7Y revenue CAGR',
+        growth2y: 'Last 2Y revenue CAGR',
+        growthTtm: 'Latest reported YoY',
+        growthBase: 'Base growth',
+        growthLow: 'Bear growth',
+        growthHigh: 'Bull growth',
+        growthTrendBreak: 'Trend break',
+        growthConfidence: 'Data confidence',
+        growthEpsBridge: 'EPS bridge',
+        growthEvents: 'M&A / events',
+        growthRevenue: 'Revenue',
+        growthYes: 'Yes',
+        growthNo: 'No',
         report: 'Full Markdown report',
         reportHint: 'Peer table, historical attribution, terminal cross-check, risks and sources.',
         asOf: 'Data as of {date}',
@@ -1105,6 +1167,118 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function PeerComparison({ summary, t, marketFilter }) {
+      const target = summary.targetMetrics
+      if (!target) return null
+      const peers = (summary.peerMetrics || []).filter(
+        (peer) => marketFilter === 'ALL' || peer.market === marketFilter,
+      )
+      const medianOf = (key) => {
+        const values = peers.map((peer) => Number(peer[key])).filter(Number.isFinite).sort((a, b) => a - b)
+        if (!values.length) return null
+        const mid = Math.floor(values.length / 2)
+        return values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2
+      }
+      const relative = (key, premiumLabel) => {
+        const peerMedian = medianOf(key)
+        const own = Number(target[key])
+        if (!Number.isFinite(own) || peerMedian === null || peerMedian === 0) return null
+        const delta = own / peerMedian - 1
+        const word =
+          premiumLabel
+            ? delta >= 0
+              ? t('peerPremium')
+              : t('peerDiscount')
+            : delta >= 0
+              ? t('peerAbove')
+              : t('peerBelow')
+        return { own, peerMedian, delta, word }
+      }
+      if (!peers.length) {
+        return h(
+          'section',
+          { className: 'xb-section xb-peer-comparison' },
+          h('h2', { className: 'xb-section-title' }, t('peerComparison')),
+          h('p', { className: 'xb-peer-empty' }, t('peerEmpty')),
+          h('p', { className: 'xb-param-line' }, t('peerScopeHint')),
+        )
+      }
+      const cards = [
+        ['peerIndustry', 'revenueCagr', t('peerRevenue'), false],
+        ['peerIndustry', 'avgRoe', t('peerRoe'), false],
+        ['peerRelative', 'currentPe', t('peerPe'), true],
+        ['peerRelative', 'currentPb', t('peerPb'), true],
+      ]
+      return h(
+        'section',
+        { className: 'xb-section xb-peer-comparison' },
+        h('h2', { className: 'xb-section-title' }, t('peerComparison')),
+        h(
+          'div',
+          { className: 'xb-peer-cards' },
+          cards.map(([, key, label, premium]) => {
+            const rel = relative(key, premium)
+            return h(
+              'div',
+              { key, className: 'xb-peer-card' },
+              h('span', null, label),
+              h('strong', null, key === 'currentPe' || key === 'currentPb' ? multiple(rel?.own) : pct(rel?.own)),
+              h(
+                'small',
+                null,
+                rel
+                  ? `${rel.word} ${Math.abs(rel.delta * 100).toFixed(0)}% · ${t('peerMedian')} ${
+                      key === 'currentPe' || key === 'currentPb' ? multiple(rel.peerMedian) : pct(rel.peerMedian)
+                    }`
+                  : '—',
+              ),
+            )
+          }),
+        ),
+        h(
+          'div',
+          { className: 'xb-table-wrap' },
+          h(
+            'table',
+            { className: 'xb-table xb-table-compact' },
+            h(
+              'thead',
+              null,
+              h(
+                'tr',
+                null,
+                h('th', null, t('company')),
+                h('th', null, t('peerTableMarket')),
+                h('th', { className: 'xb-num' }, t('peerRevenue')),
+                h('th', { className: 'xb-num' }, t('peerRoe')),
+                h('th', { className: 'xb-num' }, t('peerPe')),
+                h('th', { className: 'xb-num' }, t('peerPb')),
+                h('th', { className: 'xb-num' }, t('peerTsr')),
+              ),
+            ),
+            h(
+              'tbody',
+              null,
+              [target, ...peers].map((row) =>
+                h(
+                  'tr',
+                  { key: row.key, className: row.key === target.key ? 'xb-row-base' : '' },
+                  h('td', null, row.name),
+                  h('td', null, row.market || '—'),
+                  h('td', { className: 'xb-num' }, pct(row.revenueCagr)),
+                  h('td', { className: 'xb-num' }, pct(row.avgRoe)),
+                  h('td', { className: 'xb-num' }, multiple(row.currentPe)),
+                  h('td', { className: 'xb-num' }, multiple(row.currentPb)),
+                  h('td', { className: 'xb-num' }, pct(row.tsr)),
+                ),
+              ),
+            ),
+          ),
+        ),
+        h('p', { className: 'xb-param-line' }, t('peerScopeHint')),
+      )
+    }
+
     function PeerScatter({ summary, t, marketFilter }) {
       const target = summary.targetMetrics
       if (!target) return null
@@ -1509,6 +1683,86 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function GrowthWarning({ summary, t }) {
+      const diagnostics = summary.diagnostics || {}
+      if (!diagnostics.trend_break) return null
+      const reasons = Array.isArray(diagnostics.trend_break_reasons)
+        ? diagnostics.trend_break_reasons.join('；')
+        : ''
+      return h(
+        'section',
+        { className: 'xb-growth-warning' },
+        h('strong', null, t('growthWarning')),
+        h('p', null, reasons),
+        h(
+          'p',
+          null,
+          `${t('growthBase')}: ${pct(diagnostics.base_growth)} · ${t('growthLow')}: ${pct(
+            diagnostics.low_growth,
+          )} · ${t('growthHigh')}: ${pct(diagnostics.high_growth)}`,
+        ),
+      )
+    }
+
+    function GrowthQuality({ summary, t }) {
+      const diagnostics = summary.diagnostics || {}
+      if (diagnostics.base_growth === undefined || diagnostics.base_growth === null) return null
+      const rows = [
+        [t('growth7y'), pct(diagnostics.reported_cagr)],
+        [t('growth2y'), pct(diagnostics.recent_2y_cagr)],
+        [t('growthTtm'), pct(diagnostics.latest_yoy)],
+        [t('growthBase'), pct(diagnostics.base_growth)],
+        [t('growthLow'), pct(diagnostics.low_growth)],
+        [t('growthHigh'), pct(diagnostics.high_growth)],
+        [t('growthTrendBreak'), diagnostics.trend_break ? t('growthYes') : t('growthNo')],
+        [t('growthConfidence'), diagnostics.confidence || '—'],
+      ]
+      const bridge = diagnostics.eps_bridge || {}
+      const bridgeRows = Object.keys(bridge).length
+        ? [
+            [t('growthRevenue'), pct(bridge.revenue_growth)],
+            [t('assumptionMargin'), pct(bridge.margin_growth)],
+            [t('growthEpsBridge'), pct(bridge.eps_growth)],
+          ]
+        : []
+      const events = summary.events?.events || []
+      return h(
+        'div',
+        { className: 'xb-growth' },
+        h('h3', null, t('growthQuality')),
+        h(
+          'div',
+          { className: 'xb-growth-grid' },
+          rows.map(([label, value]) =>
+            h(
+              'div',
+              { key: label, className: 'xb-growth-cell' },
+              h('span', null, label),
+              h('strong', null, value),
+            ),
+          ),
+        ),
+        events.length
+          ? h(
+              'p',
+              { className: 'xb-param-line' },
+              `${t('growthEvents')}: ${events
+                .map((event) => `${event.target || event.type}（${event.status || '—'}）`)
+                .join('、')}`,
+            )
+          : null,
+        bridgeRows.length
+          ? h(
+              'div',
+              { className: 'xb-rationale' },
+              bridgeRows.map(([label, value]) =>
+                h('p', { key: label }, h('strong', null, `${label}: `), value),
+              ),
+            )
+          : null,
+      )
+    }
+
     function ScenarioTable({ summary, t, language }) {
       const rows = Array.isArray(summary.scenarios) ? summary.scenarios : []
       if (!rows.length) return null
@@ -1585,6 +1839,7 @@ window.__ModuleLoader__.load({
         'details',
         { className: 'xb-params' },
         h('summary', null, t('paramsTitle')),
+        h(GrowthQuality, { summary, t }),
         h(Assumptions, { summary, t }),
         summary.terminalBasis
           ? h('p', { className: 'xb-param-line' }, `${t('paramsTerminal')}: ${summary.terminalBasis}`)
@@ -1865,6 +2120,7 @@ window.__ModuleLoader__.load({
                   ),
                 ),
                 h(Verdict, { summary, t, language }),
+                h(GrowthWarning, { summary, t }),
                 h(
                   'div',
                   { className: 'xb-metrics' },
@@ -1916,6 +2172,7 @@ window.__ModuleLoader__.load({
                             type: 'button',
                             className: 'xb-control',
                             'aria-pressed': scenario === key,
+                            disabled: !showForecast,
                             onClick: () => setScenario(key),
                           },
                           scenarioLabel({ key }, language),
@@ -1932,6 +2189,7 @@ window.__ModuleLoader__.load({
                           type: 'button',
                           className: 'xb-control',
                           'aria-pressed': showAllScenarios,
+                          disabled: !showForecast,
                           onClick: () => setShowAllScenarios(true),
                         },
                         t('allScenarios'),
@@ -1942,6 +2200,7 @@ window.__ModuleLoader__.load({
                           type: 'button',
                           className: 'xb-control',
                           'aria-pressed': !showAllScenarios,
+                          disabled: !showForecast,
                           onClick: () => setShowAllScenarios(false),
                         },
                         t('selectedScenario'),
@@ -1991,6 +2250,7 @@ window.__ModuleLoader__.load({
                       ),
                     ),
                   ),
+                  h('p', { className: 'xb-control-hint' }, t('peerScopeHint')),
                   h(
                     'div',
                     { className: 'xb-charts' },
@@ -2016,6 +2276,7 @@ window.__ModuleLoader__.load({
                     h(HeatmapChart, { summary, t }),
                   ),
                 ),
+                h(PeerComparison, { summary, t, marketFilter: peerMarket }),
                 h(ScenarioTable, { summary, t, language }),
                 h(ParamsPanel, { summary, t }),
                 summary.peers?.length
@@ -2157,6 +2418,8 @@ window.__ModuleLoader__.load({
 .xb-section-hint { margin: 0; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-controls { display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 9px 10px; border-radius: 10px;
   border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.22)); background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.04)); }
+.xb-control-hint { margin: 0; font-size: 10px; line-height: 1.45; color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-control:disabled { opacity: .42; cursor: not-allowed; }
 .xb-control-group { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .xb-control-label { font-size: 10px; font-weight: 600; color: var(--dsw-alias-label-secondary, #6b7280); margin-right: 2px; }
 .xb-control { font: inherit; font-size: 11px; cursor: pointer; color: inherit; padding: 4px 9px; border-radius: 999px;
@@ -2203,6 +2466,24 @@ window.__ModuleLoader__.load({
 .xb-rationale { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
 .xb-rationale p { margin: 0; font-size: 11px; line-height: 1.55; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-rationale strong { color: var(--dsw-alias-label-primary, inherit); }
+.xb-growth-warning { padding: 11px 14px; border-radius: 10px; border: 1px solid color-mix(in srgb, var(--dsw-alias-state-warn-primary, #c47f17) 34%, transparent);
+  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary, #c47f17) 9%, transparent); font-size: 11px; line-height: 1.55; }
+.xb-growth-warning strong { display: block; margin-bottom: 3px; color: var(--dsw-alias-state-warn-primary, #c47f17); }
+.xb-growth-warning p { margin: 0 0 3px; color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-growth-warning p:last-child { margin-bottom: 0; }
+.xb-growth { margin: 10px 0 4px; }
+.xb-growth h3 { margin: 0 0 7px; font-size: 12px; font-weight: 650; }
+.xb-growth-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 6px; }
+.xb-growth-cell { padding: 7px 9px; border-radius: 8px; background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.06)); display: flex; flex-direction: column; gap: 2px; }
+.xb-growth-cell span { font-size: 10px; color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-growth-cell strong { font-size: 12px; font-variant-numeric: tabular-nums; }
+.xb-peer-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; margin-bottom: 10px; }
+.xb-peer-card { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border-radius: 9px;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.22)); background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.06)); }
+.xb-peer-card span { font-size: 10px; color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-peer-card strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.xb-peer-card small { font-size: 10px; line-height: 1.4; color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-peer-empty { margin: 0 0 4px; font-size: 12px; color: var(--dsw-alias-state-warn-primary, #c47f17); }
 .xb-warnings { margin-top: 8px; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-state-warn-primary, #c47f17); }
 .xb-warnings ul { margin: 4px 0 0; padding-left: 18px; }
 @media (max-width: 900px) { .xb-charts { grid-template-columns: 1fr; } .xb-chart-wide { grid-column: auto; } }
@@ -2275,6 +2556,9 @@ window.__ModuleLoader__.load({
         TsrWaterfall,
         PeerScatter,
         HeatmapChart,
+        GrowthWarning,
+        GrowthQuality,
+        PeerComparison,
         translate,
       },
     }

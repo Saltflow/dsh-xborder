@@ -171,6 +171,8 @@ class CompanyHistory:
     current_shares: float | None = None
     ttm_revenue: float | None = None
     ttm_net_income: float | None = None
+    latest_yoy_revenue: float | None = None
+    latest_yoy_net_income: float | None = None
     adjusted_close: dict[date, float] = field(default_factory=dict)
     source_notes: dict[str, str] = field(default_factory=dict)
     flags: list[str] = field(default_factory=list)
@@ -274,6 +276,8 @@ class CompanyHistory:
             "current_shares": self.current_shares,
             "ttm_revenue": self.ttm_revenue,
             "ttm_net_income": self.ttm_net_income,
+            "latest_yoy_revenue": self.latest_yoy_revenue,
+            "latest_yoy_net_income": self.latest_yoy_net_income,
             "price_currency": self.company.price_currency,
             "financial_currency": self.company.financial_currency,
             "fx_current": self.fx_current,
@@ -295,6 +299,7 @@ class Assumptions:
     high: dict[str, float]
     rationale: dict[str, str] = field(default_factory=dict)
     fixed: dict[str, float] = field(default_factory=dict)
+    diagnostics: dict[str, Any] = field(default_factory=dict)
 
     def scenario(self, name: str) -> dict[str, float]:
         if name == "base":
@@ -360,6 +365,8 @@ class ReportBundle:
     dual_listing: dict[str, object] | None = None
     sensitivity: list[dict[str, object]] = field(default_factory=list)
     heatmap: dict[str, object] | None = None
+    events: dict[str, object] = field(default_factory=dict)
+    diagnostics: dict[str, object] = field(default_factory=dict)
 
 
 def cagr_from_values(values: Iterable[float], periods: int) -> float | None:

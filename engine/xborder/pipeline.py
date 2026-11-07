@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from .config import Settings
+from .events import load_events
 from .models import Company, ReportBundle
 from .repository import ResearchRepository
 from .risk import model_failure_conditions, risks_for
@@ -29,7 +30,8 @@ def build_bundle(
     target, peers, selection_notes = repo.load_bundle(
         target_key, explicit_peers, auto_peers
     )
-    assumptions = derive_assumptions(target, settings)
+    event_set = load_events(target.company.key)
+    assumptions = derive_assumptions(target, settings, event_set)
     if overrides:
         assumptions = apply_overrides(assumptions, overrides)
     valuations = evaluate(target, assumptions, settings)
@@ -59,4 +61,6 @@ def build_bundle(
         dual_listing=dual,
         sensitivity=sens,
         heatmap=heatmap,
+        events=event_set.to_dict(),
+        diagnostics=assumptions.diagnostics,
     )

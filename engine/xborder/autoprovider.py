@@ -156,6 +156,56 @@ class AutoProvisioner:
             return None
         return max(ranked, key=lambda item: item[0])[1]
 
+    def _a_industry_rows(self, industry: str) -> list[dict[str, Any]]:
+        """A-share fallback when the industry-board quote endpoint is down."""
+
+        rows: list[dict[str, Any]] = []
+        for page in range(1, 3):
+            params = {
+                "reportName": PROFILE_REPORT,
+                "columns": "SECUCODE,SECURITY_CODE,SECURITY_NAME_ABBR,ORG_NAME_EN,EM2016,INDUSTRYCSRC1",
+                "filter": f'(EM2016="{industry}")',
+                "pageNumber": page,
+                "pageSize": 100,
+                "source": "HSF10",
+                "client": "PC",
+            }
+            try:
+                response = self.cache.get_json(EM_BASE, params=params)
+            except DataUnavailable:
+                break
+            payload = response.payload
+            result = payload.get("result") if isinstance(payload, dict) else None
+            batch = result.get("data") if isinstance(result, dict) else None
+            if not batch:
+                break
+            rows.extend(batch)
+            if len(batch) < 100:
+                break
+        return rows
+
+    def _a_quotes(self, codes: list[str]) -> dict[str, dict[str, Any]]:
+        quotes: dict[str, dict[str, Any]] = {}
+        for start in range(0, len(codes), 50):
+            chunk = codes[start : start + 50]
+            secids = ",".join(
+                f"{'1' if code.startswith(('6', '9')) else '0'}.{code}"
+                for code in chunk
+            )
+            try:
+                response = self.cache.get_json(
+                    PUSH_BATCH,
+                    params={"secids": secids, "fields": "f12,f14,f20,f21"},
+                )
+            except DataUnavailable:
+                continue
+            payload = response.payload
+            data = payload.get("data") if isinstance(payload, dict) else None
+            for row in (data or {}).get("diff") or []:
+                if isinstance(row, dict) and row.get("f12"):
+                    quotes[str(row["f12"])] = row
+        return quotes
+
     def _board_members(self, board_code: str) -> list[dict[str, Any]]:
         params = {
             "pn": 1,
@@ -457,6 +507,53 @@ class AutoProvisioner:
                 peer = self._peer_company(row, company)
                 if peer is not None and peer.key != company.key:
                     peers.append(peer)
+                if len(peers) >= 5:
+                    break
+        # The industry-board quote endpoint is sometimes rate-limited (502).
+        # Fall back to the F10 industry classification, which is a separate
+        # data-center endpoint and still gives a comparable A-share universe.
+        if len(peers) < 3 and industry:
+            rows = self._a_industry_rows(industry)
+            codes = [str(row.get("SECURITY_CODE") or "") for row in rows]
+            quotes = self._a_quotes([code for code in codes if code])
+            target_cap = _to_float((quotes.get(code) or {}).get("f20")) or 0
+            ranked = sorted(
+                (
+                    (row, quotes.get(str(row.get("SECURITY_CODE") or ""), {}))
+                    for row in rows
+                ),
+                key=lambda item: _to_float(item[1].get("f20")) or 0,
+                reverse=True,
+            )
+            existing = {peer.key for peer in peers}
+            for row, quote in ranked:
+                peer_code = str(row.get("SECURITY_CODE") or "")
+                if not re.fullmatch(r"\d{6}", peer_code) or peer_code == code:
+                    continue
+                peer_key = f"{peer_code}{'.SS' if peer_code.startswith(('6', '9')) else '.SZ'}"
+                if peer_key in existing:
+                    continue
+                peer_cap = _to_float(quote.get("f20")) or 0
+                if target_cap and peer_cap and peer_cap < target_cap * 0.01:
+                    continue
+                peer = Company(
+                    key=peer_key,
+                    name=str(row.get("SECURITY_NAME_ABBR") or peer_code),
+                    name_en=str(row.get("ORG_NAME_EN") or row.get("SECURITY_NAME_ABBR") or peer_code),
+                    market="A",
+                    exchange="SSE" if peer_key.endswith(".SS") else "SZSE",
+                    sector=company.sector,
+                    subsector=company.subsector,
+                    financial_currency="CNY",
+                    price_currency="CNY",
+                    fiscal_year_end="12-31",
+                    yahoo=peer_key,
+                    eastmoney=f"{peer_code}.{'SH' if peer_key.endswith('.SS') else 'SZ'}",
+                    description=f"自动识别的同行业 A 股公司（{company.subsector}）",
+                    business_tags=company.business_tags,
+                )
+                peers.append(peer)
+                existing.add(peer_key)
                 if len(peers) >= 5:
                     break
         logger.info(
