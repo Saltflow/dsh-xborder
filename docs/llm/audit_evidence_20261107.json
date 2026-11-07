@@ -1,0 +1,96 @@
+{
+  "date": "2026-11-07",
+  "audited_commit": "580dbe214d843bb426a3a9adc51a32b8c0f2aa65",
+  "scope": "offline synthetic fixtures; no live market report or external network calls",
+  "normalization": "Only the temporary import-output pathname is normalized; numeric results and error text are preserved.",
+  "python": {
+    "missing_revenue": {
+      "error_type": "TypeError",
+      "message": "unsupported format string passed to NoneType.__format__"
+    },
+    "currency": {
+      "quote_currency": "HKD",
+      "valuation_currency": "CNY",
+      "current_quote": 21.465021162816598,
+      "current_financial": 19.318519046534938,
+      "hurdle_financial": 20.335283206878884,
+      "expected_hurdle_quote": 22.594759118754315,
+      "irr": 0.07900527228425747,
+      "report_headline": "> **结论先行**：当前价 HK$21.47，基准情景 7% hurdle 买入价约 HK$20.34，5% hurdle 卖出价约 HK$22.84。当前价对应基准 IRR **7.9%**；仅满足5% hurdle，不满足7%（持有/等待区），需下跌 5.3% 才到7%买入价。"
+    },
+    "buyback_funding": {
+      "without": {
+        "equity": 168.0,
+        "shares": 10.0,
+        "bvps": 16.8
+      },
+      "with_10_percent_buyback": {
+        "equity": 168.0,
+        "shares": 9.0,
+        "bvps": 18.666666666666668
+      },
+      "equity_cash_deduction": 0.0
+    },
+    "event_effect": {
+      "no_event_base": {
+        "revenue_growth": 0.1,
+        "net_margin": 0.20000000000000004,
+        "fcf_conversion": 1.0,
+        "payout": 0.5,
+        "terminal_pe": 12.0
+      },
+      "unquantified_event_base": {
+        "revenue_growth": 0.1,
+        "net_margin": 0.20000000000000004,
+        "fcf_conversion": 1.0,
+        "payout": 0.5,
+        "terminal_pe": 12.0
+      },
+      "quantified_event_base": {
+        "revenue_growth": 0.1,
+        "net_margin": 0.20000000000000004,
+        "fcf_conversion": 1.0,
+        "payout": 0.5,
+        "terminal_pe": 12.0
+      },
+      "unquantified_rationale": "7年收入CAGR +12.2%，最近一期同比 +19.5%；7年去极值增长 +8.7%。基准取近期与长期各 50%，并限制在近期增速 +2pp 以内。 存在未量化并表收入的并购，未把并购增长外推。 基准 10.0%（悲观 0.0%，乐观 15.0%）。7年首尾CAGR 12.2%，未直接外推。",
+      "profit_only_hides_missing_revenue": true
+    },
+    "python_peer_metric": {
+      "current_pe": 5.0
+    },
+    "cache_freshness": {
+      "retrieved_at": "2000-01-01T00:00:00+00:00",
+      "from_cache": true,
+      "network_calls": 0
+    },
+    "cache_atomicity": {
+      "returned_payload": {
+        "price": 99
+      },
+      "advertised_sha256": "89653e39ea989d1d70dc904c11411ba28804d29c22ec98d92f8213b75e7167c8",
+      "actual_sha256": "1e2fecca76a2a5ecd104c078ba1c7479a168ecbb96b5cee60cb838f14089869a",
+      "hash_matches": false
+    },
+    "invalid_event_import": {
+      "before_count": 1,
+      "after_count": 0,
+      "exit_code": 0,
+      "stdout": "events: <temporary-dir>/events/TEST.SS.yaml (0 accepted)"
+    }
+  },
+  "javascript": {
+    "currency": {
+      "actualZone": "hold",
+      "expectedZone": "buy",
+      "currentQuote": 21.465021162816598,
+      "displayedHurdleQuote": 20.335283206878884,
+      "expectedHurdleQuote": 22.594759118754315,
+      "currentIrr": 0.07900527228425747
+    },
+    "peerPe": {
+      "python": 5,
+      "javascript": 10
+    }
+  }
+}
