@@ -7,6 +7,9 @@ from xborder.business import required_inputs
 from xborder.contract import unit_for
 
 DESCRIPTIONS = {
+    "railway": "铁路",
+    "ports": "港口",
+    "coal_chemical": "煤化工",
     "coal": "coal",
     "oil_gas": "oil_gas",
     "coal_power": "火电",
@@ -26,6 +29,20 @@ DESCRIPTIONS = {
     "appliances": "家电",
 }
 VALUES = {
+    "freight_tonne_km": 10,
+    "capacity_tonne_km": 20,
+    "price_per_tonne_km": 10,
+    "unit_cost_per_tonne_km": 2,
+    "throughput_tonnes": 10,
+    "capacity_tonnes": 20,
+    "handling_fee": 10,
+    "unit_handling_cost": 2,
+    "output_volume": 8,
+    "product_price": 20,
+    "coal_per_unit": 2,
+    "energy_per_unit": 1,
+    "energy_price": 1,
+    "conversion_unit_cost": 2,
     "opex": 1,
     "depreciation": 1,
     "interest": 1,
@@ -35,6 +52,7 @@ VALUES = {
     "equity_allocation": 0,
     "terminal_multiple": 10,
     "volume": 10,
+    "sell_through_volume": 10,
     "price": 10,
     "unit_cost": 2,
     "trade_volume": 2,
@@ -137,6 +155,7 @@ def context(profile="coal", years=2):
         "head_office_cost",
         "intersegment_revenue",
         "intersegment_cost",
+        "intersegment_cashflow",
         "payout",
         "terminal_multiple",
     ]
@@ -194,6 +213,7 @@ def context(profile="coal", years=2):
                     "equity": 1000,
                     "earning_assets": 100,
                     "investment_assets": 100,
+                    "channel_inventory": 10,
                 },
                 "paths": paths,
                 "commercial_date": f"{year - 10}-01-01",

@@ -33,6 +33,42 @@ def iso_date(value, label):
         raise ResearchGap("missing_date", f"{label}: ISO date required") from None
 
 
+def source_span(body, quote):
+    """Map layout-only whitespace to original text; never join numeric columns."""
+
+    def cjk(char):
+        return bool(char) and "\u3400" <= char <= "\u9fff"
+
+    def normalized(text):
+        chars, positions = [], []
+        index = 0
+        while index < len(text):
+            if not text[index].isspace():
+                chars.append(text[index])
+                positions.append(index)
+                index += 1
+                continue
+            end = index
+            while end < len(text) and text[end].isspace():
+                end += 1
+            left = text[index - 1] if index else ""
+            right = text[end] if end < len(text) else ""
+            if chars and end < len(text) and not (cjk(left) and cjk(right)):
+                chars.append(" ")
+                positions.append(index)
+            index = end
+        return "".join(chars), positions
+
+    if quote in body:
+        return quote
+    text, positions = normalized(body)
+    needle, _ = normalized(quote)
+    offset = text.find(needle) if needle else -1
+    if offset < 0:
+        return None
+    return body[positions[offset] : positions[offset + len(needle) - 1] + 1]
+
+
 def validate_context(raw, symbol=None):
     if not isinstance(raw, dict):
         raise ResearchGap("invalid_context", "research context must be an object")
@@ -82,16 +118,19 @@ def validate_context(raw, symbol=None):
         eid = item.get("id")
         src = sources.get(item.get("source_id"))
         quote = item.get("quote", "")
-        if (
-            not eid
-            or eid in evidence
-            or not src
-            or not quote
-            or quote not in src["text"]
-        ):
+        matched = (
+            source_span(src["text"], quote)
+            if src and isinstance(quote, str) and quote
+            else None
+        )
+        if not eid or eid in evidence or not src or not quote or matched is None:
             raise ResearchGap(
                 "invalid_evidence", f"{eid}: quotation must match source text"
             )
+        if matched != quote:
+            item["extracted_quote"] = quote
+            item["quote"] = matched
+            item["match_basis"] = "layout_whitespace_mapped_to_original"
         if not item.get("period") or not item.get("locator"):
             raise ResearchGap("invalid_evidence", f"{eid}: period and locator required")
         evidence[eid] = item
@@ -103,9 +142,11 @@ def validate_context(raw, symbol=None):
             )
 
     if ctx.get("gaps"):
-        raise ResearchGap(
+        error = ResearchGap(
             "research_incomplete", "; ".join(str(gap) for gap in ctx["gaps"])
         )
+        error.verified_evidence = list(evidence.values())
+        raise error
 
     refs(identity.get("evidence_ids"), "issuer identity")
     years = ctx.get("years", [])
@@ -240,6 +281,14 @@ def validate_context(raw, symbol=None):
                 )
         opening = segment.get("opening", {})
         finite(opening.get("equity"), f"{segment['id']}/opening/equity")
+        if (
+            profile in {"beverage", "appliances"}
+            and finite(opening.get("channel_inventory"), "opening/channel_inventory")
+            < 0
+        ):
+            raise ResearchGap(
+                "channel_inventory", "opening channel inventory must be nonnegative"
+            )
         for key in (
             {"earning_assets"}
             if profile == "bank"
@@ -269,6 +318,7 @@ def validate_context(raw, symbol=None):
             "head_office_cost",
             "intersegment_revenue",
             "intersegment_cost",
+            "intersegment_cashflow",
             "terminal_multiple",
         }
         if set(finance) != expected:

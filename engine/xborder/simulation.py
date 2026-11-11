@@ -37,7 +37,32 @@ def operating(profile, p, previous, operating_fraction=1.0, period_fraction=1.0)
         noncash_expense
     ) = required_capital = 0.0
     extra = {}
-    if profile == "coal":
+    if profile == "railway":
+        if p["freight_tonne_km"] > p["capacity_tonne_km"]:
+            raise ResearchGap(
+                "capacity_constraint", "rail freight exceeds available capacity"
+            )
+        revenue = p["freight_tonne_km"] * p["price_per_tonne_km"]
+        cost = p["freight_tonne_km"] * p["unit_cost_per_tonne_km"]
+    elif profile == "ports":
+        if p["throughput_tonnes"] > p["capacity_tonnes"]:
+            raise ResearchGap(
+                "capacity_constraint", "port throughput exceeds available capacity"
+            )
+        revenue = p["throughput_tonnes"] * p["handling_fee"]
+        cost = p["throughput_tonnes"] * p["unit_handling_cost"]
+    elif profile == "coal_chemical":
+        if p["output_volume"] > p["capacity"]:
+            raise ResearchGap(
+                "capacity_constraint", "chemical output exceeds available capacity"
+            )
+        revenue = p["output_volume"] * p["product_price"]
+        cost = p["output_volume"] * (
+            p["coal_per_unit"] * p["coal_price"]
+            + p["energy_per_unit"] * p["energy_price"]
+            + p["conversion_unit_cost"]
+        )
+    elif profile == "coal":
         if p["volume"] * period_fraction > p["reserves"]:
             raise ResearchGap(
                 "resource_constraint", "coal output exceeds available reserves"
@@ -52,9 +77,13 @@ def operating(profile, p, previous, operating_fraction=1.0, period_fraction=1.0)
         if volume * period_fraction > p["reserves"] or p["fx"] <= 0:
             raise ResearchGap("resource_constraint", "invalid oil/gas reserves or FX")
         revenue = (
-            p["oil_volume"] * p["oil_price"] + p["gas_volume"] * p["gas_price"]
+            p["oil_volume"] * p["oil_price"]
+            + p["gas_volume"] * p["gas_price"]
+            + p["trade_volume"] * p["trade_price"]
         ) * p["fx"]
-        cost = volume * p["unit_cost"] * p["fx"] + p["resource_tax"]
+        cost = (volume * p["unit_cost"] + p["trade_volume"] * p["trade_unit_cost"]) * p[
+            "fx"
+        ] + p["resource_tax"]
         extra["closing_reserves"] = (
             p["reserves"] + (p["reserve_additions"] - volume) * period_fraction
         )
@@ -140,10 +169,28 @@ def operating(profile, p, previous, operating_fraction=1.0, period_fraction=1.0)
         revenue = p["paying_users"] * p["spend_per_user"] * p["product_availability"]
         cost = p["service_cost"] + p["research_cost"] + p["marketing_cost"]
     elif profile in {"pharma", "beverage", "appliances"}:
-        # volume means shipments; channel accumulation is not sustainable sell-through.
-        sold = p["volume"] - p.get("channel_inventory_change", 0)
+        # Manufacturer revenue follows shipments, including channel build/destocking.
+        sold = (
+            p["volume"]
+            if profile == "pharma"
+            else p["sell_through_volume"] + p["channel_inventory_change"]
+        )
         if sold < 0:
-            raise ResearchGap("invalid_assumption", "channel build exceeds shipments")
+            raise ResearchGap(
+                "invalid_assumption", "destocking exceeds consumer demand"
+            )
+        if profile in {"beverage", "appliances"}:
+            channel = (
+                previous["channel_inventory"]
+                + p["channel_inventory_change"] * period_fraction
+            )
+            if channel < 0:
+                raise ResearchGap(
+                    "channel_inventory",
+                    "channel destocking exceeds available inventory",
+                )
+            extra["channel_inventory"] = channel
+            extra["shipments"] = sold * period_fraction
         revenue = sold * p["price"]
         cost = sold * p["unit_cost"] + p.get("research_cost", 0) + p["marketing_cost"]
     else:
@@ -328,7 +375,9 @@ def simulate(ctx, scenario="base", include_pending=False):
         )
         revenue -= f["intersegment_revenue"]
         ni -= adjustments
-        fcf -= adjustments
+        cash_adjustment = f["head_office_cost"] + f["intersegment_cashflow"]
+        fcf -= cash_adjustment
+        asset_change += cash_adjustment - adjustments
         tx_equity = tx_shares = 0.0
         for tx in txs.values():
             if tx["status"] == "pending" and not include_pending:
@@ -571,6 +620,9 @@ def parameter_sensitivity(ctx, segment_id, key, factors=(0.9, 1.0, 1.1)):
 
 
 AXES = {
+    "railway": ("price_per_tonne_km", "unit_cost_per_tonne_km"),
+    "ports": ("handling_fee", "unit_handling_cost"),
+    "coal_chemical": ("product_price", "coal_price"),
     "coal": ("price", "unit_cost"),
     "oil_gas": ("oil_price", "unit_cost"),
     "coal_power": ("tariff", "coal_price"),

@@ -72,6 +72,9 @@ The terminal method is explicitly shareholder dividends plus a sum-of-parts term
 | Pharmaceuticals | Covered | Pending |
 | Beverages, including beer and spirits | Covered shared quantity/price contract | Pending each business subtype |
 | Appliances | Covered | Pending |
+| Railway freight | Covered | Pending |
+| Ports | Covered | Pending |
+| Coal chemicals | Covered | Pending |
 
 Additional tests cover A/H identity, changing tickers while keeping business evidence, business changes, unknown business rejection, negative earnings, construction without operating revenue, CSM versus cash, bank asset growth, same-model heatmaps, closing-date/placement-share matrices and actual-period discounting.
 
@@ -116,7 +119,7 @@ Actual request receipts are retained under the independent project's `.tmp/accep
 - A/H report discovery now searches both issuer listing venues while preserving the selected price/security. Linked PDF discovery follows report landing pages. Page ranking recognizes traditional Chinese financial headings.
 - Headless Edge loaded the installed plugin successfully. A clearly labelled synthetic seven-year report rendered with no browser errors. Printing initially clipped at one page; fixing ancestor layout/overflow produced five complete pages with the final assumptions/source section retained. This is UI/PDF acceptance only, not real financial acceptance.
 
-The full 17-row primary-disclosure numerical acceptance matrix is still pending. Do not promote this candidate as a completed release based on the passing offline suite or the successful explicit-gap responses.
+The full 20-row primary-disclosure numerical acceptance matrix is still pending. Do not promote this candidate as a completed release based on the passing offline suite or the successful explicit-gap responses.
 
 Package provenance can be checked after a scoped commit with:
 
@@ -127,3 +130,13 @@ python scripts/verify_release.py dist/dsh-xborder-1.3.0.tgz --out dist/release-r
 This verifies every archive member byte-for-byte against the selected Git commit. It does not claim live research acceptance.
 
 Independent-directory verification: 113 Python tests and 15 Host tests passed. The parent validation suite passed 7 tests. Credential-pattern scanning found no private keys or common provider/GitHub token literals in the 76 scoped source files. These checks do not replace the pending real numerical cases.
+
+
+The Shenhua disclosure review additionally identified railway, ports and coal chemicals. These now have separate input contracts, capacity constraints and numerical price/cost paths; they are not mapped to oil/gas or a generic model. Their real disclosure numerical cases are also pending. Oil/gas trade is separate from owned production and reserves. Consumer shipments are sell-through plus channel inventory movement, with an inventory constraint. Intersegment profit and cash eliminations are separate ledger inputs.
+
+
+Fifth-round live UI receipt: HTTP 200 in 586.728 seconds with no browser errors. The test initially addressed the workspace search input instead of the company-code textbox, so the actual submitted symbol was **601088.SS (Shenhua)**, not the intended CNOOC. The receipt is explicitly annotated and must not be counted as CNOOC UI acceptance. `scripts/check_panel.cjs` now selects the labelled company textbox and asserts the actual POST symbol; its synthetic replay submitted TEST correctly with zero model calls.
+
+The Shenhua result was initially rejected because an extracted quotation removed a Chinese line break. Source-span validation now maps only layout whitespace back to the exact original substring, retains `extracted_quote` and the matching basis, and never joins numeric columns or changes letters/digits. Offline replay verified all 19 quotations and then returned the actual report-chain gaps. This remains an incomplete real numerical case.
+
+Additional cash, inventory, trading and report-discovered business tests bring the current Python suite to 124 cases; Host remains 15. Real-case acceptance is still pending regardless of these test counts.

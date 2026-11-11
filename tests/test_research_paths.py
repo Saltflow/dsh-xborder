@@ -5,7 +5,7 @@ import pytest
 from xborder.business import MODEL_INPUTS, profile_from_company
 from xborder.cli import main
 from xborder.identity import issuer_key, known_company, normalize_listing
-from xborder.research_context import ResearchGap, validate_context
+from xborder.research_context import ResearchGap, source_span, validate_context
 from xborder.research_report import render
 from xborder.simulation import (
     parameter_sensitivity,
@@ -423,3 +423,89 @@ def test_invalid_context_cannot_display_unvalidated_model_selection(tmp_path):
     result = json.loads(bundle.read_text(encoding="utf8"))
     assert result["status"] == "unavailable"
     assert "model_selection" not in result["research_context"]
+
+
+def test_oil_trading_does_not_deplete_owned_reserves():
+    c = context("oil_gas")
+    a = run_context(c)["scenarios"]["base"]["years"][0]
+    c["segments"][0]["paths"]["base"]["trade_volume"]["values"][0] += 10
+    b = run_context(c)["scenarios"]["base"]["years"][0]
+    assert b["revenue"] > a["revenue"]
+    assert b["segments"][0]["closing_reserves"] == a["segments"][0]["closing_reserves"]
+
+
+@pytest.mark.parametrize("profile", ["beverage", "appliances"])
+def test_channel_build_increases_shipments_and_is_reversed_by_destocking(profile):
+    c = context(profile)
+    a = run_context(c)["scenarios"]["base"]["years"]
+    c["segments"][0]["paths"]["base"]["channel_inventory_change"]["values"] = [2, -2]
+    b = run_context(c)["scenarios"]["base"]["years"]
+    assert b[0]["revenue"] == a[0]["revenue"] + 20
+    assert b[1]["revenue"] == a[1]["revenue"] - 20
+    assert b[1]["segments"][0]["channel_inventory"] == 10
+    c["segments"][0]["opening"]["channel_inventory"] = 0
+    c["segments"][0]["paths"]["base"]["channel_inventory_change"]["values"] = [-2, 0]
+    with pytest.raises(ResearchGap, match="available inventory"):
+        run_context(c)
+
+
+def test_unrealized_internal_profit_is_not_a_cash_outflow():
+    c = context()
+    c["finance"]["base"]["payout"]["values"] = [0, 0]
+    a = run_context(c)["scenarios"]["base"]["years"][0]
+    c["finance"]["base"]["intersegment_revenue"]["values"][0] = 5
+    c["finance"]["base"]["intersegment_cost"]["values"][0] = 3
+    b = run_context(c)["scenarios"]["base"]["years"][0]
+    assert b["net_income"] == a["net_income"] - 2
+    assert b["cash"] == a["cash"]
+    assert b["other_net_assets"] == a["other_net_assets"] - 2
+    assert b["balance_residual"] == pytest.approx(0)
+
+
+def test_source_span_preserves_original_layout_and_numeric_column_boundaries():
+    assert (
+        source_span("公司拟支付\n现金购买资产", "公司拟支付现金购买资产")
+        == "公司拟支付\n现金购买资产"
+    )
+    assert source_span("Cash flow 10\n20", "Cash flow 1020") is None
+    assert source_span("cash\nflow 100", "cash flow 100") == "cash\nflow 100"
+    assert source_span("revenue 100", "revenue 101") is None
+
+
+@pytest.mark.parametrize(
+    "profile,volume,price,cost,capacity",
+    [
+        (
+            "railway",
+            "freight_tonne_km",
+            "price_per_tonne_km",
+            "unit_cost_per_tonne_km",
+            "capacity_tonne_km",
+        ),
+        (
+            "ports",
+            "throughput_tonnes",
+            "handling_fee",
+            "unit_handling_cost",
+            "capacity_tonnes",
+        ),
+        ("coal_chemical", "output_volume", "product_price", "coal_price", "capacity"),
+    ],
+)
+def test_transport_and_conversion_business_drivers(
+    profile, volume, price, cost, capacity
+):
+    c = context(profile)
+    assert (
+        parameter_sensitivity(c, "operating", price)[2]["buy_price"]
+        > parameter_sensitivity(c, "operating", price)[0]["buy_price"]
+    )
+    assert (
+        parameter_sensitivity(c, "operating", cost)[2]["buy_price"]
+        < parameter_sensitivity(c, "operating", cost)[0]["buy_price"]
+    )
+    c["segments"][0]["paths"]["base"][volume]["values"][0] = (
+        c["segments"][0]["paths"]["base"][capacity]["values"][0] + 1
+    )
+    with pytest.raises(ResearchGap, match="capacity"):
+        run_context(c)

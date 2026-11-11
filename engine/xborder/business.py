@@ -10,11 +10,17 @@ BUSINESSES = {
         "oil and gas",
         "oil and natural gas",
         "crude oil",
+        "oil and gas trading",
+        "油气贸易",
+        "原油贸易",
         "油气开采",
         "石油开采",
         "海上油气",
     ),
-    "coal_power": ("coal_power", "火电", "燃煤发电"),
+    "coal_power": ("coal_power", "coal-fired power", "火电", "燃煤发电"),
+    "coal_chemical": ("coal_chemical", "coal chemical", "煤化工"),
+    "railway": ("railway", "rail freight", "铁路", "鐵路"),
+    "ports": ("ports", "port operation", "港口"),
     "hydro": ("hydro", "水电"),
     "wind": ("wind", "风电", "风力发电"),
     "solar": ("solar", "光伏发电", "太阳能发电"),
@@ -47,6 +53,14 @@ def classify_business(description: str, tags=()) -> list[str]:
             for term in terms
         ):
             matches.append(profile)
+    if (
+        "coal" in matches
+        and any(p in matches for p in {"coal_power", "coal_chemical"})
+        and not re.search(
+            r"coal mining|coal production|煤炭开采|煤炭生產|煤炭生产", text
+        )
+    ):
+        matches.remove("coal")
     return matches
 
 
@@ -69,6 +83,28 @@ COMMON = (
     "terminal_multiple",
 )
 MODEL_INPUTS = {
+    "railway": (
+        "freight_tonne_km",
+        "capacity_tonne_km",
+        "price_per_tonne_km",
+        "unit_cost_per_tonne_km",
+    ),
+    "ports": (
+        "throughput_tonnes",
+        "capacity_tonnes",
+        "handling_fee",
+        "unit_handling_cost",
+    ),
+    "coal_chemical": (
+        "output_volume",
+        "capacity",
+        "product_price",
+        "coal_per_unit",
+        "coal_price",
+        "energy_per_unit",
+        "energy_price",
+        "conversion_unit_cost",
+    ),
     "coal": (
         "volume",
         "price",
@@ -89,6 +125,9 @@ MODEL_INPUTS = {
         "resource_tax",
         "reserves",
         "reserve_additions",
+        "trade_volume",
+        "trade_price",
+        "trade_unit_cost",
     ),
     "coal_power": (
         "capacity_mw",
@@ -177,14 +216,14 @@ MODEL_INPUTS = {
     ),
     "pharma": ("volume", "price", "unit_cost", "research_cost", "marketing_cost"),
     "beverage": (
-        "volume",
+        "sell_through_volume",
         "price",
         "unit_cost",
         "marketing_cost",
         "channel_inventory_change",
     ),
     "appliances": (
-        "volume",
+        "sell_through_volume",
         "price",
         "unit_cost",
         "research_cost",

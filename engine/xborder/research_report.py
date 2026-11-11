@@ -191,6 +191,8 @@ def execute(args):
         # An unvalidated model selection must not survive into an unavailable report.
         raw = dict(raw) if isinstance(raw, dict) else {}
         raw.pop("model_selection", None)
+        if hasattr(error, "verified_evidence"):
+            raw["evidence"] = error.verified_evidence
         for key in ("sources", "evidence", "segments", "transactions"):
             raw[key] = objects(raw.get(key))
         for key in ("identity", "quote", "finance", "opening"):
