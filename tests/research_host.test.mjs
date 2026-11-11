@@ -33,7 +33,7 @@ function harness({marketFailure=false, modelFailure=false, truncated=false, tool
         if(staged) {
           const stage=JSON.parse(request.messages[0].content[0].text).stage
           if(stage==='evidence') response={identity:extracted.identity,evidence:extracted.evidence,source_metadata:extracted.source_metadata,segments:[{id:extracted.segments[0].id,profile:'bank',evidence_ids:extracted.segments[0].evidence_ids}],numerical_ready:true,gaps:[]}
-          else if(stage==='foundation') {response={...extracted};delete response.segments}
+          else if(stage==='foundation') {response={...extracted,evidence:extracted.evidence.map(e=>Object.fromEntries(Object.entries(e).reverse()))};delete response.segments}
           else if(stage.startsWith('segment:')) response={segment:extracted.segments[0],evidence:[],gaps:[]}
           else throw Error('unexpected stage')
         }

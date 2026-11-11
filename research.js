@@ -182,8 +182,9 @@ export async function collectResearch(ctx, settings, symbol, outerSignal, runner
     }
     const mergeEvidence = (base, added=[]) => {
       const result = new Map((base || []).map(e=>[e.id,e]))
+      const canonical = item => JSON.stringify(Object.keys(item).sort().map(key=>[key,item[key]]))
       for (const item of added) {
-        if(result.has(item.id) && JSON.stringify(result.get(item.id))!==JSON.stringify(item)) throw new Error('Conflicting evidence id across extraction stages: '+item.id)
+        if(result.has(item.id) && canonical(result.get(item.id))!==canonical(item)) throw new Error('Conflicting evidence id across extraction stages: '+item.id)
         result.set(item.id,item)
       }
       return [...result.values()]
