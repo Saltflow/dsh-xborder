@@ -1,8 +1,17 @@
-"""HTTP cache with source provenance.
+"""HTTP cache with freshness and content-addressed provenance.
 
-Every network response is stored with its URL, query, retrieval timestamp and
-SHA-256 so a report can be reproduced later.  ``--offline`` never touches the
-network; a cache miss is a hard error rather than a silent fabricated value.
+The cache stores each response as a single JSON envelope::
+
+    {"meta": {...}, "payload": ...}
+
+The envelope is written to a temporary file and atomically replaced, so a
+reader can only observe a complete old or complete new generation.  The
+payload hash is verified on read; a mismatched body+meta pair is treated as a
+miss rather than being returned with false provenance.
+
+Freshness is deliberately data-class specific: quotes are short-lived,
+fundamentals are allowed to live for a day, and ``offline`` mode can still
+return stale data but marks it explicitly.
 """
 
 from __future__ import annotations
@@ -10,7 +19,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
+import threading
 import time
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -28,6 +40,7 @@ DEFAULT_UA = (
     "Chrome/124.0 Safari/537.36"
 )
 SEC_UA = "xborder-research/0.1 (contact: research@example.com)"
+CACHE_SCHEMA_VERSION = 2
 
 
 class DataUnavailable(RuntimeError):
@@ -42,55 +55,189 @@ class CachedResponse:
     payload: Any
     from_cache: bool
     sha256: str
+    stale: bool = False
+    age_seconds: float | None = None
+    ttl_seconds: int | None = None
+    refresh_failed: bool = False
 
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
 
 
+def _age_seconds(retrieved_at: str) -> float | None:
+    if not retrieved_at:
+        return None
+    try:
+        then = datetime.fromisoformat(retrieved_at)
+        if then.tzinfo is None:
+            then = then.replace(tzinfo=timezone.utc)
+        return max(0.0, (datetime.now(timezone.utc) - then).total_seconds())
+    except ValueError:
+        return None
+
+
+def _canonical(payload: Any) -> str:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+
+
+def ttl_for(url: str, params: dict[str, Any] | None = None) -> int:
+    """Return a freshness policy in seconds for the request class."""
+
+    del params
+    if "push2.eastmoney.com" in url or "push2delay.eastmoney.com" in url:
+        return 15 * 60
+    if "query1.finance.yahoo.com/v8/finance/chart" in url:
+        return 15 * 60
+    if "finance.yahoo.com" in url:
+        return 60 * 60
+    if "datacenter.eastmoney.com" in url:
+        return 24 * 60 * 60
+    if "sec.gov" in url:
+        return 24 * 60 * 60
+    if "stockanalysis.com" in url:
+        return 24 * 60 * 60
+    return 60 * 60
+
+
 class Cache:
-    def __init__(self, root: Path | None = None, offline: bool = False, force: bool = False):
+    def __init__(
+        self,
+        root: Path | None = None,
+        offline: bool = False,
+        force: bool = False,
+        allow_stale: bool = True,
+    ):
         self.root = Path(root or CACHE_DIR)
         self.root.mkdir(parents=True, exist_ok=True)
         self.offline = offline
         self.force = force
+        self.allow_stale = allow_stale
         self.session = requests.Session()
         self.session.headers.update({"User-Agent": DEFAULT_UA, "Accept": "*/*"})
+        self._locks: dict[str, threading.Lock] = {}
+        self._locks_guard = threading.Lock()
+        self._last_manifest: list[dict[str, Any]] = []
 
     @staticmethod
     def _key(url: str, params: dict[str, Any] | None) -> str:
         raw = url + "?" + json.dumps(params or {}, sort_keys=True, ensure_ascii=False)
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
 
-    def _paths(self, key: str) -> tuple[Path, Path]:
+    def _envelope_path(self, key: str) -> Path:
+        return self.root / f"{key}.cache.json"
+
+    def _legacy_paths(self, key: str) -> tuple[Path, Path]:
         return self.root / f"{key}.json", self.root / f"{key}.meta.json"
 
+    def _lock(self, key: str) -> threading.Lock:
+        with self._locks_guard:
+            return self._locks.setdefault(key, threading.Lock())
+
     def _read(self, key: str) -> tuple[Any, dict[str, Any]] | None:
-        body_path, meta_path = self._paths(key)
+        envelope = self._envelope_path(key)
+        if envelope.exists():
+            try:
+                document = json.loads(envelope.read_text(encoding="utf-8"))
+                payload = document["payload"]
+                meta = dict(document["meta"])
+                digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+                if digest != meta.get("sha256"):
+                    logger.warning("cache hash mismatch for %s; treating as miss", key)
+                    return None
+                return payload, meta
+            except (OSError, KeyError, TypeError, json.JSONDecodeError):
+                return None
+
+        # Read old body/meta pairs only if they still validate.  They are a
+        # migration path, not a second write format.
+        body_path, meta_path = self._legacy_paths(key)
         if not body_path.exists() or not meta_path.exists():
             return None
         try:
             payload = json.loads(body_path.read_text(encoding="utf-8"))
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+            if digest != meta.get("sha256"):
+                logger.warning("legacy cache hash mismatch for %s; treating as miss", key)
+                return None
             return payload, meta
         except (OSError, json.JSONDecodeError):
             return None
 
-    def _write(self, key: str, url: str, params: dict[str, Any] | None, payload: Any) -> str:
-        body_path, meta_path = self._paths(key)
-        body = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-        digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
-        body_path.write_text(body, encoding="utf-8")
+    def _write(
+        self,
+        key: str,
+        url: str,
+        params: dict[str, Any] | None,
+        payload: Any,
+    ) -> str:
+        content = _canonical(payload)
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
         meta = {
+            "schema_version": CACHE_SCHEMA_VERSION,
             "url": url,
             "params": params or {},
             "retrieved_at": _utc_now(),
             "status": 200,
             "sha256": digest,
-            "bytes": len(body.encode("utf-8")),
+            "bytes": len(content.encode("utf-8")),
+            "ttl_seconds": ttl_for(url, params),
         }
-        meta_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        document = {"meta": meta, "payload": payload}
+        path = self._envelope_path(key)
+        temp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+        with self._lock(key):
+            temp.write_text(
+                json.dumps(document, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            os.replace(temp, path)
         return digest
+
+    @staticmethod
+    def _is_fresh(meta: dict[str, Any]) -> bool:
+        age = _age_seconds(str(meta.get("retrieved_at") or ""))
+        ttl = meta.get("ttl_seconds")
+        if age is None or ttl is None:
+            return False
+        return age <= float(ttl)
+
+    def _cached_response(
+        self,
+        url: str,
+        payload: Any,
+        meta: dict[str, Any],
+        *,
+        refresh_failed: bool = False,
+    ) -> CachedResponse:
+        age = _age_seconds(str(meta.get("retrieved_at") or ""))
+        ttl = meta.get("ttl_seconds")
+        return CachedResponse(
+            url=url,
+            retrieved_at=str(meta.get("retrieved_at") or ""),
+            status=int(meta.get("status", 200)),
+            payload=payload,
+            from_cache=True,
+            sha256=str(meta.get("sha256") or ""),
+            stale=age is None or ttl is None or age > float(ttl),
+            age_seconds=round(age, 1) if age is not None else None,
+            ttl_seconds=int(ttl) if ttl is not None else None,
+            refresh_failed=refresh_failed,
+        )
+
+    def _request_headers(
+        self,
+        headers: dict[str, str] | None,
+        sec: bool = False,
+    ) -> dict[str, str]:
+        request_headers = dict(self.session.headers)
+        if sec:
+            request_headers["User-Agent"] = SEC_UA
+            request_headers["Accept-Encoding"] = "gzip, deflate"
+        if headers:
+            request_headers.update(headers)
+        return request_headers
 
     def get_json(
         self,
@@ -104,24 +251,34 @@ class Cache:
         cached = self._read(key)
         if cached and not self.force:
             payload, meta = cached
-            return CachedResponse(
-                url=url,
-                retrieved_at=meta.get("retrieved_at", ""),
-                status=int(meta.get("status", 200)),
-                payload=payload,
-                from_cache=True,
-                sha256=meta.get("sha256", ""),
-            )
+            if self.offline or self._is_fresh(meta):
+                response = self._cached_response(url, payload, meta)
+                self._last_manifest.append(
+                    {
+                        **meta,
+                        "from_cache": True,
+                        "stale": response.stale,
+                        "age_seconds": response.age_seconds,
+                    }
+                )
+                return response
+
         if self.offline:
+            if cached:
+                payload, meta = cached
+                response = self._cached_response(url, payload, meta)
+                self._last_manifest.append(
+                    {
+                        **meta,
+                        "from_cache": True,
+                        "stale": response.stale,
+                        "age_seconds": response.age_seconds,
+                    }
+                )
+                return response
             raise DataUnavailable(f"offline cache miss for {url} {params or ''}")
 
-        request_headers = dict(self.session.headers)
-        if sec:
-            request_headers["User-Agent"] = SEC_UA
-            request_headers["Accept-Encoding"] = "gzip, deflate"
-        if headers:
-            request_headers.update(headers)
-
+        request_headers = self._request_headers(headers, sec)
         last_error: Exception | None = None
         for attempt in range(3):
             try:
@@ -134,30 +291,50 @@ class Cache:
                 response.raise_for_status()
                 payload = response.json()
                 digest = self._write(key, url, params, payload)
-                return CachedResponse(
+                fresh = CachedResponse(
                     url=url,
                     retrieved_at=_utc_now(),
                     status=response.status_code,
                     payload=payload,
                     from_cache=False,
                     sha256=digest,
+                    stale=False,
+                    age_seconds=0.0,
+                    ttl_seconds=ttl_for(url, params),
                 )
+                self._last_manifest.append(
+                    {
+                        "url": url,
+                        "params": params or {},
+                        "retrieved_at": fresh.retrieved_at,
+                        "sha256": digest,
+                        "ttl_seconds": fresh.ttl_seconds,
+                        "stale": False,
+                        "from_cache": False,
+                    }
+                )
+                return fresh
             except Exception as exc:  # noqa: BLE001 - one provider must not kill report
                 last_error = exc
                 logger.warning("HTTP attempt %s failed for %s: %s", attempt + 1, url, exc)
                 time.sleep(0.8 * (attempt + 1))
 
-        if cached:
+        if cached and self.allow_stale:
             payload, meta = cached
             logger.warning("using stale cache for %s after network failure", url)
-            return CachedResponse(
-                url=url,
-                retrieved_at=meta.get("retrieved_at", ""),
-                status=int(meta.get("status", 200)),
-                payload=payload,
-                from_cache=True,
-                sha256=meta.get("sha256", ""),
+            response = self._cached_response(
+                url, payload, meta, refresh_failed=True
             )
+            self._last_manifest.append(
+                {
+                    **meta,
+                    "from_cache": True,
+                    "stale": response.stale,
+                    "age_seconds": response.age_seconds,
+                    "refresh_failed": True,
+                }
+            )
+            return response
         raise DataUnavailable(f"failed to fetch {url}: {last_error}")
 
     def get_text(
@@ -171,20 +348,25 @@ class Cache:
         cached = self._read(key)
         if cached and not self.force:
             payload, meta = cached
-            return CachedResponse(
-                url=url,
-                retrieved_at=meta.get("retrieved_at", ""),
-                status=int(meta.get("status", 200)),
-                payload=payload.get("text", ""),
-                from_cache=True,
-                sha256=meta.get("sha256", ""),
-            )
+            if self.offline or self._is_fresh(meta):
+                response = self._cached_response(url, payload.get("text", ""), meta)
+                self._last_manifest.append(
+                    {
+                        **meta,
+                        "from_cache": True,
+                        "stale": response.stale,
+                        "age_seconds": response.age_seconds,
+                    }
+                )
+                return response
         if self.offline:
+            if cached:
+                payload, meta = cached
+                response = self._cached_response(url, payload.get("text", ""), meta)
+                return response
             raise DataUnavailable(f"offline cache miss for {url} {params or ''}")
 
-        request_headers = dict(self.session.headers)
-        if headers:
-            request_headers.update(headers)
+        request_headers = self._request_headers(headers)
         try:
             response = self.session.get(
                 url, params=params, headers=request_headers, timeout=45
@@ -199,26 +381,42 @@ class Cache:
                 payload=response.text,
                 from_cache=False,
                 sha256=digest,
+                stale=False,
+                age_seconds=0.0,
+                ttl_seconds=ttl_for(url, params),
             )
         except Exception as exc:  # noqa: BLE001
-            if cached:
+            if cached and self.allow_stale:
                 payload, meta = cached
-                return CachedResponse(
-                    url=url,
-                    retrieved_at=meta.get("retrieved_at", ""),
-                    status=int(meta.get("status", 200)),
-                    payload=payload.get("text", ""),
-                    from_cache=True,
-                    sha256=meta.get("sha256", ""),
+                return self._cached_response(
+                    url, payload.get("text", ""), meta, refresh_failed=True
                 )
             raise DataUnavailable(f"failed to fetch {url}: {exc}") from exc
 
     def manifest(self) -> list[dict[str, Any]]:
+        # Prefer the responses actually used by this run.  Enumerating every
+        # historical cache file makes the report huge and can include unrelated
+        # companies' data.
+        if self._last_manifest:
+            by_url = {
+                (
+                    str(item.get("url")),
+                    json.dumps(item.get("params", {}), sort_keys=True),
+                ): item
+                for item in self._last_manifest
+            }
+            return list(by_url.values())
+
         records: list[dict[str, Any]] = []
-        for path in sorted(self.root.glob("*.meta.json")):
+        for path in sorted(self.root.glob("*.cache.json")):
             try:
-                meta = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
+                document = json.loads(path.read_text(encoding="utf-8"))
+                meta = dict(document["meta"])
+                payload = document["payload"]
+                digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+                meta["hash_matches"] = digest == meta.get("sha256")
+                meta["stale"] = not self._is_fresh(meta)
+                records.append(meta)
+            except (OSError, KeyError, TypeError, json.JSONDecodeError):
                 continue
-            records.append(meta)
         return records

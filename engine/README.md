@@ -1,3 +1,13 @@
+# XBorder Python engine 1.3.0
+
+Current report entry: `python -m xborder report TICKER --research-input context.json --out report.md --json result.json`.
+
+The report requires source-bound ResearchContext and executes `simulation.py`. Ticker-selected generic models and the old report CLI are not a fallback. Read the root README and `docs/llm/implementation_20261111.md` for current contracts, limitations and acceptance status.
+
+## Archived 1.2 behavior (reference only)
+
+The following records the baseline implementation and is not the 1.3 report contract.
+
 # Cross-Market Investment Research — MVP
 
 一个**独立运行**的跨市场投研插件：输入一家上市公司，自动选择 3–5 家跨市场同行，
@@ -15,6 +25,10 @@
   未披露的并表收入保留 `null`，不按 0 处理。
 - Agent/研究员可以输出同样 JSON schema 的事件候选，然后导入：
   `python -m xborder events-import 600750.SS candidates.json`
+- 导入默认**按 event_id 合并**到用户事件目录（`~/.cache/xborder-research/events`），
+  不覆盖安装包里的只读种子；`--replace` 才整体替换。全部候选非法时非零退出且不改旧文件。
+- 行情缓存 TTL 15 分钟、财报 1 天；`--refresh` 强制刷新，失败回退会标记 `stale`。
+  报告和 UI 会显示数据新鲜度警告。
 - `600750.SS` 已登记江中饮片 51% 同一控制下并购（2023 追溯调整）和精诚徽药并购；
   报告会显示增长质量桥、EPS bridge 和并购事件表；动态同行包括云南白药、片仔癀、
   华润三九、同仁堂、白云山。
@@ -23,7 +37,7 @@
 ## 快速开始
 
 ```bash
-cd engine
+cd xborder_research
 python -m pip install -r requirements.txt
 
 # 中国神华（能源）

@@ -14,9 +14,8 @@ import re
 from typing import Any
 
 from .cache import Cache, DataUnavailable
-from .config import Settings, resolve_company_key
+from .config import Settings
 from .models import Company
-from .universe import COMPANIES
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +27,37 @@ HK_PROFILE_REPORT = "RPT_HKF10_INFO_ORGPROFILE"
 HK_MAIN_REPORT = "RPT_HKF10_FN_GMAININDICATOR"
 PUSH_BATCH = "https://push2.eastmoney.com/api/qt/ulist.np/get"
 FINANCIAL_TAGS = ("银行", "保险", "证券", "多元金融", "金融服务")
-ENERGY_TAGS = ("煤炭", "石油", "天然气", "电力", "公用事业", "燃气", "能源", "油服", "核电", "水电", "风电", "光伏")
-CONSUMER_TAGS = ("食品", "饮料", "白酒", "啤酒", "消费", "零售", "家用", "纺织", "服装", "农牧", "餐饮", "旅游", "酒店", "教育", "传媒")
+ENERGY_TAGS = (
+    "煤炭",
+    "石油",
+    "天然气",
+    "电力",
+    "公用事业",
+    "燃气",
+    "能源",
+    "油服",
+    "核电",
+    "水电",
+    "风电",
+    "光伏",
+)
+CONSUMER_TAGS = (
+    "食品",
+    "饮料",
+    "白酒",
+    "啤酒",
+    "消费",
+    "零售",
+    "家用",
+    "纺织",
+    "服装",
+    "农牧",
+    "餐饮",
+    "旅游",
+    "酒店",
+    "教育",
+    "传媒",
+)
 GENERIC_PREFIXES = ("电力设备",)
 
 
@@ -52,7 +80,13 @@ def _normalize_a_share(raw: str) -> tuple[str, str, str]:
         suffix = "SZ"
     elif re.fullmatch(r"\d{6}", value):
         code = value
-        suffix = "SH" if code.startswith(("6", "9")) else "SZ" if code.startswith(("0", "3")) else ""
+        suffix = (
+            "SH"
+            if code.startswith(("6", "9"))
+            else "SZ"
+            if code.startswith(("0", "3"))
+            else ""
+        )
     else:
         raise ValueError(
             f"{raw!r} 不是可自动识别的 A 股代码；目前自动覆盖 A 股，"
@@ -220,7 +254,9 @@ class AutoProvisioner:
         }
         try:
             response = self.cache.get_json(
-                PUSH_BASE, params=params, headers={"Referer": "https://quote.eastmoney.com/"}
+                PUSH_BASE,
+                params=params,
+                headers={"Referer": "https://quote.eastmoney.com/"},
             )
         except DataUnavailable:
             return []
@@ -249,7 +285,7 @@ class AutoProvisioner:
             yahoo=f"{code}{suffix}",
             eastmoney=f"{code}.{'SH' if suffix == '.SS' else 'SZ'}",
             description=f"自动识别的同行业公司（{target.subsector}）",
-            business_tags=target.business_tags,
+            business_tags=(),
         )
 
     def _hk_profile(self, code5: str) -> dict[str, Any]:
@@ -307,7 +343,7 @@ class AutoProvisioner:
                 params={
                     "reportName": "RPT_HKF10_FN_INCOME",
                     "columns": "CURRENCY_CODE,CURRENCY",
-                    "filter": f'(SECURITY_CODE="{code5}")(REPORT_DATE=\'2025-12-31\')',
+                    "filter": f"(SECURITY_CODE=\"{code5}\")(REPORT_DATE='2025-12-31')",
                     "pageNumber": 1,
                     "pageSize": 5,
                     "source": "F10",
@@ -325,7 +361,9 @@ class AutoProvisioner:
             pass
         return "HKD"
 
-    def _hk_industry_rows(self, industry_type: str, belong_industry: str) -> list[dict[str, Any]]:
+    def _hk_industry_rows(
+        self, industry_type: str, belong_industry: str
+    ) -> list[dict[str, Any]]:
         filters = []
         if industry_type:
             filters.append(f'(INDUSTRY_TYPE="{industry_type}")')
@@ -379,7 +417,9 @@ class AutoProvisioner:
                     quotes[str(row["f12"])] = row
         return quotes
 
-    def _provision_hk(self, raw: str) -> tuple[Company, list[Company]]:
+    def _provision_hk(
+        self, raw: str, include_peers=True
+    ) -> tuple[Company, list[Company]]:
         code5, key, yahoo = _normalize_hk(raw)
         profile = self._hk_profile(code5)
         industry_type = str(profile.get("INDUSTRY_TYPE") or "")
@@ -407,61 +447,97 @@ class AutoProvisioner:
                 part for part in re.split(r"[-/]", industry_type or belong) if part
             ),
         )
-        rows = self._hk_industry_rows(industry_type, belong)
-        codes = [str(row.get("SECURITY_CODE") or "").zfill(5) for row in rows]
-        quotes = self._hk_quotes([code for code in codes if code])
-        ranked = sorted(
-            (
-                (row, quotes.get(str(row.get("SECURITY_CODE") or "").zfill(5), {}))
-                for row in rows
-            ),
-            key=lambda item: _to_float(item[1].get("f20")) or 0,
-            reverse=True,
-        )
-        target_cap = _to_float((quotes.get(code5) or {}).get("f20")) or 0
+        if not include_peers:
+            return company, []
         peers: list[Company] = []
-        for row, quote in ranked:
-            peer_code5 = str(row.get("SECURITY_CODE") or "").zfill(5)
-            if not re.fullmatch(r"\d{5}", peer_code5) or peer_code5 == code5:
-                continue
-            # 8xxxx are RMB trading counters (e.g. 80700.HK), not independent
-            # companies; exclude them to avoid duplicate exposure.
-            if peer_code5.startswith("8"):
-                continue
-            peer_key = f"{peer_code5.lstrip('0').zfill(4)}.HK"
-            peer_name = str(row.get("SECURITY_NAME_ABBR") or quote.get("f14") or peer_code5)
-            if re.search(r"[（(](旧|新)[)）]", peer_name):
-                continue
-            peer_cap = _to_float(quote.get("f20")) or 0
-            # Drop micro-caps that happen to share a broad industry label.
-            if target_cap and peer_cap and peer_cap < target_cap * 0.01:
-                continue
-            peer_currency = self._hk_currency(peer_code5)
-            # Statement-derived EPS can be quoted in the listing currency while
-            # the accounts are in another currency.  Do not mix those per-share
-            # multiples into the peer table.
-            if peer_currency != currency:
-                continue
-            peers.append(
-                Company(
-                    key=peer_key,
-                    name=peer_name,
-                    name_en=str(row.get("ORG_EN_ABBR") or peer_name),
-                    market="HK",
-                    exchange="HKEX",
-                    sector=sector,
-                    subsector=subsector,
-                    financial_currency=peer_currency,
-                    price_currency="HKD",
-                    fiscal_year_end=str(row.get("YEAR_SETTLE_DAY") or "12-31"),
-                    yahoo=peer_key,
-                    eastmoney=f"{peer_code5}.HK",
-                    description=f"自动识别的同行业港股公司（{subsector}）",
-                    business_tags=company.business_tags,
-                )
+        seen: set[str] = set()
+        target_cap = 0.0
+
+        def add_peer_rows(candidate_rows: list[dict[str, Any]]) -> None:
+            nonlocal target_cap
+            codes = [
+                str(row.get("SECURITY_CODE") or "").zfill(5) for row in candidate_rows
+            ]
+            quotes = self._hk_quotes([code for code in codes if code])
+            if not target_cap:
+                target_cap = _to_float((quotes.get(code5) or {}).get("f20")) or 0
+            ranked = sorted(
+                (
+                    (
+                        row,
+                        quotes.get(str(row.get("SECURITY_CODE") or "").zfill(5), {}),
+                    )
+                    for row in candidate_rows
+                ),
+                key=lambda item: _to_float(item[1].get("f20")) or 0,
+                reverse=True,
             )
-            if len(peers) >= 5:
-                break
+            for row, quote in ranked:
+                peer_code5 = str(row.get("SECURITY_CODE") or "").zfill(5)
+                if not re.fullmatch(r"\d{5}", peer_code5) or peer_code5 == code5:
+                    continue
+                # 8xxxx are RMB trading counters (e.g. 80700.HK), not independent
+                # companies; 4xxxx/6xxxx/9xxxx are notes/structured products
+                # (e.g. 40694 GUOREN N2606), not operating insurers.
+                if peer_code5.startswith(("4", "6", "8", "9")):
+                    continue
+                peer_key = f"{peer_code5.lstrip('0').zfill(4)}.HK"
+                if peer_key in seen:
+                    continue
+                peer_name = str(
+                    row.get("SECURITY_NAME_ABBR") or quote.get("f14") or peer_code5
+                )
+                if re.search(r"[（(](旧|新)[)）]", peer_name):
+                    continue
+                peer_cap = _to_float(quote.get("f20")) or 0
+                # Drop micro-caps that happen to share a broad industry label.
+                if target_cap and peer_cap and peer_cap < target_cap * 0.01:
+                    continue
+                peer_currency = self._hk_currency(peer_code5)
+                # Cross-currency peers are allowed: PE/PB/ROE are ratios and
+                # the repository converts HKD prices to each peer's reporting
+                # currency.  AIA (1299.HK) reports in USD, so dropping it
+                # because PICC reports in CNY would exclude the most relevant
+                # pan-Asian insurer.
+                peer_subsector = (
+                    _classify(
+                        str(
+                            row.get("INDUSTRY_TYPE") or row.get("BELONG_INDUSTRY") or ""
+                        )
+                    )[1]
+                    or subsector
+                )
+                peers.append(
+                    Company(
+                        key=peer_key,
+                        name=peer_name,
+                        name_en=str(row.get("ORG_EN_ABBR") or peer_name),
+                        market="HK",
+                        exchange="HKEX",
+                        sector=sector,
+                        subsector=peer_subsector,
+                        financial_currency=peer_currency,
+                        price_currency="HKD",
+                        fiscal_year_end=str(row.get("YEAR_SETTLE_DAY") or "12-31"),
+                        yahoo=peer_key,
+                        eastmoney=f"{peer_code5}.HK",
+                        description=(
+                            f"自动识别的同行业港股公司（{peer_subsector}；"
+                            f"财报币种 {peer_currency}）"
+                        ),
+                        business_tags=(),
+                    )
+                )
+                seen.add(peer_key)
+                if len(peers) >= 5:
+                    return
+
+        add_peer_rows(self._hk_industry_rows(industry_type, belong))
+        # The most specific industry label can be too narrow: P&C insurers
+        # (01339) have only 02328 as a same-label peer.  Fall back one level to
+        # the broader insurance group so life/health insurers are comparable.
+        if len(peers) < 3 and belong:
+            add_peer_rows(self._hk_industry_rows("", belong))
         logger.info(
             "auto-provisioned %s (%s) sector=%s peers=%s",
             company.key,
@@ -471,12 +547,14 @@ class AutoProvisioner:
         )
         return company, peers
 
-    def provision(self, raw: str) -> tuple[Company, list[Company]]:
+    def provision(self, raw: str, include_peers=True) -> tuple[Company, list[Company]]:
         if _is_hk_input(raw):
-            return self._provision_hk(raw)
-        return self._provision_a(raw)
+            return self._provision_hk(raw, include_peers)
+        return self._provision_a(raw, include_peers)
 
-    def _provision_a(self, raw: str) -> tuple[Company, list[Company]]:
+    def _provision_a(
+        self, raw: str, include_peers=True
+    ) -> tuple[Company, list[Company]]:
         code, secucode, exchange = _normalize_a_share(raw)
         profile = self._profile(secucode)
         industry = str(profile.get("EM2016") or profile.get("INDUSTRYCSRC1") or "")
@@ -498,6 +576,8 @@ class AutoProvisioner:
             description=f"{industry or '行业未分类'}（自动识别；业务描述待人工复核）",
             business_tags=tuple(part for part in re.split(r"[-/]", industry) if part),
         )
+        if not include_peers:
+            return company, []
         board_code = self._industry_board(secucode)
         peers: list[Company] = []
         if board_code:
@@ -530,7 +610,9 @@ class AutoProvisioner:
                 peer_code = str(row.get("SECURITY_CODE") or "")
                 if not re.fullmatch(r"\d{6}", peer_code) or peer_code == code:
                     continue
-                peer_key = f"{peer_code}{'.SS' if peer_code.startswith(('6', '9')) else '.SZ'}"
+                peer_key = (
+                    f"{peer_code}{'.SS' if peer_code.startswith(('6', '9')) else '.SZ'}"
+                )
                 if peer_key in existing:
                     continue
                 peer_cap = _to_float(quote.get("f20")) or 0
@@ -539,7 +621,11 @@ class AutoProvisioner:
                 peer = Company(
                     key=peer_key,
                     name=str(row.get("SECURITY_NAME_ABBR") or peer_code),
-                    name_en=str(row.get("ORG_NAME_EN") or row.get("SECURITY_NAME_ABBR") or peer_code),
+                    name_en=str(
+                        row.get("ORG_NAME_EN")
+                        or row.get("SECURITY_NAME_ABBR")
+                        or peer_code
+                    ),
                     market="A",
                     exchange="SSE" if peer_key.endswith(".SS") else "SZSE",
                     sector=company.sector,
@@ -550,7 +636,7 @@ class AutoProvisioner:
                     yahoo=peer_key,
                     eastmoney=f"{peer_code}.{'SH' if peer_key.endswith('.SS') else 'SZ'}",
                     description=f"自动识别的同行业 A 股公司（{company.subsector}）",
-                    business_tags=company.business_tags,
+                    business_tags=(),
                 )
                 peers.append(peer)
                 existing.add(peer_key)
@@ -566,12 +652,18 @@ class AutoProvisioner:
         return company, peers
 
 
-def resolve_target(raw: str, settings: Settings) -> tuple[Company, list[Company]]:
+def resolve_target(
+    raw: str, settings: Settings, include_peers=True
+) -> tuple[Company, list[Company]]:
     """Resolve a known ticker or auto-provision an unknown A-share."""
 
     try:
-        key = resolve_company_key(raw)
-        return COMPANIES[key], []
+        from .identity import known_company
+
+        company = known_company(raw)
+        if company is not None:
+            return company, []
+        raise ValueError("identity discovery required")
     except ValueError:
         cache = Cache(offline=settings.offline, force=settings.force_refresh)
-        return AutoProvisioner(cache).provision(raw)
+        return AutoProvisioner(cache).provision(raw, include_peers)

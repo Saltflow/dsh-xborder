@@ -452,14 +452,34 @@ class EastmoneyProvider:
             cashflow = self._hk_statement(HK_CASHFLOW, code, period_end)
             if not income:
                 continue
-            revenue = _first(income.get("001010999"), income.get("001001999"))
+            # HK banks and insurers use different statement templates.  The
+            # old 001xxx layout is still returned for some banks; insurers
+            # such as 01339 use 002xxx (revenue/profit/equity/EPS).
+            revenue = _first(
+                income.get("002001001"),
+                income.get("002001999"),
+                income.get("001010999"),
+                income.get("001001999"),
+            )
             net_income = _first(
+                income.get("002014002"),
+                income.get("002013999"),
                 income.get("001025002"),
                 income.get("001012999"),
                 income.get("001011999"),
             )
-            eps = _first(income.get("001027002"), income.get("001027003"))
-            equity = _first(balance.get("001009999"), balance.get("001011999"))
+            eps = _first(
+                income.get("002027002"),
+                income.get("002027003"),
+                income.get("001027002"),
+                income.get("001027003"),
+            )
+            equity = _first(
+                balance.get("002009999"),
+                balance.get("002011999"),
+                balance.get("001009999"),
+                balance.get("001011999"),
+            )
             shares = (
                 net_income / eps
                 if net_income is not None and eps not in (None, 0)
@@ -580,6 +600,17 @@ class EastmoneyProvider:
                 )
             if dps_note:
                 flags.append(dps_note)
+            payout_derived = (dps / eps) if dps is not None and eps else None
+            payout_provider = payout_pct / 100.0 if payout_pct is not None else None
+            if (
+                payout_derived is not None
+                and payout_provider is not None
+                and abs(payout_derived - payout_provider) > 0.05
+            ):
+                flags.append(
+                    f"Eastmoney DIVI_RATIO={payout_provider:.1%} 与总现金分红/净利润"
+                    f"={payout_derived:.1%} 差异>5pp；优先使用总现金分红口径"
+                )
             if shares and net_income and eps and eps > 0:
                 implied = net_income / eps
                 if abs(implied / shares - 1) > 0.03:
@@ -600,6 +631,7 @@ class EastmoneyProvider:
                 "cash": "eastmoney:HK balance sheet",
                 "dps": "derived: cash dividends paid / shares",
                 "dividends_paid": "eastmoney:HK cash-flow statement",
+                "payout": "derived: total cash dividends paid / attributable net income",
                 "roe": "eastmoney:HK main indicators (average ROE)",
             }
 
@@ -626,9 +658,9 @@ class EastmoneyProvider:
                         gross_margin_pct / 100.0 if gross_margin_pct is not None else None
                     ),
                     payout=(
-                        payout_pct / 100.0
-                        if payout_pct is not None
-                        else ((dps / eps) if dps and eps else None)
+                        payout_derived
+                        if payout_derived is not None
+                        else payout_provider
                     ),
                     filing_date=_date(row, "NOTICE_DATE"),
                     sources=sources,

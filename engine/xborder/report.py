@@ -8,6 +8,7 @@ from .history import (
     capital_allocation,
     central_price_series,
     growth_summary,
+    indexed_trajectory,
     peer_metrics,
     tsr_components,
     yearly_table,
@@ -256,6 +257,93 @@ def _peer_valuation_note(bundle: ReportBundle) -> str:
     return "；".join(parts) + "。这只是相对估值参照，不构成目标价的直接依据。"
 
 
+def _peer_trajectory_table(
+    bundle: ReportBundle, field: str, label: str
+) -> str:
+    companies = [bundle.target, *bundle.peers]
+    years = sorted({year.year for history in companies for year in history.years})
+    points_by_company = {
+        history.company.key: {
+            point["year"]: point for point in indexed_trajectory(history, field)
+        }
+        for history in companies
+    }
+    rows = []
+    for history in companies:
+        row = [f"{history.company.name}（{history.company.market}）"]
+        for year in years:
+            point = points_by_company.get(history.company.key, {}).get(year)
+            index = point.get("index") if point else None
+            row.append(_num(index, 1) if index is not None else "—")
+        rows.append(row)
+    return md_table(
+        [f"{label}（首年=100）", *[f"Y{year}" for year in years]],
+        rows,
+    )
+
+
+def _peer_rank_table(bundle: ReportBundle) -> str:
+    companies = [bundle.target, *bundle.peers]
+    rows = [peer_metrics(history) for history in companies]
+    field = "bvps_cagr" if bundle.target.company.is_financial else "eps_cagr"
+    fields = {
+        "revenue_cagr": "收入CAGR",
+        field: "EPS/BVPS CAGR",
+        "avg_roe": "ROE",
+        "current_pe": "PE",
+        "current_pb": "PB",
+    }
+
+    def rank_map(key: str, reverse: bool = True) -> dict[str, int]:
+        valid = [
+            (row.get("key"), row.get(key))
+            for row in rows
+            if row.get(key) is not None
+        ]
+        valid.sort(key=lambda item: item[1], reverse=reverse)
+        return {key_value: index + 1 for index, (key_value, _) in enumerate(valid)}
+
+    ranks = {
+        key: rank_map(key, reverse=key not in ("current_pe", "current_pb"))
+        for key in fields
+    }
+    table = []
+    for row in rows:
+        key = row.get("key")
+        history = next(
+            history for history in companies if history.company.key == key
+        )
+        index = indexed_trajectory(
+            history,
+            "bvps" if bundle.target.company.is_financial else "eps",
+        )
+        last_index = next(
+            (point["index"] for point in reversed(index) if point["index"] is not None),
+            None,
+        )
+        table.append(
+            [
+                str(row.get("name") or key),
+                *(str(ranks[field].get(key, "—")) for field in fields),
+                _num(last_index, 1) if last_index is not None else "—",
+            ]
+        )
+    return md_table(
+        ["公司", *fields.values(), "末期指数"],
+        table,
+    )
+
+
+def _peer_trajectory_text(bundle: ReportBundle) -> str:
+    if not bundle.peers:
+        return "本次没有可用同行，无法做行业轨迹比较。"
+    return (
+        "下表把每家公司最早一年的收入/EPS（金融为BVPS）设为 100，"
+        "只比较**同口径经营轨迹**，不把不同财年或不同币种的绝对金额直接相加。"
+        "排名表的高低只是横截面描述：高增长/高ROE可能对应高PB，不能单独推出“更值得买”。"
+    )
+
+
 def _yearly_fundamental_table(history: CompanyHistory) -> str:
     include_margin = not history.company.is_financial
     rows = []
@@ -399,6 +487,17 @@ def _growth_quality_table(bundle: ReportBundle) -> str:
             _pct(diagnostics.get("reported_cagr")),
             "历史报表口径，可能受并购/追溯调整影响",
         ],
+        *(
+            [
+                [
+                    "organic 收入CAGR",
+                    _pct(diagnostics.get("organic_cagr")),
+                    "已按复核、可量化的并购收入桥接",
+                ]
+            ]
+            if diagnostics.get("organic_available")
+            else []
+        ),
         [
             "最近2年收入CAGR",
             _pct(diagnostics.get("recent_2y_cagr")),
@@ -476,6 +575,7 @@ def _event_table(bundle: ReportBundle) -> str:
                 f"{stake * 100:.0f}%" if stake is not None else "—",
                 "是" if event.get("same_control") is True else "否" if event.get("same_control") is False else "未知",
                 "、".join(str(year) for year in event.get("restated_years") or []) or "—",
+                str(event.get("currency") or "—"),
                 _money(event.get("acquired_revenue"), bundle.target.company.financial_currency)
                 if event.get("acquired_revenue") is not None
                 else "未披露",
@@ -497,6 +597,7 @@ def _event_table(bundle: ReportBundle) -> str:
             "比例",
             "同一控制",
             "追溯年度",
+            "币种",
             "并表收入",
             "并表净利",
             "置信度",
@@ -509,6 +610,12 @@ def _event_table(bundle: ReportBundle) -> str:
 
 def _growth_quality_text(bundle: ReportBundle) -> str:
     diagnostics = bundle.diagnostics or {}
+    if diagnostics.get("status") in ("not_applicable", "missing_revenue", "insufficient_history"):
+        return (
+            "**增长诊断状态**："
+            + str(diagnostics.get("reason") or "数据不足，收入增长诊断不适用")
+            + "。报告不会把缺失值填成 0 或伪造增长。"
+        )
     if diagnostics.get("trend_break"):
         reasons = "；".join(diagnostics.get("trend_break_reasons") or [])
         return (
@@ -560,9 +667,20 @@ def _assumption_table(bundle: ReportBundle) -> str:
             _pct(assumptions.fixed.get("buyback", 0.0)),
             _pct(assumptions.fixed.get("buyback", 0.0)),
             _pct(assumptions.fixed.get("buyback", 0.0)),
-            "由7年股本变化中位数反推；回购已体现在每股指标，不重复计入现金流",
+            "由7年股本变化中位数反推；按当前股价扣除回购支出，不提供无成本增厚",
         ]
     )
+    if "buyback_price_fin" in assumptions.fixed:
+        price = assumptions.fixed["buyback_price_fin"]
+        rows.append(
+            [
+                "回购价格（财报币种）",
+                _num(price, 2),
+                _num(price, 2),
+                _num(price, 2),
+                "回购资金约束使用当前股价；未来股价变化会改变实际回购成本",
+            ]
+        )
     if "normalized_book_growth" in assumptions.fixed:
         growth = assumptions.fixed["normalized_book_growth"]
         rows.append(
@@ -623,7 +741,7 @@ def _hurdle_table(bundle: ReportBundle) -> str:
     rows = []
     for scenario in ("low", "base", "high"):
         result = bundle.valuations[scenario]
-        prices = result.hurdle_prices
+        prices = result.hurdle_prices_quote
         rows.append(
             [
                 result.label,
@@ -631,7 +749,7 @@ def _hurdle_table(bundle: ReportBundle) -> str:
                 _price(prices.get(0.07), company.price_currency),
                 _price(prices.get(0.09), company.price_currency),
                 _current_irr(result),
-                _relative_to_buy(current, prices.get(0.07, 0.0)),
+                _relative_to_buy(current, prices.get(0.07)),
             ]
         )
     return md_table(
@@ -726,7 +844,10 @@ def _sensitivity_table(bundle: ReportBundle) -> str:
             [
                 str(item["driver"]),
                 str(item["change"]),
-                _price(float(item["price"]), bundle.target.company.price_currency),
+                _price(
+                    float(item["price_quote"]) if item.get("price_quote") is not None else None,
+                    bundle.target.company.price_currency,
+                ),
                 _pct(float(item["delta"])) if item["delta"] is not None else "—",
             ]
         )
@@ -792,6 +913,32 @@ def _implied_table(bundle: ReportBundle) -> str:
             ]
         )
     return md_table(["指标", "当前价隐含", "基准假设", "历史参考"], rows)
+
+
+def _freshness_text(bundle: ReportBundle) -> str:
+    entries = bundle.cache_manifest or []
+    stale = [entry for entry in entries if entry.get("stale")]
+    refresh_failed = [entry for entry in entries if entry.get("refresh_failed")]
+    if not stale and not refresh_failed:
+        return ""
+    lines = [
+        "**数据新鲜度警告**：以下缓存已过期"
+        + ("，且网络刷新失败" if refresh_failed else "")
+        + "。不要据此直接下单。"
+    ]
+    rows = []
+    for entry in stale[:12]:
+        rows.append(
+            [
+                str(entry.get("url") or "—"),
+                str(entry.get("retrieved_at") or "—"),
+                f"{float(entry.get('age_seconds') or 0) / 3600:.1f}h",
+                f"{float(entry.get('ttl_seconds') or 0) / 60:.0f}m",
+            ]
+        )
+    if rows:
+        lines.append(md_table(["URL", "抓取时间", "年龄", "TTL"], rows))
+    return "\n".join(lines)
 
 
 def _data_source_table(bundle: ReportBundle) -> str:
@@ -885,7 +1032,12 @@ def _estimated_items(bundle: ReportBundle) -> list[str]:
         "若当前股本与年报期末股本差异>3%，报告会单独标注。",
         "港股股本源自“归母净利 / EPS”；DPS 源自“已付股息 / 股本”，可能包含上一年度末期股息，"
         "存在现金流时间错位。",
-        "A股回购未从标准 F10 现金流中单独拆分；回购影响通过股本变化进入每股 EPS/BVPS，不重复计入现金流。",
+        "回购不再是免费增厚：按当前股价作为回购价，回购支出从权益/现金扣除；"
+        "金融股年度回购受5%权益上限约束，非金融股受可用现金约束，资金不足时会自动缩减。",
+        "所有 hurdle 价格在 Python 内同时输出财报币种和报价币种；"
+        "Host/报告的状态与距离使用同一币种判断，跨币种不再直接比较原始数字。",
+        "行情缓存 TTL 15 分钟、财报 1 天；过期会重新抓取，网络失败回退旧缓存时"
+        "会标记 stale，报告和界面都会提示，不把旧数据伪装成当日数据。",
     ]
     if bundle.target.company.is_financial or any(
         peer.company.is_financial for peer in bundle.peers
@@ -1018,8 +1170,8 @@ def _chart_data_section(bundle: ReportBundle) -> str:
                 _x(current_multiple),
                 _x(latest_rolling),
                 _price(
-                    latest_rolling * per_share
-                    if latest_rolling and per_share
+                    (latest_rolling * per_share / history.fx_current)
+                    if latest_rolling and per_share and history.fx_current
                     else None,
                     company.price_currency,
                 ),
@@ -1064,7 +1216,12 @@ def _chart_data_section(bundle: ReportBundle) -> str:
         )
     )
     lines.append("")
-    if bundle.heatmap:
+    driver_active = (bundle.driver_model or {}).get("status") == "ok"
+    if (
+        not driver_active
+        and bundle.valuation_basis != "pre_listing_appraisal"
+        and bundle.heatmap
+    ):
         heat = bundle.heatmap
         x_values = [float(value) for value in heat.get("x_values", [])]
         y_values = [float(value) for value in heat.get("y_values", [])]
@@ -1123,6 +1280,328 @@ def _chart_data_section(bundle: ReportBundle) -> str:
     return "\n".join(lines)
 
 
+def _kpi_value(value: float | None, unit: str) -> str:
+    if value is None:
+        return "—"
+    if unit == "%":
+        return _pct(value)
+    if unit in ("x", "x PE", "x PB"):
+        return _x(value)
+    return f"{value:,.2f} {unit}".strip()
+
+
+def _driver_section(bundle: ReportBundle) -> str:
+    model = bundle.driver_model or {}
+    if not model:
+        return ""
+    lines = ["### 2.6 业务驱动模型（主模型）", ""]
+    lines.append(
+        f"**Profile**：{model.get('profile_label') or model.get('profile')}；"
+        f"**状态**：{model.get('status')}；"
+        f"**回看**：{model.get('lookback_years') or '—'} 年。"
+    )
+    if model.get("overrides"):
+        lines.append(f"- 手工覆盖：{'; '.join(model['overrides'])}")
+    lines.append("")
+    if model.get("status") != "ok":
+        lines.append(
+            f"- 驱动模型未启用：{model.get('reason') or '数据不足'}；本报告回退 generic。"
+        )
+        lines.append("")
+        return "\n".join(lines)
+    lines.append(
+        "驱动层用 7/10 年历史分布生成悲观/基准/乐观情景；generic PE/PB 只做终值，"
+        "不再用净利率 ±1pp 冒充业务情景。"
+    )
+    lines.append("")
+    cross = bundle.cross_check or {}
+    if cross:
+        lines.append(
+            f"- 交叉验证：驱动模型 7% 买入价 {_price(cross.get('driver_buy_quote'), bundle.target.company.price_currency)}，"
+            f"generic 7% 买入价 {_price(cross.get('generic_buy_quote'), bundle.target.company.price_currency)}。"
+        )
+        lines.append("")
+    history = model.get("history") or {}
+    if history:
+        labels = {
+            "price_usd_bbl": "实现油价 USD/bbl",
+            "cost_usd_boe": "桶油成本 USD/boe",
+            "production_mmboe": "产量 mmboe",
+            "price_cny_t": "综合售价 CNY/t",
+            "cost_cny_t": "单位成本 CNY/t",
+            "combined_ratio": "COR",
+            "nim": "NIM",
+            "provision_ratio": "拨贷比",
+            "utilization_hours": "利用小时",
+            "tariff_cny_kwh": "电价 CNY/kWh",
+        }
+        rows = []
+        for key, item in history.items():
+            rows.append(
+                [
+                    labels.get(key, key),
+                    _num(item.get("p20"), 4),
+                    _num(item.get("median"), 4),
+                    _num(item.get("p80"), 4),
+                    _num(item.get("latest"), 4),
+                    str(item.get("count") or 0),
+                ]
+            )
+        lines.append("**历史区间**")
+        lines.append("")
+        lines.append(md_table(["驱动", "P20", "中位数", "P80", "最新", "样本"], rows))
+        lines.append("")
+    for key in ("low", "base", "high"):
+        scenario = (model.get("scenarios") or {}).get(key)
+        if not scenario:
+            continue
+        drivers = scenario.get("drivers") or {}
+        calibration = scenario.get("calibration") or {}
+        lines.append(
+            md_table(
+                ["情景", "驱动值", "校准"],
+                [
+                    [
+                        scenario.get("label") or key,
+                        "；".join(
+                            f"{name}={value:.4g}" for name, value in drivers.items()
+                        ),
+                        "；".join(
+                            f"{name}:{value}" for name, value in calibration.items()
+                        ),
+                    ]
+                ],
+            )
+        )
+        lines.append("")
+    projections = model.get("projections") or {}
+    bridges = {
+        key: projection.bridge
+        for key, projection in projections.items()
+        if getattr(projection, "bridge", None)
+    }
+    if bridges:
+        labels = {
+            "price_usd_bbl": "实现油价 USD/bbl",
+            "lifting_cost_usd_boe": "桶油成本 USD/boe",
+            "production_mmboe": "产量 mmboe",
+            "special_levy_per_bbl": "特别收益金 USD/bbl",
+            "gross_profit_usd_mm": "毛利 USD mm",
+            "gross_profit_cny_mm": "毛利 CNY mm",
+            "usd_cny": "USD/CNY",
+            "net_income_cny_mm": "净利润 CNY mm",
+            "payout": "派息率",
+            "dividend_cny_mm": "潜在分红 CNY mm",
+            "terminal_pe": "终值 PE",
+            "terminal_multiple": "终值倍数",
+            "terminal_eps": "终值 EPS（财报币种）",
+            "terminal_value_fin": "终值/股（财报币种）",
+            "price_cny_t": "综合售价 CNY/t",
+            "unit_cost_cny_t": "单位成本 CNY/t",
+            "revenue_cny_mm": "收入 CNY mm",
+            "revenue_growth": "收入增速",
+            "net_margin": "净利率",
+            "premium_cny_mm": "保费 CNY mm",
+            "combined_ratio": "COR",
+            "underwriting_profit_cny_mm": "承保利润 CNY mm",
+            "investment_income_cny_mm": "投资收益 CNY mm",
+            "nim": "NIM",
+            "provision_ratio": "拨贷比",
+            "roe": "ROE",
+            "equity_cny_mm": "权益 CNY mm",
+            "utilization_hours": "利用小时",
+            "tariff_cny_kwh": "电价 CNY/kWh",
+            "capacity_mw": "装机 MW",
+            "generation_twh": "发电量 TWh",
+            "purchase_shares_bn": "购买资产发行 bn 股",
+            "placement_shares_bn": "配套融资 bn 股",
+            "post_deal_shares_bn": "交易后股本 bn 股",
+            "closing_date": "交割日",
+            "terminal_pb": "终值 PB",
+        }
+        keys = []
+        for bridge in bridges.values():
+            for key in bridge:
+                if key not in keys and key != "year":
+                    keys.append(key)
+        lines.append("**三情景盈利链**")
+        lines.append("")
+        rows = []
+        for key in keys:
+            row = [labels.get(key, key)]
+            for scenario in ("low", "base", "high"):
+                value = (bridges.get(scenario) or {}).get(key)
+                row.append(f"{value:,.4f}" if isinstance(value, (int, float)) else "—")
+            rows.append(row)
+        lines.append(md_table(["环节", "悲观", "基准", "乐观"], rows))
+        lines.append("")
+    if model.get("profile") == "oil_gas":
+        lines.append(
+            "- 特别收益金口径：65 美元/桶起征，5 级超额累进，"
+            "65–70=20%、70–75=25%、75–80=30%、80–85=35%、85+=40%，"
+            "含速算扣除数；财政部通知（2015 起征点提高）："
+            "https://czt.hunan.gov.cn/czt/xxgk/zcfg/zcwj/201504/t20150402_2272112.html"
+        )
+    for warning in model.get("warnings") or []:
+        lines.append(f"- {warning}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def _industry_section(bundle: ReportBundle) -> str:
+    panel = bundle.industry or {}
+    if not panel:
+        return ""
+    lines = ["### 2.5 行业经营指标（Tier1 / Tier2）", ""]
+    lines.append(
+        f"**行业画像**：{panel.get('profile_label') or panel.get('profile') or '—'}。"
+        "本节目的是给估值提供经营证据，不把这些指标自动塞进 hurdle 价格。"
+    )
+    lines.append("")
+
+    tier1 = panel.get("tier1") or {}
+    if tier1:
+        lines.append("#### Tier1：7 年毛利率代理")
+        lines.append("")
+        if tier1.get("status") in ("not_applicable", "not_comparable"):
+            lines.append(f"- {tier1.get('reason') or '不适用'}")
+        elif tier1.get("points"):
+            years = {point["period"]: point["value"] for point in tier1["points"]}
+            peers = {
+                point["period"]: point["value"]
+                for point in tier1.get("peer_median") or []
+            }
+            periods = sorted(years)
+            rows = [
+                [period, _pct(years.get(period)), _pct(peers.get(period))]
+                for period in periods
+            ]
+            lines.append(md_table(["期间", "目标公司", "同行中位数"], rows))
+            lines.append("")
+            lines.append(
+                f"- 最新：{_pct(tier1.get('latest'))}；"
+                f"7年中位数：{_pct(tier1.get('median'))}；"
+                f"去极值均值：{_pct(tier1.get('trimmed_mean'))}；"
+                f"覆盖：{tier1.get('coverage') or '—'}。"
+            )
+            lines.append(
+                "- 毛利率是 Tier1 代理变量；它不能替代桶油成本、吨煤成本、"
+                "COR 或银行净息差。"
+            )
+        else:
+            lines.append("- 没有可用的 7 年毛利率序列。")
+        lines.append("")
+
+    tier2 = panel.get("tier2") or {}
+    if tier2:
+        lines.append("#### Tier2：行业关键项")
+        lines.append("")
+        status = tier2.get("status")
+        if status == "source_pending":
+            lines.append("- 该行业的关键 KPI 尚未完成结构化回填，暂不展示。")
+        elif tier2.get("anchors"):
+            rows = [
+                [
+                    item.get("label") or item.get("key"),
+                    _kpi_value(item.get("value"), item.get("unit") or ""),
+                    "公告/评估报告" if item.get("source") else "—",
+                ]
+                for item in tier2["anchors"]
+            ]
+            lines.append(md_table(["指标", "数值", "来源"], rows))
+            lines.append("")
+            lines.append(
+                "- 这是**上市前/交易口径**，不是普通 7 年上市公司历史；"
+                "不能与旧东方能源财报直接拼接。"
+            )
+            lines.append("")
+
+        else:
+            for metric in tier2.get("metrics") or []:
+                points = metric.get("points") or []
+                if not points:
+                    continue
+                lines.append(
+                    f"**{metric.get('label')}**（{metric.get('unit') or '—'}，"
+                    f"覆盖 {metric.get('coverage') or '—'}）"
+                )
+                lines.append("")
+                rows = [
+                    [point.get("period") or "—", _kpi_value(point.get("value"), metric.get("unit") or "")]
+                    for point in points
+                ]
+                lines.append(md_table(["期间", "数值"], rows))
+                lines.append("")
+            if tier2.get("notes"):
+                for note in tier2["notes"]:
+                    lines.append(f"- {note}")
+        projects = tier2.get("projects") or tier2.get("units") or []
+        if projects:
+            status_label = {
+                "operating": "在运",
+                "construction": "在建",
+                "approved": "核准",
+            }
+            basis_label = {
+                "approved": "批复/核准",
+                "benchmark_assumed": "标杆假设",
+                "market": "市场化",
+            }
+            project_rows = []
+            for project in projects:
+                project_rows.append(
+                    [
+                        project.get("project") or project.get("plant") or "—",
+                        project.get("unit") or "—",
+                        _num(project.get("capacity_mw"), 0),
+                        status_label.get(project.get("status"), project.get("status") or "—"),
+                        str(project.get("commercial_date") or "—"),
+                        _num(project.get("tariff_cny_kwh"), 4),
+                        basis_label.get(
+                            project.get("tariff_basis"),
+                            project.get("tariff_basis") or "—",
+                        ),
+                        _num(project.get("utilization_hours"), 0),
+                        _pct(
+                            project.get("load_factor")
+                            if project.get("load_factor") is not None
+                            else (
+                                float(project.get("utilization_hours")) / 8760.0
+                                if project.get("utilization_hours")
+                                else None
+                            )
+                        ),
+                    ]
+                )
+            lines.append("")
+            lines.append(
+                md_table(
+                    [
+                        "项目",
+                        "机组",
+                        "装机MW",
+                        "状态",
+                        "投产",
+                        "电价CNY/kWh",
+                        "电价性质",
+                        "利用小时",
+                        "负载因子",
+                    ],
+                    project_rows,
+                )
+            )
+            lines.append("")
+            lines.append(
+                "注：负载因子 = 利用小时 / 8,760；`标杆假设` 不是核准电价。"
+            )
+        lines.append("")
+
+    for note in panel.get("notes") or []:
+        lines.append(f"- {note}")
+    lines.append("")
+    return "\n".join(lines)
+
+
 def render_report(bundle: ReportBundle) -> str:
     company = bundle.target.company
     latest = bundle.target.latest
@@ -1130,14 +1609,20 @@ def render_report(bundle: ReportBundle) -> str:
     low = bundle.valuations["low"]
     high = bundle.valuations["high"]
     current = bundle.target.current_price
-    buy_price = base.hurdle_prices.get(0.07, 0.0)
-    sell_price = base.hurdle_prices.get(0.05, 0.0)
-    status, gap = price_discipline(current, buy_price, sell_price)
+    buy_price = base.buy_price_quote
+    sell_price = base.sell_price_quote
+    status = {
+        "buy": "满足7% hurdle（可买区）",
+        "hold": "仅满足5% hurdle，不满足7%（持有/等待区）",
+        "sell": "不满足5% hurdle（高估/卖出区）",
+        "unknown": "—",
+    }.get(base.zone, "—")
+    gap = base.distance
     gap_text = (
         f"需下跌 {gap * 100:.1f}% 才到7%买入价"
-        if gap is not None and current > buy_price
+        if gap is not None and base.distance_kind == "drop"
         else f"低于7%买入价 {gap * 100:.1f}%（安全边际）"
-        if gap is not None
+        if gap is not None and base.distance_kind == "margin"
         else "—"
     )
 
@@ -1152,12 +1637,32 @@ def render_report(bundle: ReportBundle) -> str:
         f"**价格币种**：{company.price_currency}"
     )
     lines.append("")
-    lines.append(
-        f"> **结论先行**：当前价 {_price(current, company.price_currency)}，"
-        f"基准情景 7% hurdle 买入价约 {_price(buy_price, company.price_currency)}，"
-        f"5% hurdle 卖出价约 {_price(sell_price, company.price_currency)}。"
-        f"当前价对应基准 IRR **{_current_irr(base)}**；{status}，{gap_text}。"
-    )
+    if bundle.valuation_basis == "pre_listing_appraisal":
+        lines.append(
+            f"> **结论先行**：当前价 {_price(current, company.price_currency)}；"
+            f"上市前目标资产每股评估值约 {_price(buy_price, company.price_currency)}，"
+            f"发行价约 {_price(sell_price, company.price_currency)}。"
+            "本报告**不把通用 7% hurdle 套在核电交易/评估口径上**；"
+            "核电资产级 DCF 与交易桥接完成前，IRR/买入区暂不生成。"
+        )
+    else:
+        lines.append(
+            f"> **结论先行**：当前价 {_price(current, company.price_currency)}，"
+            f"基准情景 7% hurdle 买入价约 {_price(buy_price, company.price_currency)}，"
+            f"5% hurdle 卖出价约 {_price(sell_price, company.price_currency)}。"
+            f"当前价对应基准 IRR **{_current_irr(base)}**；{status}，{gap_text}。"
+        )
+    if bundle.valuation_basis == "pro_forma_nuclear":
+        anchors = {
+            item.get("key"): item.get("value")
+            for item in ((bundle.industry or {}).get("tier2") or {}).get("anchors", [])
+        }
+        lines.append(
+            f"> 交易锚：目标资产每股评估值约 "
+            f"{_price(anchors.get('per_share_appraisal_cny'), company.price_currency)}，"
+            f"发行价约 {_price(anchors.get('issue_price_cny'), company.price_currency)}；"
+            "上方 7% 买入价为机组投产 + 交易后股本的 Pro forma DCF。"
+        )
     lines.append("")
     if (bundle.diagnostics or {}).get("trend_break"):
         lines.append(
@@ -1169,15 +1674,24 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append("")
     lines.append("## 0. 价格纪律")
     lines.append("")
-    rows = [
-        ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
-        ["基准 7% 买入价", _price(buy_price, company.price_currency)],
-        ["基准 5% 卖出价", _price(sell_price, company.price_currency)],
-        ["当前价对应基准 IRR", _current_irr(base)],
-        ["判断", status],
-        ["距 7% 买入价", gap_text],
-        ["误差边界", "±15%–20%（终值倍数与正常化利润率是主要误差源）"],
-    ]
+    if bundle.valuation_basis == "pre_listing_appraisal":
+        rows = [
+            ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
+            ["目标资产每股评估值（未桥接）", _price(buy_price, company.price_currency)],
+            ["发行价", _price(sell_price, company.price_currency)],
+            ["判断", "待核电资产级 DCF / 交易桥接"],
+            ["误差边界", "交易口径不是公允价值；需加回剩余资产、配套融资与净债务"],
+        ]
+    else:
+        rows = [
+            ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
+            ["基准 7% 买入价", _price(buy_price, company.price_currency)],
+            ["基准 5% 卖出价", _price(sell_price, company.price_currency)],
+            ["当前价对应基准 IRR", _current_irr(base)],
+            ["判断", status],
+            ["距 7% 买入价", gap_text],
+            ["误差边界", "±15%–20%（终值倍数与正常化利润率是主要误差源）"],
+        ]
     if company.price_currency != company.financial_currency:
         rows.insert(
             1,
@@ -1188,13 +1702,20 @@ def render_report(bundle: ReportBundle) -> str:
         )
     lines.append(md_table(["项目", "数值"], rows))
     lines.append("")
-    lines.append(
-        "**价格纪律的解释**：7% 是买入所需的最低预期年化股东总回报；5% 是卖出阈值——"
-        "当价格高于 5% hurdle 价格时，前瞻回报已低于 5%，应减仓/卖出。"
-        "价格在两者之间时，回报介于 5%–7%，属于持有/等待区。"
-        "7% 是**用户设定的门槛**，不是市场共识，也不代表市场要求的风险溢价；"
-        "报告只回答“在7%门槛下价格是否合适”，不宣称市场一定错误。"
-    )
+    if bundle.valuation_basis == "pre_listing_appraisal":
+        lines.append(
+            "**价格纪律的解释**：这是重大资产置换/借壳交易的上市前评估口径，"
+            "不是普通上市公司的 7% hurdle。目标资产每股评估值尚未加回剩余资产、"
+            "配套融资、过渡期损益和净债务，不能直接当作买入价。"
+        )
+    else:
+        lines.append(
+            "**价格纪律的解释**：7% 是买入所需的最低预期年化股东总回报；5% 是卖出阈值——"
+            "当价格高于 5% hurdle 价格时，前瞻回报已低于 5%，应减仓/卖出。"
+            "价格在两者之间时，回报介于 5%–7%，属于持有/等待区。"
+            "7% 是**用户设定的门槛**，不是市场共识，也不代表市场要求的风险溢价；"
+            "报告只回答“在7%门槛下价格是否合适”，不宣称市场一定错误。"
+        )
     lines.append("")
 
     lines.append("## 1. 公司概况与模型选择")
@@ -1262,7 +1783,32 @@ def render_report(bundle: ReportBundle) -> str:
     for note in _comparability_notes(bundle):
         lines.append(f"- {note}")
     lines.append("")
+    lines.append("### 2.4 同行七年经营轨迹与相对位置")
+    lines.append("")
+    lines.append(_peer_trajectory_text(bundle))
+    lines.append("")
+    if bundle.peers:
+        lines.append("#### 收入轨迹")
+        lines.append("")
+        lines.append(_peer_trajectory_table(bundle, "revenue", "收入指数"))
+        lines.append("")
+        lines.append("#### 每股盈利/每股净资产轨迹")
+        lines.append("")
+        lines.append(
+            _peer_trajectory_table(
+                bundle,
+                "bvps" if bundle.target.company.is_financial else "eps",
+                "BVPS指数" if bundle.target.company.is_financial else "EPS指数",
+            )
+        )
+        lines.append("")
+        lines.append("#### 横截面排名（1=最好/最便宜）")
+        lines.append("")
+        lines.append(_peer_rank_table(bundle))
+        lines.append("")
 
+    lines.append(_industry_section(bundle))
+    lines.append(_driver_section(bundle))
     lines.append("## 3. 目标公司历史基本面与估值变化")
     lines.append("")
     lines.append("### 3.1 年度基本面")
@@ -1330,8 +1876,19 @@ def render_report(bundle: ReportBundle) -> str:
     )
     lines.append("")
 
-    lines.append("## 4. 三情景假设")
+    driver_active = (bundle.driver_model or {}).get("status") == "ok"
+    lines.append(
+        "## 4. 三情景假设（generic cross-check）"
+        if driver_active
+        else "## 4. 三情景假设"
+    )
     lines.append("")
+    if driver_active:
+        lines.append(
+            "> 主估值已切换为 **业务驱动模型**（2.6）；本节参数是 generic 交叉验证，"
+            "不是主模型的驱动值。主模型的驱动值/校准见 2.6。"
+        )
+        lines.append("")
     lines.append(
         f"每个情景只保留 3–5 个关键变量；其余参数固定（回购率、预测期、会计口径）。"
         f"基准起点的最新财年为 FY{latest.year}。"
@@ -1466,6 +2023,10 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append(_data_source_table(bundle))
     lines.append("")
+    freshness = _freshness_text(bundle)
+    if freshness:
+        lines.append(freshness)
+        lines.append("")
     lines.append("**关键来源链接**：")
     lines.append("")
     lines.append(
@@ -1508,17 +2069,17 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append("## 10. 最终回答")
     lines.append("")
-    if current > buy_price:
+    if base.zone in ("hold", "sell"):
         lines.append(
             f"**当前价格不满足7% hurdle。** 当前价 {_price(current, company.price_currency)} "
             f"高于基准7%买入价 {_price(buy_price, company.price_currency)}；"
-            f"按基准情景需下跌 **{(1 - buy_price / current) * 100:.1f}%** 才进入可买区。"
+            f"按基准情景需下跌 **{(base.distance or 0) * 100:.1f}%** 才进入可买区。"
         )
     else:
         lines.append(
             f"**当前价格满足7% hurdle。** 当前价 {_price(current, company.price_currency)} "
             f"低于基准7%买入价 {_price(buy_price, company.price_currency)}，"
-            f"安全边际约 **{(1 - current / buy_price) * 100:.1f}%**，无需下跌。"
+            f"安全边际约 **{(base.distance or 0) * 100:.1f}%**，无需下跌。"
         )
     lines.append("")
     lines.append(
@@ -1527,8 +2088,8 @@ def render_report(bundle: ReportBundle) -> str:
             [
                 [
                     bundle.valuations[s].label,
-                    _price(bundle.valuations[s].hurdle_prices.get(0.07), company.price_currency),
-                    _relative_to_buy(current, bundle.valuations[s].hurdle_prices.get(0.07, 0.0)),
+                    _price(bundle.valuations[s].buy_price_quote, company.price_currency),
+                    _relative_to_buy(current, bundle.valuations[s].buy_price_quote),
                 ]
                 for s in ("low", "base", "high")
             ],

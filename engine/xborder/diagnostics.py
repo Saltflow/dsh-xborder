@@ -117,9 +117,77 @@ def eps_bridge(history: CompanyHistory) -> dict[str, Any]:
     }
 
 
-def growth_diagnostics(history: CompanyHistory, events: EventSet | None = None) -> dict[str, Any]:
-    """Return the forward-growth anchor and its supporting evidence."""
+def _pct(value: float | None) -> str:
+    return f"{value:+.1%}" if value is not None else "n/a"
 
+
+def growth_diagnostics(
+    history: CompanyHistory,
+    events: EventSet | None = None,
+    *,
+    require_revenue: bool = True,
+) -> dict[str, Any]:
+    """Return the forward-growth anchor and its supporting evidence.
+
+    Financial models can run from net income, ROE, equity and shares alone.
+    ``require_revenue=False`` therefore returns a structured not-applicable
+    diagnostic instead of formatting ``None`` as a percentage.
+    """
+
+    revenue_values = history.series("revenue")
+    if not revenue_values:
+        reason = (
+            "金融模型不依赖收入，收入增长诊断不适用"
+            if not require_revenue
+            else "缺少收入数据，无法计算增长锚"
+        )
+        return {
+            "status": "not_applicable" if not require_revenue else "missing_revenue",
+            "reason": reason,
+            "reported_cagr": None,
+            "recent_2y_cagr": None,
+            "latest_yoy": None,
+            "latest_annual_growth": None,
+            "latest_annual_eps_growth": _latest_growth(history, "eps"),
+            "eps_cagr": history.cagr("eps"),
+            "annual_revenue_growth": [],
+            "annual_eps_growth": _growth_series(history, "eps"),
+            "trimmed_growth": None,
+            "base_growth": 0.0,
+            "low_growth": 0.0,
+            "high_growth": 0.0,
+            "normalized_margin": trimmed_mean(history.series("net_margin")),
+            "latest_margin": history.latest.net_margin,
+            "margin_delta_pp": None,
+            "normalized_roe": trimmed_mean(history.series("roe")),
+            "normalized_fcf_conversion": trimmed_mean(history.series("fcf_conversion")),
+            "trend_break": False,
+            "trend_break_reasons": [],
+            "rationale": reason,
+            "confidence": "not_applicable" if not require_revenue else "low",
+            "event_flags": events.flags() if events else [],
+            "eps_bridge": eps_bridge(history),
+            "years": len(history.years),
+            "latest_year": history.latest.year,
+            "latest_yoy_label": "最近年度同比",
+        }
+
+    organic_bridge = (
+        events.organic_bridge(history)
+        if events
+        else {"available": False, "reason": "未登记事件", "rows": []}
+    )
+    organic_growth = organic_bridge.get("organic_growth") or []
+    organic_cagr = None
+    if organic_growth and len(history.years) >= 2:
+        first_org = organic_bridge["rows"][0]["organic_revenue"]
+        last_org = organic_bridge["rows"][-1]["organic_revenue"]
+        periods = (history.years[-1].period_end - history.years[0].period_end).days / 365.25
+        if first_org and last_org and periods > 0:
+            organic_cagr = (last_org / first_org) ** (1.0 / periods) - 1.0
+    effective_revenue_growth = (
+        organic_growth if organic_bridge.get("available") else _growth_series(history, "revenue")
+    )
     annual_revenue_growth = _growth_series(history, "revenue")
     annual_eps_growth = _growth_series(history, "eps")
     reported_cagr = history.cagr("revenue")
@@ -154,13 +222,13 @@ def growth_diagnostics(history: CompanyHistory, events: EventSet | None = None) 
         if reported_cagr > 0.05 and recent_growth < 0:
             trend_break = True
             reasons.append(
-                f"7年收入CAGR {reported_cagr:+.1%}，但最近一期同比 {recent_growth:+.1%}"
+                f"7年收入CAGR {_pct(reported_cagr)}，但最近一期同比 {_pct(recent_growth)}"
             )
     if latest_annual_growth is not None and latest_annual_eps_growth is not None:
         if latest_annual_growth < 0 and latest_annual_eps_growth > 0.05:
             trend_break = True
             reasons.append(
-                f"最新年度收入 {latest_annual_growth:+.1%}，但EPS {latest_annual_eps_growth:+.1%}，"
+                f"最新年度收入 {_pct(latest_annual_growth)}，但EPS {_pct(latest_annual_eps_growth)}，"
                 "增长并非来自收入"
             )
     if (
@@ -172,21 +240,25 @@ def growth_diagnostics(history: CompanyHistory, events: EventSet | None = None) 
     ):
         trend_break = True
         reasons.append(
-            f"EPS CAGR {eps_cagr:+.1%} 明显高于收入 CAGR {reported_cagr:+.1%}，且收入正在下降"
+            f"EPS CAGR {_pct(eps_cagr)} 明显高于收入 CAGR {_pct(reported_cagr)}，且收入正在下降"
         )
 
     # Seven fiscal years produce six YoY growth observations.  Use the same
     # "drop two high / two low" convention when the company has seven years,
     # even though that leaves two growth observations rather than three.
     long_run_growth = trimmed_mean(
-        annual_revenue_growth, trim=2 if len(history.years) >= 7 else None
+        effective_revenue_growth, trim=2 if len(history.years) >= 7 else None
     )
     if trend_break:
         base_growth = 0.0
         low_growth = _clip(
             min(
                 value
-                for value in (recent_growth, latest_annual_growth, min(annual_revenue_growth, default=0.0))
+                for value in (
+                    recent_growth,
+                    latest_annual_growth,
+                    min(effective_revenue_growth, default=0.0),
+                )
                 if value is not None
             ),
             -0.20,
@@ -210,7 +282,7 @@ def growth_diagnostics(history: CompanyHistory, events: EventSet | None = None) 
                 for value in (
                     recent_growth,
                     latest_annual_growth,
-                    min(annual_revenue_growth, default=0.0),
+                    min(effective_revenue_growth, default=0.0),
                 )
                 if value is not None
             ),
@@ -227,14 +299,21 @@ def growth_diagnostics(history: CompanyHistory, events: EventSet | None = None) 
             0.15,
         )
         rationale = (
-            f"7年收入CAGR {reported_cagr:+.1%}，最近一期同比 {recent_growth:+.1%}；"
-            f"7年去极值增长 {long_run:+.1%}。基准取近期与长期各 50%，"
+            f"7年收入CAGR {_pct(reported_cagr)}，最近一期同比 {_pct(recent_growth)}；"
+            f"7年去极值增长 {_pct(long_run)}。基准取近期与长期各 50%，"
             "并限制在近期增速 +2pp 以内。"
         )
 
     event_flags = events.flags() if events else []
-    if events and events.has_unquantified_acquisition:
-        rationale += " 存在未量化并表收入的并购，未把并购增长外推。"
+    if events and organic_bridge.get("available"):
+        rationale += (
+            " 已使用复核、可量化、币种一致的并购收入做 reported→organic 桥接。"
+        )
+    elif events and events.events:
+        rationale += (
+            " 事件仅作风险提示；并购收入未量化或未复核，"
+            "本报告不声称已完成 organic 剔除。"
+        )
     if events and events.has_restatement:
         rationale += " 历史比较期有追溯调整，7年CAGR仅作参考。"
 
@@ -247,7 +326,10 @@ def growth_diagnostics(history: CompanyHistory, events: EventSet | None = None) 
         confidence = "low" if confidence == "medium" else "medium"
 
     bridge = eps_bridge(history)
+    status = "ok" if len(history.years) >= 3 else "insufficient_history"
     return {
+        "status": status,
+        "reason": "" if status == "ok" else "历史不足3年，增长假设置信度低",
         "reported_cagr": reported_cagr,
         "recent_2y_cagr": recent_2y_cagr,
         "latest_yoy": latest_yoy,
@@ -256,6 +338,9 @@ def growth_diagnostics(history: CompanyHistory, events: EventSet | None = None) 
         "eps_cagr": eps_cagr,
         "annual_revenue_growth": annual_revenue_growth,
         "annual_eps_growth": annual_eps_growth,
+        "organic_available": bool(organic_bridge.get("available")),
+        "organic_cagr": organic_cagr,
+        "organic_bridge": organic_bridge,
         "trimmed_growth": long_run_growth,
         "base_growth": base_growth,
         "low_growth": low_growth,

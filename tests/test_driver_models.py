@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+from datetime import date
+
+import pytest
+
+from xborder.drivers import build_driver_model, dcf_path, special_levy_per_bbl
+from xborder.valuation import price_for_hurdle
+from xborder.industry import build_industry_panel
+from xborder.models import Assumptions, Company, CompanyHistory, FiscalYear
+
+
+def company(key: str, sector: str, subsector: str) -> Company:
+    return Company(
+        key=key,
+        name=key,
+        name_en=key,
+        market="A",
+        exchange="SSE",
+        sector=sector,
+        subsector=subsector,
+        financial_currency="CNY",
+        price_currency="CNY",
+        fiscal_year_end="12-31",
+        yahoo=key,
+        description="test",
+    )
+
+
+def history(c: Company, revenue: float = 100.0, ni: float = 10.0) -> CompanyHistory:
+    years = []
+    for index in range(7):
+        year = 2019 + index
+        years.append(
+            FiscalYear(
+                year=year,
+                period_end=date(year, 12, 31),
+                currency="CNY",
+                revenue=revenue * (1.01**index),
+                net_income=ni * (1.01**index),
+                eps=ni / 10.0,
+                bvps=5.0,
+                equity=50.0,
+                shares=10.0,
+                gross_margin=0.3,
+            )
+        )
+    return CompanyHistory(
+        company=c,
+        years=years,
+        market={},
+        current_price=10.0,
+        current_price_date=date(2026, 11, 10),
+        current_price_fin=10.0,
+        fx_current=1.0,
+        current_shares=10.0,
+    )
+
+
+def panel(profile: str) -> dict:
+    metrics = {}
+    if profile == "coal":
+        metrics = {
+            "comprehensive_price_cny_t": [400, 410, 420, 430, 440, 450, 460],
+            "self_produced_cost_cny_t": [100, 102, 104, 106, 108, 110, 112],
+        }
+    elif profile == "oil_gas":
+        metrics = {
+            "realized_oil_price_usd_bbl": [60, 40, 70, 90, 80, 75, 65],
+            "lifting_cost_usd_boe": [30, 28, 29, 30, 29, 28, 28],
+            "net_production_mmboe": [500, 520, 550, 580, 620, 660, 700],
+        }
+    elif profile == "insurance":
+        metrics = {"combined_ratio": [0.99, 0.98, 0.97, 0.98, 0.99, 0.98, 0.97]}
+    elif profile == "bank":
+        metrics = {
+            "net_interest_margin": [2.6, 2.5, 2.4, 2.3, 2.2, 2.1, 2.0],
+            "provision_ratio": [5.0, 4.8, 4.6, 4.4, 4.2, 4.0, 3.8],
+        }
+    elif profile == "nuclear":
+        metrics = {
+            "utilization_hours": [7100, 7600, 7800, 7900, 7850, 7700, 8000],
+            "average_tariff": [0.40, 0.41, 0.40, 0.42, 0.42, 0.42, 0.39],
+        }
+    units = []
+    if profile == "nuclear":
+        units = [
+            {
+                "id": "HY-1",
+                "plant": "海阳",
+                "unit": "1号",
+                "capacity_mw": 1250,
+                "ownership_pct": 65,
+                "status": "operating",
+                "commercial_date": "2019-01",
+                "tariff_cny_kwh": 0.4151,
+                "utilization_hours": 8000,
+            },
+            {
+                "id": "HY-3",
+                "plant": "海阳",
+                "unit": "3号",
+                "capacity_mw": 1250,
+                "ownership_pct": 65,
+                "status": "construction",
+                "commercial_date": "2027-04",
+                "tariff_cny_kwh": 0.3949,
+                "utilization_hours": 7000,
+            },
+        ]
+    return {
+        "profile": profile,
+        "tier2": {
+            "units": units,
+            "transaction": (
+                {
+                    "closing_date": "2026-01",
+                    "purchase_shares_bn": 11.99,
+                    "placement_shares_bn": 0.95,
+                    "post_deal_shares_bn": 17.373,
+                    "current_shares_bn": 18.323,
+                    "commitments_cny_bn": {"2025": 33.75, "2026": 30.0},
+                }
+                if profile == "nuclear"
+                else {}
+            ),
+            "metrics": [
+                {
+                    "key": key,
+                    "points": [
+                        {"period": f"FY{2019 + index}", "value": value}
+                        for index, value in enumerate(values)
+                    ],
+                }
+                for key, values in metrics.items()
+            ]
+        },
+    }
+
+
+def assumptions(financial: bool = False) -> Assumptions:
+    base = {
+        "revenue_growth": 0.0,
+        "net_margin": 0.1,
+        "fcf_conversion": 0.8,
+        "payout": 0.4,
+        "terminal_pe": 8.0,
+    }
+    low = {**base, "revenue_growth": -0.1, "net_margin": 0.08, "terminal_pe": 6.0}
+    high = {**base, "revenue_growth": 0.05, "net_margin": 0.12, "terminal_pe": 10.0}
+    if financial:
+        base = {"roe": 0.15, "payout": 0.4, "terminal_pb": 1.0}
+        low = {"roe": 0.11, "payout": 0.3, "terminal_pb": 0.8}
+        high = {"roe": 0.19, "payout": 0.5, "terminal_pb": 1.3}
+    return Assumptions(sector="financial" if financial else "energy", base=base, low=low, high=high)
+
+
+def test_coal_driver_has_ordered_scenarios():
+    c = company("601088.SS", "energy", "coal")
+    h = history(c)
+    model = build_driver_model(h, panel("coal"), assumptions(), 7)
+    assert model and model["status"] == "ok"
+    low = model["projections"]["low"].terminal_value
+    base = model["projections"]["base"].terminal_value
+    high = model["projections"]["high"].terminal_value
+    assert low < base < high
+    assert -0.10 <= model["scenarios"]["base"]["drivers"]["volume_growth"] <= 0.10
+
+
+def test_oil_special_levy_brackets_and_bridge():
+    assert special_levy_per_bbl(64.99) == 0
+    assert special_levy_per_bbl(70) == pytest.approx(1.0)
+    assert special_levy_per_bbl(75) == pytest.approx(2.25)
+    assert special_levy_per_bbl(80) == pytest.approx(3.75)
+    assert special_levy_per_bbl(85) == pytest.approx(5.5)
+    assert special_levy_per_bbl(90) == pytest.approx(7.5)
+
+    c = company("00883.HK", "energy", "oil_gas")
+    h = history(c)
+    model = build_driver_model(h, panel("oil_gas"), assumptions(), 7)
+    assert model and model["status"] == "ok"
+    bridge = model["projections"]["base"].bridge
+    assert bridge["production_mmboe"] > 0
+    assert bridge["price_usd_bbl"] > 65
+    assert bridge["special_levy_per_bbl"] > 0
+    assert bridge["gross_profit_usd_mm"] > 0
+
+
+def test_dcf_path_discounts_dividends_and_terminal_value():
+    c = company("00883.HK", "energy", "oil_gas")
+    model = build_driver_model(history(c), panel("oil_gas"), assumptions(), 7)
+    assert model and model["status"] == "ok"
+    projection = model["projections"]["base"]
+    path = dcf_path(projection, 0.07)
+    assert len(path) == len(projection.years) + 1
+    assert path[0]["value"] == pytest.approx(
+        price_for_hurdle(projection, 0.07)
+    )
+    assert path[-1]["value"] == pytest.approx(projection.terminal_value)
+
+
+def test_oil_cross_scenario_paths_include_price_cost_volume_mix():
+    c = company("00883.HK", "energy", "oil_gas")
+    model = build_driver_model(history(c), panel("oil_gas"), assumptions(), 7)
+    assert model and model["status"] == "ok"
+    cross = model["cross"]
+    assert "high_price_base_cost_low_volume" in cross
+    assert "high_price_base_cost_base_volume" in cross
+    projection = cross["high_price_base_cost_low_volume"]["projection"]
+    assert len(dcf_path(projection, 0.07)) == len(projection.years) + 1
+
+
+def test_all_driver_profiles_build_positive_projections():
+    cases = [
+        ("00883.HK", "energy", "oil_gas", "oil_gas", False),
+        ("01339.HK", "financial", "保险", "insurance", True),
+        ("600036.SS", "financial", "银行", "bank", True),
+        ("601985.SS", "energy", "核电", "nuclear", False),
+    ]
+    for key, sector, subsector, profile, financial in cases:
+        c = company(key, sector, subsector)
+        model = build_driver_model(
+            history(c), panel(profile), assumptions(financial), 7
+        )
+        assert model and model["status"] == "ok", (key, model)
+        assert model["projections"]["base"].years[0].net_income > 0
+        assert model["cross"], key
+
+
+def test_driver_manual_override_is_applied_and_recorded():
+    c = company("601088.SS", "energy", "coal")
+    model = build_driver_model(
+        history(c),
+        panel("coal"),
+        assumptions(),
+        7,
+        overrides={"base.price_factor": 1.0},
+    )
+    assert model and model["status"] == "ok"
+    assert model["overrides"] == ["base.price_factor=1"]
+    assert model["scenarios"]["base"]["drivers"]["price_factor"] == 1.0
+
+
+def test_unsupported_industry_uses_explicit_statement_proxy():
+    c = company("600519.SS", "consumer", "白酒")
+    model = build_driver_model(history(c), {"tier2": {"metrics": []}}, assumptions(), 7)
+    assert model and model["status"] == "ok"
+    assert model["profile"] == "statement"
+    assert model["cross"]
+    assert any("业务 KPI" in warning for warning in model["warnings"])
+
+
+def test_nuclear_ticker_does_not_create_unrequested_transaction():
+    c = company("000958.SZ", "energy", "核电")
+    model = build_driver_model(history(c), panel("nuclear"), assumptions(), 7)
+    assert model and model["status"] == "ok"
+    assert model["profile"] == "nuclear"
+    assert "purchase_shares_bn" not in model["projections"]["base"].bridge

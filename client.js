@@ -15,6 +15,8 @@ window.__ModuleLoader__.load({
     const MODULE_NAME = 'xborder-client'
     const PANEL_ID = 'xborder'
     const RESEARCH_PATH = '/xborder/research'
+    const AUTH_PATH = '/xborder/auth'
+    const CACHED_PATH = '/xborder/cached'
     const EXAMPLES = [
       { symbol: '601088', zh: '中国神华', en: 'China Shenhua' },
       { symbol: '600036', zh: '招商银行', en: 'China Merchants Bank' },
@@ -25,12 +27,69 @@ window.__ModuleLoader__.load({
       zh: {
         navLabel: '跨市场投研',
         title: '跨市场投研',
-        subtitle: '输入公司代码，自动选择 3–5 家跨市场同行，比较 7 年经营与估值，并计算 hurdle 买入价。',
+        subtitle: '输入公司代码，检索最新披露，按主营和重组资产建立七年经营情景及估值。',
         inputLabel: '公司代码',
         placeholder: '601088 / 600036 / D05.SI / 8306.T',
         run: '开始研究',
+        refresh: '刷新数据',
         running: '正在拉取数据并估值…',
         examples: '快速开始',
+        cachedTitle: '研究记录 · 点击重新研究',
+        cachedEmpty: '还没有研究记录',
+        cachedValid: '上次研究完成',
+        cachedStale: '历史记录',
+        cachedAge: '{n} 分钟前',
+        cachedHours: '{n} 小时前',
+        industryTitle: '行业经营指标',
+        driverTitle: '业务驱动模型',
+        driverCross: '驱动 / generic 7% 买入价',
+        driverStep: '盈利链环节',
+        driverBeamTitle: '情景价值轨迹（现价 → 未来）',
+        driverBeamNote: '按各情景终值 PE/PB 折算的每股价值；阴影为悲观—乐观区间，不是价格预测',
+        driverDcfTitle: '逐期折现 DCF beam',
+        driverDcfNote: 'DPS + 终值按折现率逐期折现；灰线为历史股价，右侧为情景外推',
+        dcfAtHurdle: '7% DCF',
+        dcfAtCurrent: '现价隐含',
+        dcfValueAxis: '每股 DCF 价值',
+        driverPath: '路径',
+        driverScenarioDriver: '关键驱动',
+        dcfStart: '起点',
+        dcfEnd: '2032 终点',
+        historyPrice: '历史股价',
+        historyForecast: '历史 | 预测',
+        crossScenario: '交叉情景',
+        driverCurrent: '现价',
+        financialCurrency: '财报币种',
+        low: '悲观',
+        base: '基准',
+        high: '乐观',
+        lookback: '回看',
+        years: '年',
+        overrides: '手工覆盖',
+        industryTier2: '行业关键项',
+        industryMissing: '该行业关键指标暂未形成可用序列。',
+        transactionAnchors: '上市前/交易锚点',
+        year: '期间',
+        target: '目标公司',
+        peerMedian: '同行中位数',
+        median: '中位数',
+        trimmedMean: '去极值均值',
+        metric: '指标',
+        latest: '最新',
+        coverage: '覆盖',
+        nuclearProjects: '核电机组项目表',
+        project: '项目',
+        unit: '机组',
+        capacity: '装机',
+        status: '状态',
+        commercialDate: '投产',
+        tariff: '电价/性质',
+        loadFactor: '负载因子',
+        prev: '上一页',
+        next: '下一页',
+        operating: '在运',
+        construction: '在建',
+        approved: '核准',
         current: '当前价',
         buy7: '7% 买入价',
         sell5: '5% 卖出价',
@@ -46,6 +105,7 @@ window.__ModuleLoader__.load({
         sell: '5% 卖出',
         sensitivity: '9% 价格',
         peers: '同行',
+        exportPdf: '导出 PDF',
         peerComparison: '同行对比与行业位置',
         peerEmpty: '没有符合当前市场筛选的同行；请切换到“全部”或检查行业数据。',
         peerIndustry: '行业竞争力',
@@ -76,6 +136,8 @@ window.__ModuleLoader__.load({
         growthEpsBridge: 'EPS桥',
         growthEvents: '并购/事件',
         growthRevenue: '收入',
+        cacheStale: '部分行情/财务数据已过期，请点“刷新数据”后重新判断。',
+        cacheRefreshFailed: '刷新失败，当前显示的是旧缓存；不要据此下单。',
         growthYes: '是',
         growthNo: '否',
         report: '完整 Markdown 报告',
@@ -83,9 +145,10 @@ window.__ModuleLoader__.load({
         asOf: '数据截至 {date}',
         currency: '财报币种 {currency}',
         empty: '输入一个公司代码，或点击上面的示例。',
-        emptyHint: '研究进程首次运行需要抓取公开数据，通常 20–60 秒；之后会走本地缓存。',
+        emptyHint: '每次主动研究都会检索披露并核对证据，可能需要数分钟。资料不完整时会列出缺口。',
         failed: '研究失败',
         retry: '重试',
+        reload: '重载页面',
         engineMissing: 'Host 端找不到 xborder 研究引擎，请检查插件配置 engineDir。',
         disclaimer: '模型输出，不构成投资建议。误差边界约 ±15%–20%。',
         assumptionRevenue: '收入增速',
@@ -134,8 +197,12 @@ window.__ModuleLoader__.load({
         peerYPe: '当前 PE',
         all: '全部',
         chartHeatTitle: '敏感性热力图：7% 买入价',
-        chartHeatQuestion: '模型最怕哪个参数错？80元买入价到底依赖哪一格？',
+        chartHeatQuestion: '模型最怕哪个参数错？{price} 的 7% 买入价到底依赖哪一格？',
         chartHeatNote: '单元格=7% hurdle 买入价；橙框=基准（{x} / {y}）；绿点=高于当前价 {current}，红点=低于当前价。',
+        chartPeerTrajectoryTitle: '同行七年轨迹：{metric}指数',
+        chartPeerTrajectoryQuestion: '同行是持续增长，还是只有一年高增长？',
+        chartPeerTrajectoryNote: '首年=100；目标公司为粗线，其他为同行；不同财年按各自年份对齐。',
+        peerTrajectoryEmpty: '当前市场筛选下没有足够同行轨迹。',
         lower: '低',
         higher: '高',
         heatDots: '绿点=满足7%，红点=不满足',
@@ -171,12 +238,69 @@ window.__ModuleLoader__.load({
       en: {
         navLabel: 'Cross-market research',
         title: 'Cross-market research',
-        subtitle: 'Enter a ticker to auto-select 3–5 cross-market peers, compare seven years, and calculate hurdle buy prices.',
+        subtitle: 'Research current disclosures, select business models, and simulate seven-year operating and restructuring paths.',
         inputLabel: 'Ticker',
         placeholder: '601088 / 600036 / D05.SI / 8306.T',
         run: 'Run research',
+        refresh: 'Refresh data',
         running: 'Fetching data and valuing…',
         examples: 'Quick start',
+        cachedTitle: 'Research history · click to research again',
+        cachedEmpty: 'No research history yet',
+        cachedValid: 'Previously completed',
+        cachedStale: 'Historical record',
+        cachedAge: '{n} min ago',
+        cachedHours: '{n} h ago',
+        industryTitle: 'Industry KPIs',
+        driverTitle: 'Business driver model',
+        driverCross: 'Driver / generic 7% buy price',
+        driverStep: 'Earnings bridge',
+        driverBeamTitle: 'Scenario value beam (today → future)',
+        driverBeamNote: 'Per-share value at each scenario terminal PE/PB; band is bear–bull, not a price forecast',
+        driverDcfTitle: 'DCF beam by forecast year',
+        driverDcfNote: 'DPS + terminal value discounted period by period; grey line is historical price, right side is scenario extrapolation',
+        dcfAtHurdle: '7% DCF',
+        dcfAtCurrent: 'Current-implied',
+        dcfValueAxis: 'DCF value / share',
+        driverPath: 'Path',
+        driverScenarioDriver: 'Key drivers',
+        dcfStart: 'Start',
+        dcfEnd: '2032 end',
+        historyPrice: 'Historical price',
+        historyForecast: 'History | Forecast',
+        crossScenario: 'Cross scenario',
+        driverCurrent: 'Current',
+        financialCurrency: 'Financial ccy',
+        low: 'Bear',
+        base: 'Base',
+        high: 'Bull',
+        lookback: 'Lookback',
+        years: 'y',
+        overrides: 'Overrides',
+        industryTier2: 'Key sector metrics',
+        industryMissing: 'No usable series for this sector metric yet.',
+        transactionAnchors: 'Pre-listing / transaction anchors',
+        year: 'Period',
+        target: 'Target',
+        peerMedian: 'Peer median',
+        median: 'Median',
+        trimmedMean: 'Trimmed mean',
+        metric: 'Metric',
+        latest: 'Latest',
+        coverage: 'Coverage',
+        nuclearProjects: 'Nuclear project table',
+        project: 'Project',
+        unit: 'Unit',
+        capacity: 'Capacity',
+        status: 'Status',
+        commercialDate: 'COD',
+        tariff: 'Tariff / basis',
+        loadFactor: 'Load factor',
+        prev: 'Prev',
+        next: 'Next',
+        operating: 'Operating',
+        construction: 'Under construction',
+        approved: 'Approved',
         current: 'Current',
         buy7: '7% buy price',
         sell5: '5% sell price',
@@ -192,6 +316,7 @@ window.__ModuleLoader__.load({
         sell: '5% sell',
         sensitivity: '9% price',
         peers: 'Peers',
+        exportPdf: 'Export PDF',
         peerComparison: 'Peer comparison and industry position',
         peerEmpty: 'No peer matches the current market filter; switch to All or check the industry data.',
         peerIndustry: 'Industry competitiveness',
@@ -222,6 +347,8 @@ window.__ModuleLoader__.load({
         growthEpsBridge: 'EPS bridge',
         growthEvents: 'M&A / events',
         growthRevenue: 'Revenue',
+        cacheStale: 'Some market/fundamental data is stale. Refresh before acting on it.',
+        cacheRefreshFailed: 'Refresh failed; showing stale cache. Do not trade from this view.',
         growthYes: 'Yes',
         growthNo: 'No',
         report: 'Full Markdown report',
@@ -229,9 +356,10 @@ window.__ModuleLoader__.load({
         asOf: 'Data as of {date}',
         currency: 'Reporting currency {currency}',
         empty: 'Enter a ticker, or pick one of the examples above.',
-        emptyHint: 'The first run fetches public data and usually takes 20–60 seconds; later runs use the local cache.',
+        emptyHint: 'Each research request retrieves disclosures and checks evidence. This can take several minutes; incomplete data is reported as specific gaps.',
         failed: 'Research failed',
         retry: 'Retry',
+        reload: 'Reload page',
         engineMissing: 'The Host could not find the xborder engine. Check engineDir in the plugin config.',
         disclaimer: 'Model output, not investment advice. Error band roughly ±15%–20%.',
         assumptionRevenue: 'Revenue growth',
@@ -280,8 +408,12 @@ window.__ModuleLoader__.load({
         peerYPe: 'Current PE',
         all: 'All',
         chartHeatTitle: 'Sensitivity heatmap: 7% buy price',
-        chartHeatQuestion: 'Which assumption matters most? Where does the 80 buy price come from?',
+        chartHeatQuestion: 'Which assumption matters most? Where does the {price} 7% buy price come from?',
         chartHeatNote: 'Cell = 7% hurdle buy price; orange box = base ({x} / {y}); green dot = above current {current}, red = below.',
+        chartPeerTrajectoryTitle: 'Peer 7Y trajectory: {metric} index',
+        chartPeerTrajectoryQuestion: 'Is the peer growing steadily, or only in one year?',
+        chartPeerTrajectoryNote: 'First year = 100; target is the thick line, peers are thin; fiscal years align by each company year.',
+        peerTrajectoryEmpty: 'Not enough peer trajectory data under this market filter.',
         lower: 'Low',
         higher: 'High',
         heatDots: 'Green = meets 7%, red = below',
@@ -1447,6 +1579,156 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function PeerTrajectoryChart({ summary, t, marketFilter }) {
+      const data = summary.trajectories
+      if (!data || !Array.isArray(data.companies) || !data.companies.length) return null
+      const targetKey = summary.symbol
+      const companies = data.companies.filter(
+        (company) =>
+          company.key === targetKey ||
+          marketFilter === 'ALL' ||
+          company.market === marketFilter,
+      )
+      if (!companies.length) {
+        return h(
+          'section',
+          { className: 'xb-section xb-peer-comparison' },
+          h('h2', { className: 'xb-section-title' }, t('chartPeerTrajectoryTitle', { metric: data.metric })),
+          h('p', { className: 'xb-peer-empty' }, t('peerTrajectoryEmpty')),
+        )
+      }
+      const years = [...new Set(companies.flatMap((company) => (company.points || []).map((point) => point.year)))].sort(
+        (a, b) => a - b,
+      )
+      const values = companies.flatMap((company) =>
+        (company.points || []).map((point) => finite(point.index)).filter((value) => value !== null),
+      )
+      if (!years.length || !values.length) return null
+      const min = Math.max(0, Math.min(...values) - 5)
+      const max = Math.max(...values) + 5
+      const width = 760
+      const height = 300
+      const pad = { left: 46, right: 22, top: 22, bottom: 42 }
+      const xOf = (index) =>
+        pad.left + (index / Math.max(1, years.length - 1)) * (width - pad.left - pad.right)
+      const yOf = (value) =>
+        pad.top + (1 - (value - min) / Math.max(1e-9, max - min)) * (height - pad.top - pad.bottom)
+      const colors = ['#4d6bfe', '#c47f17', '#22a06b', '#b24b8f', '#7a5af8', '#0e8f9e', '#d9534f']
+      const series = companies.map((company, index) => {
+        const byYear = new Map((company.points || []).map((point) => [point.year, finite(point.index)]))
+        const path = years
+          .map((year, yearIndex) => {
+            const value = byYear.get(year)
+            return value === null || value === undefined ? null : `${xOf(yearIndex)},${yOf(value)}`
+          })
+          .filter(Boolean)
+        return {
+          key: company.key,
+          name: company.name,
+          color: colors[index % colors.length],
+          target: company.key === targetKey,
+          path: path.join(' '),
+          points: path.join(' '),
+        }
+      })
+      const tickYears = years.filter((_, index) => index % Math.max(1, Math.ceil(years.length / 7)) === 0)
+      return h(
+        ChartFrame,
+        {
+          title: t('chartPeerTrajectoryTitle', { metric: data.metric }),
+          question: t('chartPeerTrajectoryQuestion'),
+          note: t('chartPeerTrajectoryNote'),
+          wide: true,
+        },
+        h(
+          'svg',
+          { viewBox: `0 0 ${width} ${height}`, className: 'xb-svg', role: 'img' },
+          [0, 25, 50, 75, 100].map((ratio) => {
+            const value = min + ((max - min) * ratio) / 100
+            return h(
+              'g',
+              { key: ratio },
+              h('line', {
+                x1: pad.left,
+                x2: width - pad.right,
+                y1: yOf(value),
+                y2: yOf(value),
+                stroke: 'currentColor',
+                strokeOpacity: 0.12,
+              }),
+              h(
+                'text',
+                { x: 4, y: yOf(value) + 3, className: 'xb-axis-text' },
+                value.toFixed(0),
+              ),
+            )
+          }),
+          tickYears.map((year, index) =>
+            h(
+              'text',
+              {
+                key: year,
+                x: xOf(years.indexOf(year)),
+                y: height - 18,
+                textAnchor: 'middle',
+                className: 'xb-axis-text',
+              },
+              String(year),
+            ),
+          ),
+          series.map((line) =>
+            line.path
+              ? h('polyline', {
+                  key: line.key,
+                  points: line.path,
+                  fill: 'none',
+                  stroke: line.color,
+                  strokeWidth: line.target ? 3.2 : 1.8,
+                  strokeOpacity: line.target ? 1 : 0.78,
+                  strokeLinejoin: 'round',
+                  strokeLinecap: 'round',
+                })
+              : null,
+          ),
+          series.map((line) => {
+            const last = line.points.split(' ').filter(Boolean).at(-1)
+            if (!last) return null
+            const [x, y] = last.split(',').map(Number)
+            return h(
+              'g',
+              { key: `${line.key}-label` },
+              h('circle', { cx: x, cy: y, r: 3, fill: line.color }),
+              h(
+                'text',
+                {
+                  x: x + 4,
+                  y: y - 4,
+                  className: 'xb-point-label',
+                  fill: line.color,
+                },
+                line.name,
+              ),
+            )
+          }),
+        ),
+        h(
+          'div',
+          { className: 'xb-legend' },
+          series.map((line) =>
+            h(
+              'span',
+              { key: line.key, className: 'xb-legend-item' },
+              h('span', {
+                className: 'xb-legend-swatch',
+                style: { background: line.color, height: line.target ? '4px' : '2px' },
+              }),
+              line.name,
+            ),
+          ),
+        ),
+      )
+    }
+
     function HeatmapChart({ summary, t }) {
       const heat = summary.heatmap
       if (!heat || !Array.isArray(heat.values) || !heat.values.length) return null
@@ -1487,7 +1769,9 @@ window.__ModuleLoader__.load({
         ChartFrame,
         {
           title: t('chartHeatTitle'),
-          question: t('chartHeatQuestion'),
+          question: t('chartHeatQuestion', {
+            price: price(summary.buyPrice, summary.priceCurrency),
+          }),
           note: t('chartHeatNote', {
             current: price(current, heat.unit),
             x: `${heat.x_label} ${multiple(baseX)}`,
@@ -1706,9 +1990,19 @@ window.__ModuleLoader__.load({
 
     function GrowthQuality({ summary, t }) {
       const diagnostics = summary.diagnostics || {}
+      if (['not_applicable', 'missing_revenue', 'insufficient_history'].includes(diagnostics.status)) {
+        return h(
+          'p',
+          { className: 'xb-param-line' },
+          `${t('growthQuality')}: ${diagnostics.reason || '—'}`,
+        )
+      }
       if (diagnostics.base_growth === undefined || diagnostics.base_growth === null) return null
       const rows = [
         [t('growth7y'), pct(diagnostics.reported_cagr)],
+        ...(diagnostics.organic_available
+          ? [['organic CAGR', pct(diagnostics.organic_cagr)]]
+          : []),
         [t('growth2y'), pct(diagnostics.recent_2y_cagr)],
         [t('growthTtm'), pct(diagnostics.latest_yoy)],
         [t('growthBase'), pct(diagnostics.base_growth)],
@@ -1830,6 +2124,62 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function ResearchPanel({ summary, result, scenario, setScenario }) {
+      const research = summary.research
+      const context = research.research_context || {}
+      const selected = research.scenarios?.[scenario]
+      const rows = selected?.years || []
+      const selections = context.model_selection?.segments || []
+      const unitFactor = rows.some(r=>Math.max(Math.abs(r.revenue || 0),Math.abs(r.cash || 0),Math.abs(r.shares || 0))>=1e6) ? 1e6 : 1
+      const field = 'eps'
+      const series = Object.entries(research.scenarios || {}).map(([name, value]) => ({ name, points: value.years || [] }))
+      const allValues = series.flatMap(s => s.points.map(p => Number(p[field]))).filter(Number.isFinite)
+      const lo = Math.min(0, ...allValues), hi = Math.max(1, ...allValues)
+      const colors = { low: '#d97706', base: '#2563eb', high: '#16a34a' }
+      const fmt = v => v == null ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 4 })
+      return h('div', { className: 'xb-result xb-print-area xb-research' },
+        h('h2', null, `${summary.name || ''} · ${summary.symbol || ''}`),
+        h('p', null, `主营证据驱动研究 · ${context.as_of || ''} · ${research.status === 'ok' ? '研究完成' : '研究尚未完成'}`),
+        h('button', { type: 'button', onClick: () => window.print() }, '打印 / PDF'),
+        summary.warnings.map((w,i) => h('p', { key:i, className:'xb-warning' }, w)),
+        h('p', null, `当前价 ${fmt(summary.currentPrice)} ${summary.priceCurrency || ''} · 7%价格 ${fmt(summary.buyPrice)} · IRR ${summary.currentIrr == null ? '—' : (summary.currentIrr*100).toFixed(2)+'%'}`),
+        h('h3', null, '主营与模型依据'),
+        selections.map(item => h('p', { key:item.segment_id }, `${item.segment_id}: ${item.model_id} · ${item.evidence_ids.join(', ')}`)),
+        !selections.length ? h('p', null, '输入尚未通过完整验证，暂未确认业务模型。') : null,
+        h('details', null, h('summary', null, research.status==='ok' || research.error==='research_incomplete' ? '已核对的引文' : '待核对的提取片段'),
+          (context.evidence || []).map((item,i) => h('blockquote', {key:item.id || i},
+            h('p', null, item.quote), h('small', null, `${item.source_id} · ${item.period || ''} · ${item.locator || ''}`)))),
+        h('p', null, '经营按持有权益比例计算；不是法定合并报表。待交割交易单独列示。'),
+        h('div', null, ['low','base','high'].map(name => h('button', { key:name, type:'button', onClick:()=>setScenario(name), 'aria-pressed':scenario===name, style:{color:colors[name]} }, {low:'悲观',base:'基准',high:'乐观'}[name]))),
+        allValues.length ? h('svg', { viewBox:'0 0 720 230', role:'img', 'aria-label':'三情景每股收益路径', style:{width:'100%',maxHeight:'260px'} },
+          h('text',{x:10,y:15}, `EPS (${context.financial_currency || ''}/share)`),
+          ...series.map(s => h('polyline',{key:s.name,fill:'none',stroke:colors[s.name],strokeWidth:2,
+            points:s.points.map((p,i)=>`${40+i*640/Math.max(1,s.points.length-1)},${195-(p[field]-lo)/(hi-lo)*160}`).join(' ')})),
+          ...rows.map((r,i)=>h('text',{key:r.year,x:40+i*640/Math.max(1,rows.length-1),y:220,fontSize:11},r.year))
+        ) : null,
+        h('p', null, '曲线：橙色 悲观 · 蓝色 基准 · 绿色 乐观'),
+        h('h3', null, `${{low:'悲观',base:'基准',high:'乐观'}[scenario]} 逐年路径`),
+        h('p', null, `金额及股数${unitFactor===1e6?'以百万计':'按原始单位列示'}；EPS/DPS 为 ${context.financial_currency || ''}/股。`),
+        h('div',{style:{overflowX:'auto'}},h('table',null,
+          h('thead',null,h('tr',null,['年','收入','利润','现金流','现金','债务','权益','股数','EPS','DPS','资金缺口'].map(t=>h('th',{key:t},t)))),
+          h('tbody',null,rows.map(r=>h('tr',{key:r.year},['year','revenue','net_income','fcf','cash','debt','equity','shares','eps','dps','funding_gap'].map(k=>h('td',{key:k},k==='year' ? r[k] : fmt(['eps','dps'].includes(k) ? r[k] : r[k]/unitFactor)))))))),
+        Object.keys(research.pro_forma || {}).length ? h('details',null,h('summary',null,'待交割交易情景'),h('pre',null,JSON.stringify(research.pro_forma,null,2))) : null,
+        (research.sensitivity || []).map(grid => h('details',{key:grid.segment_id},
+          h('summary',null,`${grid.segment_id} · ${grid.x} × ${grid.y} · 同一模型敏感性`),
+          h('p',null,grid.basis),
+          h('table',null,h('thead',null,h('tr',null,h('th',null,'倍率'),grid.factors.map(f=>h('th',{key:f},f)))),
+            h('tbody',null,grid.cells.map((row,i)=>h('tr',{key:i},h('th',null,grid.factors[i]),row.map((cell,j)=>h('td',{key:j,title:cell.reason||cell.status},fmt(cell.buy_price))))))))),
+        (research.transaction_matrix || []).map(matrix => h('details',{key:matrix.transaction_id},
+          h('summary',null,`${matrix.transaction_id} · 交割日与配套股数敏感性`),
+          h('p',null,matrix.basis),
+          h('table',null,h('thead',null,h('tr',null,['交割日','配套股数','EPS 年','EPS','7%价格','状态'].map(t=>h('th',{key:t},t)))),
+            h('tbody',null,matrix.cells.map((cell,i)=>h('tr',{key:i},...['close_date','placement_shares','eps_year','eps','buy_price','status'].map(k=>h('td',{key:k},typeof cell[k]==='number'?fmt(cell[k]):cell[k])))))))),
+        h('details',null,h('summary',null,'业务假设和交易桥'),h('pre',null,JSON.stringify({segments:context.segments,finance:context.finance,transactions:context.transactions},null,2))),
+        h('h3',null,'资料来源'),
+        (context.sources || []).map(source=>h('p',{key:source.id},h('a',{href:source.url,target:'_blank',rel:'noreferrer'},source.title || source.id),` · ${source.published_at || (source.retrieved_at ? '取得于 '+source.retrieved_at : '披露日期未核实')} · ${source.locator}`)),
+        h('details',{open:true},h('summary',null,'完整研究报告'),h('pre',{className:'xb-report-body'},result.report || '')))
+    }
+
     function ParamsPanel({ summary, t }) {
       const financial = summary.sector === 'financial'
       const peers = Array.isArray(summary.peerMetrics) ? summary.peerMetrics : []
@@ -1917,6 +2267,791 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function KpiLineChart({ points, unit, label }) {
+      const clean = (points || []).filter((point) => Number.isFinite(Number(point.value)))
+      if (clean.length < 2) return null
+      const width = 720
+      const height = 170
+      const pad = { left: 42, right: 16, top: 18, bottom: 26 }
+      const values = clean.map((point) => Number(point.value))
+      const min = Math.min(...values)
+      const max = Math.max(...values)
+      const span = max - min || Math.abs(max) || 1
+      const x = (index) =>
+        pad.left + (index * (width - pad.left - pad.right)) / (clean.length - 1)
+      const y = (value) =>
+        pad.top + ((max - value) / span) * (height - pad.top - pad.bottom)
+      const path = clean
+        .map((point, index) => `${index === 0 ? 'M' : 'L'}${x(index).toFixed(1)},${y(Number(point.value)).toFixed(1)}`)
+        .join(' ')
+      const display = (value) =>
+        unit === '%' ? `${(Number(value) * 100).toFixed(1)}%` : Number(value).toFixed(2)
+      return h(
+        'svg',
+        {
+          className: 'xb-kpi-chart',
+          viewBox: `0 0 ${width} ${height}`,
+          role: 'img',
+          'aria-label': label,
+        },
+        h('line', { x1: pad.left, y1: height - pad.bottom, x2: width - pad.right, y2: height - pad.bottom }),
+        h('line', { x1: pad.left, y1: pad.top, x2: pad.left, y2: height - pad.bottom }),
+        h('path', { d: path, className: 'xb-kpi-line' }),
+        clean.map((point, index) =>
+          h('circle', {
+            key: `${point.period}-${index}`,
+            cx: x(index),
+            cy: y(Number(point.value)),
+            r: 3,
+            className: 'xb-kpi-dot',
+          }),
+        ),
+        h('text', { x: pad.left, y: 12, className: 'xb-kpi-axis' }, display(max)),
+        h('text', { x: pad.left, y: height - 8, className: 'xb-kpi-axis' }, display(min)),
+        h('text', { x: width - pad.right, y: height - 8, className: 'xb-kpi-axis', textAnchor: 'end' }, clean[clean.length - 1].period),
+        h(
+          'text',
+          {
+            x: x(clean.length - 1),
+            y: Math.max(12, y(Number(clean[clean.length - 1].value)) - 7),
+            className: 'xb-kpi-last',
+            textAnchor: 'end',
+          },
+          display(clean[clean.length - 1].value),
+        ),
+      )
+    }
+
+    function IndustryPanel({ summary, t }) {
+      const [activeMetric, setActiveMetric] = useState(null)
+      const [projectPage, setProjectPage] = useState(0)
+      const panel = summary?.industry
+      if (!panel) return null
+      const pct = (value) => (value == null ? '—' : `${(value * 100).toFixed(1)}%`)
+      const valueText = (value, unit) => {
+        if (value == null) return '—'
+        if (unit === '%') return pct(value)
+        return `${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit || ''}`.trim()
+      }
+      const tier1 = panel.tier1 || {}
+      const tier2 = panel.tier2 || {}
+      const periods = Array.from(
+        new Set((tier1.points || []).map((point) => point.period)),
+      )
+      const peerByPeriod = Object.fromEntries(
+        (tier1.peer_median || []).map((point) => [point.period, point.value]),
+      )
+      const metrics = tier2.metrics || []
+      const selectedMetric =
+        metrics.find((metric) => metric.key === activeMetric) || metrics[0]
+      const projects = tier2.projects || tier2.units || []
+      const pageSize = 6
+      const projectPages = Math.max(1, Math.ceil(projects.length / pageSize))
+      const currentPage = Math.min(projectPage, projectPages - 1)
+      const visibleProjects = projects.slice(
+        currentPage * pageSize,
+        currentPage * pageSize + pageSize,
+      )
+      return h(
+        'div',
+        { className: 'xb-industry' },
+        h(
+          'div',
+          { className: 'xb-industry-head' },
+          h('strong', null, t('industryTitle')),
+          h('span', null, `${panel.profile_label || panel.profile || ''}`),
+        ),
+        tier1.points?.length
+          ? h(
+              'div',
+              { className: 'xb-industry-block' },
+              h('div', { className: 'xb-industry-label' }, `${tier1.label} · ${tier1.coverage}`),
+              h(
+                'table',
+                { className: 'xb-table xb-table-compact' },
+                h('thead', null, h('tr', null, h('th', null, t('year')), h('th', null, t('target')), h('th', null, t('peerMedian')))),
+                h(
+                  'tbody',
+                  null,
+                  periods.map((period) => {
+                    const point = (tier1.points || []).find((item) => item.period === period)
+                    return h(
+                      'tr',
+                      { key: period },
+                      h('td', null, period),
+                      h('td', null, pct(point?.value)),
+                      h('td', null, pct(peerByPeriod[period])),
+                    )
+                  }),
+                ),
+              ),
+              h(KpiLineChart, {
+                points: tier1.points,
+                unit: tier1.unit,
+                label: tier1.label,
+              }),
+              h(
+                'p',
+                { className: 'xb-industry-note' },
+                `${t('median')}: ${pct(tier1.median)} · ${t('trimmedMean')}: ${pct(tier1.trimmed_mean)}`,
+              ),
+            )
+          : h(
+              'p',
+              { className: 'xb-industry-note' },
+              tier1.reason || t('industryMissing'),
+            ),
+        tier2.anchors?.length
+          ? h(
+              'div',
+              { className: 'xb-industry-block' },
+              h('div', { className: 'xb-industry-label' }, t('transactionAnchors')),
+              h(
+                'table',
+                { className: 'xb-table xb-table-compact' },
+                h('tbody', null,
+                  tier2.anchors.map((item) =>
+                    h('tr', { key: item.key },
+                      h('td', null, item.label),
+                      h('td', null, valueText(item.value, item.unit)),
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        metrics.length
+          ? h(
+              'div',
+              { className: 'xb-industry-block' },
+              h('div', { className: 'xb-industry-label' }, t('industryTier2')),
+              h(
+                'div',
+                { className: 'xb-kpi-tabs' },
+                metrics.map((metric) =>
+                  h(
+                    'button',
+                    {
+                      key: metric.key,
+                      type: 'button',
+                      className: `xb-chip${selectedMetric?.key === metric.key ? ' xb-chip-active' : ''}`,
+                      onClick: () => setActiveMetric(metric.key),
+                    },
+                    `${metric.label} · ${metric.latest == null ? '—' : valueText(metric.latest, metric.unit)}`,
+                  ),
+                ),
+              ),
+              selectedMetric
+                ? h(KpiLineChart, {
+                    points: selectedMetric.points || [],
+                    unit: selectedMetric.unit,
+                    label: selectedMetric.label,
+                  })
+                : null,
+              selectedMetric
+                ? h(
+                    'p',
+                    { className: 'xb-industry-note' },
+                    `${selectedMetric.label} · ${selectedMetric.coverage} · ${selectedMetric.source || ''}`,
+                  )
+                : null,
+            )
+          : null,
+        projects.length
+          ? h(
+              'div',
+              { className: 'xb-industry-block' },
+              h('div', { className: 'xb-industry-label' }, t('nuclearProjects')),
+              h(
+                'table',
+                { className: 'xb-table xb-table-compact' },
+                h('thead', null, h('tr', null,
+                  h('th', null, t('project')),
+                  h('th', null, t('unit')),
+                  h('th', null, t('capacity')),
+                  h('th', null, t('status')),
+                  h('th', null, t('commercialDate')),
+                  h('th', null, t('tariff')),
+                  h('th', null, t('loadFactor')),
+                )),
+                h('tbody', null,
+                  visibleProjects.map((project) =>
+                    h('tr', { key: project.id },
+                      h('td', null, project.project || project.plant || '—'),
+                      h('td', null, project.unit || '—'),
+                      h('td', null, project.capacity_mw == null ? '—' : `${project.capacity_mw} MW`),
+                      h('td', null, project.status ? t(project.status) : '—'),
+                      h('td', null, project.commercial_date || '—'),
+                      h('td', null, project.tariff_cny_kwh == null ? '—' : `${Number(project.tariff_cny_kwh).toFixed(4)} (${project.tariff_basis || '—'})`),
+                      h('td', null, pct(
+                        project.load_factor != null
+                          ? project.load_factor
+                          : project.utilization_hours
+                            ? Number(project.utilization_hours) / 8760
+                            : null,
+                      )),
+                    ),
+                  ),
+                ),
+              ),
+              projectPages > 1
+                ? h(
+                    'div',
+                    { className: 'xb-pagination' },
+                    h('button', {
+                      type: 'button',
+                      className: 'xb-chip',
+                      disabled: currentPage <= 0,
+                      onClick: () => setProjectPage(currentPage - 1),
+                    }, t('prev')),
+                    h('span', null, `${currentPage + 1} / ${projectPages}`),
+                    h('button', {
+                      type: 'button',
+                      className: 'xb-chip',
+                      disabled: currentPage >= projectPages - 1,
+                      onClick: () => setProjectPage(currentPage + 1),
+                    }, t('next')),
+                  )
+                : null,
+            )
+          : null,
+        (panel.notes || []).length
+          ? h('ul', { className: 'xb-industry-notes' }, panel.notes.map((note) => h('li', { key: note }, note)))
+          : null,
+      )
+    }
+
+    function DriverBeamChart({ summary, t }) {
+      const model = summary?.driverModel
+      const paths = model?.trajectories
+      if (!paths?.base?.points?.length) return null
+      const scenarios = ['low', 'base', 'high']
+      const current = finite(summary.currentPriceFin ?? summary.currentPrice)
+      const points = scenarios.map((key) => paths[key]?.points || [])
+      const years = Array.from(
+        new Set(points.flatMap((items) => items.map((item) => item.year))),
+      ).sort((a, b) => a - b)
+      if (!years.length) return null
+      const values = points.flatMap((items) =>
+        items.map((item) => finite(item.fairValue)).filter((value) => value != null),
+      )
+      if (current != null) values.push(current)
+      if (!values.length) return null
+      const width = 860
+      const height = 300
+      const pad = { left: 72, right: 210, top: 34, bottom: 52 }
+      const min = Math.min(...values)
+      const max = Math.max(...values)
+      const span = max - min || Math.abs(max) || 1
+      const anchorYear = years[0] - 1
+      const allYears = [anchorYear, ...years]
+      const x = (year) =>
+        pad.left +
+        ((year - anchorYear) / Math.max(1, allYears.length - 1)) *
+          (width - pad.left - pad.right)
+      const y = (value) =>
+        pad.top + ((max - value) / span) * (height - pad.top - pad.bottom)
+      const line = (items, anchor = false) => {
+        const coords = items
+          .filter((item) => finite(item.fairValue) != null)
+          .map((item) => [x(item.year), y(finite(item.fairValue))])
+        if (anchor && current != null) coords.unshift([x(anchorYear), y(current)])
+        return coords.map(([px, py], index) => `${index ? 'L' : 'M'}${px.toFixed(1)},${py.toFixed(1)}`).join(' ')
+      }
+      const low = paths.low?.points || []
+      const high = paths.high?.points || []
+      const band = []
+      low.forEach((item) => {
+        if (finite(item.fairValue) != null) band.push([x(item.year), y(finite(item.fairValue))])
+      })
+      for (let index = high.length - 1; index >= 0; index -= 1) {
+        const item = high[index]
+        if (finite(item.fairValue) != null) band.push([x(item.year), y(finite(item.fairValue))])
+      }
+      const bandPath = band
+        .map(([px, py], index) => `${index ? 'L' : 'M'}${px.toFixed(1)},${py.toFixed(1)}`)
+        .join(' ')
+      return h(
+        'div',
+        { className: 'xb-beam' },
+        h('div', { className: 'xb-industry-label' }, t('driverBeamTitle')),
+        h(
+          'svg',
+          {
+            className: 'xb-beam-chart',
+            viewBox: `0 0 ${width} ${height}`,
+            role: 'img',
+            'aria-label': t('driverBeamTitle'),
+          },
+          h('line', { x1: pad.left, y1: height - pad.bottom, x2: width - pad.right, y2: height - pad.bottom, className: 'xb-beam-axis' }),
+          h('line', { x1: pad.left, y1: pad.top, x2: pad.left, y2: height - pad.bottom, className: 'xb-beam-axis' }),
+          bandPath
+            ? h('path', { d: `${bandPath}Z`, className: 'xb-beam-band' })
+            : null,
+          current != null
+            ? h('line', {
+                x1: pad.left,
+                y1: y(current),
+                x2: width - pad.right,
+                y2: y(current),
+                className: 'xb-beam-current',
+              })
+            : null,
+          ...scenarios.map((key) =>
+            h('path', {
+              key,
+              d: line(paths[key]?.points || [], true),
+              className: `xb-beam-line xb-beam-${key}`,
+            }),
+          ),
+          h('text', { x: pad.left, y: 12, className: 'xb-kpi-axis' }, `${t('financialCurrency')} ${max.toFixed(2)}`),
+          h('text', { x: pad.left, y: height - 8, className: 'xb-kpi-axis' }, `${t('financialCurrency')} ${min.toFixed(2)}`),
+          h('text', { x: width - pad.right, y: height - 8, className: 'xb-kpi-axis', textAnchor: 'end' }, String(years[years.length - 1])),
+          h('text', { x: pad.left, y: height - 8, className: 'xb-kpi-axis' }, String(anchorYear)),
+        ),
+        h(
+          'p',
+          { className: 'xb-industry-note' },
+          `${t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+        ),
+      )
+    }
+
+    function DriverDcfBeamChart({ summary, t }) {
+      const model = summary?.driverModel
+      const [mode, setMode] = useState('hurdle')
+      const impliedAvailable = Boolean(model?.dcfPaths?.implied?.base?.length)
+      const effectiveMode = mode === 'implied' && !impliedAvailable ? 'hurdle' : mode
+      const source = model?.dcfPaths?.[effectiveMode] || {}
+      const scenarios = ['low', 'base', 'high']
+      const series = Object.fromEntries(
+        scenarios.map((key) => [
+          key,
+          (source[key] || []).map((point) => ({
+            year: point.year,
+            value: finite(point.value),
+          })),
+        ]),
+      )
+      if (!series.base?.length) return null
+      const current = finite(summary.currentPriceFin ?? summary.currentPrice)
+      const crossPaths = model?.dcfPaths?.cross || {}
+      const crossSeries = Object.entries(crossPaths).map(([key, item]) => ({
+        key,
+        label: item.label || key,
+        points: (item.points || []).map((point) => ({
+          year: point.year,
+          value: finite(point.value),
+        })),
+      }))
+      const bridges = model?.bridges || {}
+      const profile = model?.profile || ''
+      const driverLabel = (key, scenario) => {
+        const bridge = bridges[scenario] || {}
+        if (profile === 'oil_gas') {
+          return `${key} · 油价 ${bridge.price_usd_bbl?.toFixed?.(2) ?? '—'} / 成本 ${bridge.lifting_cost_usd_boe?.toFixed?.(2) ?? '—'} / 产量 ${bridge.production_mmboe?.toFixed?.(1) ?? '—'}`
+        }
+        if (profile === 'coal') {
+          return `${key} · 售价 ${bridge.price_cny_t?.toFixed?.(1) ?? '—'} / 成本 ${bridge.unit_cost_cny_t?.toFixed?.(1) ?? '—'}`
+        }
+        if (profile === 'insurance') {
+          return `${key} · COR ${(bridge.combined_ratio * 100)?.toFixed?.(1) ?? '—'}%`
+        }
+        if (profile === 'bank') {
+          return `${key} · NIM ${(bridge.nim * 100)?.toFixed?.(2) ?? '—'}% / 拨贷比 ${(bridge.provision_ratio * 100)?.toFixed?.(1) ?? '—'}%`
+        }
+        if (profile === 'nuclear') {
+          return `${key} · 利用小时 ${bridge.utilization_hours?.toFixed?.(0) ?? '—'} / 电价 ${bridge.tariff_cny_kwh?.toFixed?.(3) ?? '—'}`
+        }
+        if (profile === 'statement') {
+          const growth =
+            bridge.revenue_growth == null ? '—' : `${(bridge.revenue_growth * 100).toFixed(1)}%`
+          const margin =
+            bridge.net_margin == null ? '—' : `${(bridge.net_margin * 100).toFixed(1)}%`
+          return `${key} · 收入 ${growth} / 净利率 ${margin}`
+        }
+        return key
+      }
+      const years = Array.from(
+        new Set(scenarios.flatMap((key) => (series[key] || []).map((item) => item.year))),
+      ).sort((a, b) => a - b)
+      if (!years.length) return null
+      const history = (summary.history || [])
+        .map((item) => ({
+          year: Number(item.year),
+          value: finite(item.priceFin),
+        }))
+        .filter((item) => Number.isFinite(item.year) && item.value != null)
+      const currentYear =
+        Number(String(summary.asOf || '').slice(0, 4)) || years[years.length - 1]
+      const allYears = Array.from(
+        new Set([
+          ...history.map((item) => item.year),
+          ...years,
+          ...crossSeries.flatMap((item) => item.points.map((point) => point.year)),
+          currentYear,
+        ]),
+      ).sort((a, b) => a - b)
+      const values = [
+        ...scenarios.flatMap((key) =>
+          (series[key] || []).map((item) => item.value).filter((value) => value != null),
+        ),
+        ...crossSeries.flatMap((item) =>
+          item.points.map((point) => point.value).filter((value) => value != null),
+        ),
+        ...history.map((item) => item.value),
+      ]
+      if (current != null) values.push(current)
+      if (!values.length) return null
+      const width = 860
+      const height = 300
+      const pad = { left: 72, right: 210, top: 34, bottom: 52 }
+      const min = Math.min(...values)
+      const max = Math.max(...values)
+      const span = max - min || Math.abs(max) || 1
+      const x = (year) =>
+        pad.left +
+        ((year - allYears[0]) / Math.max(1, allYears.length - 1)) *
+          (width - pad.left - pad.right)
+      const y = (value) =>
+        pad.top + ((max - value) / span) * (height - pad.top - pad.bottom)
+      const ticks = Array.from({ length: 5 }, (_, index) => {
+        const ratio = index / 4
+        return {
+          value: max - span * ratio,
+          y: pad.top + (height - pad.top - pad.bottom) * ratio,
+        }
+      })
+      const line = (items) => {
+        const coords = items
+          .filter((item) => item.value != null)
+          .map((item) => [x(item.year), y(item.value)])
+        return coords
+          .map(([px, py], index) => `${index ? 'L' : 'M'}${px.toFixed(1)},${py.toFixed(1)}`)
+          .join(' ')
+      }
+      const historyPath = history
+        .map((item, index) => `${index ? 'L' : 'M'}${x(item.year).toFixed(1)},${y(item.value).toFixed(1)}`)
+        .join(' ')
+      const band = []
+      ;(series.low || []).forEach((item) => {
+        if (item.value != null) band.push([x(item.year), y(item.value)])
+      })
+      for (let index = (series.high || []).length - 1; index >= 0; index -= 1) {
+        const item = series.high[index]
+        if (item.value != null) band.push([x(item.year), y(item.value)])
+      }
+      const bandPath = band
+        .map(([px, py], index) => `${index ? 'L' : 'M'}${px.toFixed(1)},${py.toFixed(1)}`)
+        .join(' ')
+      return h(
+        'div',
+        { className: 'xb-beam' },
+        h(
+          'div',
+          { className: 'xb-industry-head' },
+          h('div', { className: 'xb-industry-label' }, t('driverDcfTitle')),
+          h(
+            'div',
+            { className: 'xb-kpi-tabs' },
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `xb-chip${mode === 'hurdle' ? ' xb-chip-active' : ''}`,
+                onClick: () => setMode('hurdle'),
+              },
+              t('dcfAtHurdle'),
+            ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: `xb-chip${effectiveMode === 'implied' ? ' xb-chip-active' : ''}`,
+                disabled: !impliedAvailable,
+                onClick: () => setMode('implied'),
+              },
+              t('dcfAtCurrent'),
+            ),
+          ),
+        ),
+        h(
+          'svg',
+          {
+            className: 'xb-beam-chart',
+            viewBox: `0 0 ${width} ${height}`,
+            role: 'img',
+            'aria-label': t('driverDcfTitle'),
+          },
+          h('line', { x1: pad.left, y1: height - pad.bottom, x2: width - pad.right, y2: height - pad.bottom, className: 'xb-beam-axis' }),
+          h('line', { x1: pad.left, y1: pad.top, x2: pad.left, y2: height - pad.bottom, className: 'xb-beam-axis' }),
+          ...ticks.map((tick, index) => [
+            h('line', {
+              key: `grid-${index}`,
+              x1: pad.left,
+              y1: tick.y,
+              x2: width - pad.right,
+              y2: tick.y,
+              className: 'xb-beam-grid',
+            }),
+            h('text', {
+              key: `tick-${index}`,
+              x: pad.left - 8,
+              y: tick.y + 3,
+              className: 'xb-kpi-axis',
+              textAnchor: 'end',
+            }, tick.value.toFixed(2)),
+          ]),
+          h('line', {
+            x1: x(years[0]),
+            y1: pad.top,
+            x2: x(years[0]),
+            y2: height - pad.bottom,
+            className: 'xb-beam-forecast-line',
+          }),
+          h('text', {
+            x: x(years[0]) + 5,
+            y: pad.top - 6,
+            className: 'xb-kpi-axis',
+          }, t('historyForecast')),
+          historyPath
+            ? h('path', { d: historyPath, className: 'xb-beam-history' })
+            : null,
+          bandPath ? h('path', { d: `${bandPath}Z`, className: 'xb-beam-band' }) : null,
+          current != null
+            ? h('line', {
+                x1: pad.left,
+                y1: y(current),
+                x2: width - pad.right,
+                y2: y(current),
+                className: 'xb-beam-current',
+              })
+            : null,
+          ...crossSeries.map((item) =>
+            h(
+              'path',
+              {
+                key: `cross-${item.key}`,
+                d: line(item.points),
+                className: 'xb-beam-cross',
+              },
+              h('title', null, `${item.label} · ${t('crossScenario')}`),
+            ),
+          ),
+          ...scenarios.map((key) =>
+            h('path', {
+              key,
+              d: line(series[key] || []),
+              className: `xb-beam-line xb-beam-${key}`,
+            }),
+          ),
+          current != null
+            ? h('text', {
+                x: width - pad.right + 8,
+                y: y(current) + 4,
+                className: 'xb-beam-current-label',
+              }, `${t('driverCurrent')} ${current.toFixed(2)}`)
+            : null,
+          ...scenarios.map((key) => {
+            const last = (series[key] || []).filter((item) => item.value != null).slice(-1)[0]
+            return last
+              ? h('text', {
+                  key: `label-${key}`,
+                  x: width - pad.right + 8,
+                  y: y(last.value) + 4,
+                  className: `xb-beam-line-label xb-beam-${key}`,
+                }, `${t(key)} ${last.value.toFixed(1)}`)
+              : null
+          }),
+          h('text', { x: pad.left, y: 12, className: 'xb-kpi-axis' }, `${t('dcfValueAxis')} · ${t('financialCurrency')}`),
+          ...allYears.map((year) =>
+            h('text', {
+              key: `year-${year}`,
+              x: x(year),
+              y: height - 24,
+              className: 'xb-kpi-axis',
+              textAnchor: 'middle',
+            }, String(year)),
+          ),
+        ),
+        h(
+          'table',
+          { className: 'xb-table xb-table-compact' },
+          h('thead', null, h('tr', null,
+            h('th', null, t('driverPath')),
+            h('th', null, t('driverScenarioDriver')),
+            h('th', null, t('dcfStart')),
+            h('th', null, t('dcfEnd')),
+          )),
+          h('tbody', null,
+            scenarios.map((key) => {
+              const points = (series[key] || []).filter((item) => item.value != null)
+              const first = points[0]
+              const last = points[points.length - 1]
+              return h('tr', { key },
+                h('td', null, t(key)),
+                h('td', null, driverLabel(t(key), key)),
+                h('td', null, first ? first.value.toFixed(2) : '—'),
+                h('td', null, last ? last.value.toFixed(2) : '—'),
+              )
+            }),
+          ),
+        ),
+        crossSeries.length
+          ? h(
+              'p',
+              { className: 'xb-industry-note' },
+              `${t('crossScenario')}: ${crossSeries.map((item) => item.label).join(' · ')}`,
+            )
+          : null,
+        h(
+          'p',
+          { className: 'xb-industry-note' },
+          `${t('driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+        ),
+      )
+    }
+
+    function DriverPanel({ summary, t }) {
+      const model = summary?.driverModel
+      if (!model) return null
+      const metricLabels = {
+        revenue_growth: '收入增速',
+        net_margin: '净利率',
+        gross_margin: '毛利率',
+        payout: '派息率',
+        price_usd_bbl: '实现油价',
+        lifting_cost_usd_boe: '桶油成本',
+        production_mmboe: '产量',
+        special_levy_per_bbl: '特别收益金/桶',
+        gross_profit_usd_mm: '毛利 USD mm',
+        gross_profit_cny_mm: '毛利 CNY mm',
+        usd_cny: 'USD/CNY',
+        net_income_cny_mm: '净利润 CNY mm',
+        dividend_cny_mm: '潜在分红 CNY mm',
+        terminal_pe: '终值 PE',
+        terminal_pb: '终值 PB',
+        terminal_multiple: '终值倍数',
+        terminal_eps: '终值 EPS',
+        terminal_value_fin: '终值/股',
+        price_cny_t: '综合售价',
+        unit_cost_cny_t: '单位成本',
+        revenue_cny_mm: '收入 CNY mm',
+        premium_cny_mm: '保费 CNY mm',
+        combined_ratio: 'COR',
+        underwriting_profit_cny_mm: '承保利润 CNY mm',
+        investment_income_cny_mm: '投资收益 CNY mm',
+        nim: 'NIM',
+        provision_ratio: '拨贷比',
+        roe: 'ROE',
+        equity_cny_mm: '权益 CNY mm',
+        utilization_hours: '利用小时',
+        tariff_cny_kwh: '电价',
+        capacity_mw: '装机 MW',
+        generation_twh: '发电量 TWh',
+        purchase_shares_bn: '购买资产发行 bn 股',
+        placement_shares_bn: '配套融资 bn 股',
+        post_deal_shares_bn: '交易后股本 bn 股',
+        closing_date: '交割日',
+      }
+      const percentKeys = new Set([
+        'revenue_growth',
+        'net_margin',
+        'gross_margin',
+        'payout',
+        'combined_ratio',
+        'nim',
+        'provision_ratio',
+        'roe',
+      ])
+      const metricValue = (key, value) => {
+        if (value == null || Number.isNaN(Number(value))) return '—'
+        const numeric = Number(value)
+        if (percentKeys.has(key)) return `${(numeric * 100).toFixed(1)}%`
+        return numeric.toLocaleString(undefined, { maximumFractionDigits: 3 })
+      }
+      const bridges = model.bridges || {}
+      const bridgeKeys = Array.from(
+        new Set(Object.values(bridges).flatMap((bridge) => Object.keys(bridge || {}))),
+      ).filter((key) => key !== 'year')
+      const cross = summary.crossCheck || {}
+      return h(
+        'div',
+        { className: 'xb-driver' },
+        h(
+          'div',
+          { className: 'xb-industry-head' },
+          h('strong', null, t('driverTitle')),
+          h('span', null, `${model.profileLabel || model.profile || ''} · ${model.status || ''} · ${t('lookback')} ${model.lookbackYears || '—'}${t('years')}`),
+        ),
+        (model.overrides || []).length
+          ? h('p', { className: 'xb-industry-note' }, `${t('overrides')}: ${model.overrides.join(', ')}`)
+          : null,
+        model.history
+          ? h(
+              'table',
+              { className: 'xb-table xb-table-compact' },
+              h('thead', null, h('tr', null,
+                h('th', null, t('driverStep')),
+                h('th', null, 'P20'),
+                h('th', null, t('median')),
+                h('th', null, 'P80'),
+                h('th', null, t('latest')),
+              )),
+              h('tbody', null,
+                Object.entries(model.history).map(([key, item]) =>
+                  h('tr', { key },
+                    h('td', null, metricLabels[key] || key),
+                    h('td', null, metricValue(key, item.p20)),
+                    h('td', null, metricValue(key, item.median)),
+                    h('td', null, metricValue(key, item.p80)),
+                    h('td', null, metricValue(key, item.latest)),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        cross
+          ? h(
+              'p',
+              { className: 'xb-industry-note' },
+              `${t('driverCross')}: ${cross.driver_buy_quote == null ? '—' : Number(cross.driver_buy_quote).toFixed(2)} / ${cross.generic_buy_quote == null ? '—' : Number(cross.generic_buy_quote).toFixed(2)}`,
+            )
+          : null,
+        bridgeKeys.length
+          ? h(
+              'table',
+              { className: 'xb-table xb-table-compact' },
+              h('thead', null, h('tr', null,
+                h('th', null, t('driverStep')),
+                h('th', null, t('low')),
+                h('th', null, t('base')),
+                h('th', null, t('high')),
+              )),
+              h('tbody', null,
+                bridgeKeys.map((key) =>
+                  h('tr', { key },
+                    h('td', null, metricLabels[key] || key),
+                    ...['low', 'base', 'high'].map((scenario) => {
+                      const value = (bridges[scenario] || {})[key]
+                      return h(
+                        'td',
+                        { key: `${key}-${scenario}` },
+                        metricValue(key, value),
+                      )
+                    }),
+                  ),
+                ),
+              ),
+            )
+          : null,
+        h(DriverDcfBeamChart, { summary, t }),
+        (model.warnings || []).length
+          ? h('ul', { className: 'xb-industry-notes' }, model.warnings.map((note) => h('li', { key: note }, note)))
+          : null,
+      )
+    }
+
     function Page(props) {
       const { locale } = props || {}
       const t = useI18n(locale)
@@ -1930,6 +3065,7 @@ window.__ModuleLoader__.load({
       const [showAllScenarios, setShowAllScenarios] = useState(true)
       const [showForecast, setShowForecast] = useState(true)
       const [peerMarket, setPeerMarket] = useState('ALL')
+      const [cached, setCached] = useState([])
       const aliveRef = useRef(true)
       const requestRef = useRef(null)
 
@@ -1941,8 +3077,29 @@ window.__ModuleLoader__.load({
         }
       }, [])
 
+      const loadCached = useCallback(async () => {
+        try {
+          const response = await fetch(CACHED_PATH, {
+            method: 'GET',
+            cache: 'no-store',
+            credentials: 'same-origin',
+            headers: { 'x-xborder-client': 'web' },
+          })
+          const body = await response.json().catch(() => null)
+          if (aliveRef.current && response.ok && body?.ok) {
+            setCached(Array.isArray(body.entries) ? body.entries.slice(0, 8) : [])
+          }
+        } catch {
+          /* cached list is optional */
+        }
+      }, [])
+
+      useEffect(() => {
+        void loadCached()
+      }, [loadCached])
+
       const run = useCallback(
-        async (nextSymbol) => {
+        async (nextSymbol, refresh = false) => {
           const value = String(nextSymbol ?? symbol).trim()
           if (!value || status === 'running') return
           requestRef.current?.abort?.()
@@ -1956,10 +3113,14 @@ window.__ModuleLoader__.load({
           try {
             const response = await fetch(RESEARCH_PATH, {
               method: 'POST',
-              headers: { 'content-type': 'application/json' },
-              body: JSON.stringify({ symbol: value }),
+              headers: {
+                'content-type': 'application/json',
+                'x-xborder-client': 'web',
+              },
+              body: JSON.stringify({ symbol: value, refresh }),
               signal: controller.signal,
               cache: 'no-store',
+              credentials: 'same-origin',
             })
             const body = await response.json().catch(() => null)
             if (!response.ok || !body?.ok) {
@@ -1972,6 +3133,7 @@ window.__ModuleLoader__.load({
             if (!aliveRef.current) return
             setResult(body)
             setStatus('done')
+            void loadCached()
           } catch (caught) {
             if (!aliveRef.current || caught?.name === 'AbortError') return
             setError(String(caught?.message || caught))
@@ -1979,7 +3141,7 @@ window.__ModuleLoader__.load({
             setStatus('error')
           }
         },
-        [status, symbol],
+        [status, symbol, loadCached],
       )
 
       const summary = result?.summary
@@ -2043,6 +3205,17 @@ window.__ModuleLoader__.load({
               { type: 'submit', className: 'xb-run', disabled: busy || !symbol.trim() },
               busy ? t('running') : t('run'),
             ),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'xb-chip',
+                disabled: busy || !symbol.trim(),
+                title: t('refresh'),
+                onClick: () => run(symbol, true),
+              },
+              t('refresh'),
+            ),
           ),
           h(
             'div',
@@ -2061,6 +3234,35 @@ window.__ModuleLoader__.load({
                 `${example.symbol} ${language === 'zh' ? example.zh : example.en}`,
               ),
             ),
+          ),
+          h(
+            'div',
+            { className: 'xb-examples xb-cached' },
+            h('span', { className: 'xb-examples-label' }, t('cachedTitle')),
+            cached.length
+              ? cached.map((entry) => {
+                  const age = Number(entry.ageSeconds)
+                  const ageText = Number.isFinite(age)
+                    ? age < 3600
+                      ? t('cachedAge', { n: Math.max(1, Math.round(age / 60)) })
+                      : t('cachedHours', { n: Math.round(age / 3600) })
+                    : ''
+                  return h(
+                    'button',
+                    {
+                      key: entry.symbol,
+                      type: 'button',
+                      className: `xb-chip xb-cached-chip${entry.valid ? '' : ' xb-cached-expired'}`,
+                      onClick: () => run(entry.symbol),
+                      disabled: busy,
+                      title: `${entry.name || entry.symbol} · ${
+                        entry.valid ? t('cachedValid') : t('cachedStale')
+                      }${ageText ? ` · ${ageText}` : ''}`,
+                    },
+                    `${entry.symbol} ${entry.name || ''}`,
+                  )
+                })
+              : h('span', { className: 'xb-cached-empty' }, t('cachedEmpty')),
           ),
           busy
             ? h(
@@ -2084,6 +3286,15 @@ window.__ModuleLoader__.load({
                   { type: 'button', className: 'xb-chip', onClick: () => run(symbol) },
                   t('retry'),
                 ),
+                h(
+                  'button',
+                  {
+                    type: 'button',
+                    className: 'xb-chip',
+                    onClick: () => window.location.reload(),
+                  },
+                  t('reload'),
+                ),
               )
             : null,
           !summary && status !== 'running' && status !== 'error'
@@ -2096,9 +3307,11 @@ window.__ModuleLoader__.load({
               )
             : null,
           summary
-            ? h(
+            ? summary.research
+              ? h(ResearchPanel, { summary, result, scenario, setScenario })
+              : h(
                 'div',
-                { className: 'xb-result' },
+                { className: 'xb-result xb-print-area' },
                 h(
                   'div',
                   { className: 'xb-company' },
@@ -2114,13 +3327,36 @@ window.__ModuleLoader__.load({
                   ),
                   h(
                     'div',
-                    { className: 'xb-peer-count' },
-                    h('strong', null, String(summary.peers?.length || 0)),
-                    h('span', null, t('peers')),
+                    { className: 'xb-company-actions' },
+                    h(
+                      'div',
+                      { className: 'xb-peer-count' },
+                      h('strong', null, String(summary.peers?.length || 0)),
+                      h('span', null, t('peers')),
+                    ),
+                    h(
+                      'button',
+                      {
+                        type: 'button',
+                        className: 'xb-print-button xb-no-print',
+                        onClick: () => window.print(),
+                      },
+                      t('exportPdf'),
+                    ),
                   ),
                 ),
                 h(Verdict, { summary, t, language }),
                 h(GrowthWarning, { summary, t }),
+                summary.cache?.stale || summary.cache?.refreshFailed
+                  ? h(
+                      'div',
+                      { className: 'xb-growth-warning' },
+                      h('strong', null, t('cacheStale')),
+                      summary.cache.refreshFailed
+                        ? h('p', null, t('cacheRefreshFailed'))
+                        : null,
+                    )
+                  : null,
                 h(
                   'div',
                   { className: 'xb-metrics' },
@@ -2263,6 +3499,11 @@ window.__ModuleLoader__.load({
                       showForecast,
                     }),
                     h(PeerScatter, { summary, t, marketFilter: peerMarket }),
+                    h(PeerTrajectoryChart, {
+                      summary,
+                      t,
+                      marketFilter: peerMarket,
+                    }),
                     financial
                       ? h(BvpsDpsChart, {
                           summary,
@@ -2273,12 +3514,20 @@ window.__ModuleLoader__.load({
                         })
                       : null,
                     h(TsrWaterfall, { summary, t }),
-                    h(HeatmapChart, { summary, t }),
+                    summary.driverModel?.status === 'ok'
+                      ? null
+                      : h(HeatmapChart, { summary, t }),
                   ),
                 ),
                 h(PeerComparison, { summary, t, marketFilter: peerMarket }),
-                h(ScenarioTable, { summary, t, language }),
-                h(ParamsPanel, { summary, t }),
+                h(IndustryPanel, { summary, t }),
+                h(DriverPanel, { summary, t }),
+                summary.driverModel?.status === 'ok'
+                  ? null
+                  : h(ScenarioTable, { summary, t, language }),
+                summary.driverModel?.status === 'ok'
+                  ? null
+                  : h(ParamsPanel, { summary, t }),
                 summary.peers?.length
                   ? h(
                       'section',
@@ -2339,6 +3588,46 @@ window.__ModuleLoader__.load({
 .xb-run:focus-visible, .xb-chip:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe); outline-offset: 2px; }
 .xb-examples { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
 .xb-examples-label { color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-cached { margin-top: -4px; }
+.xb-cached-chip { border-style: dashed; }
+.xb-cached-expired { opacity: .62; }
+.xb-cached-empty { color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-industry { margin-top: 14px; border-top: 1px solid var(--dsw-alias-border-l2, rgba(128,128,128,.25)); padding-top: 12px; }
+.xb-industry-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
+.xb-industry-head span { color: var(--dsw-alias-label-secondary, #6b7280); font-size: 12px; }
+.xb-industry-block { margin: 10px 0; overflow-x: auto; }
+.xb-industry-label { font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+.xb-industry-note { margin: 4px 0; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 12px; line-height: 1.5; }
+.xb-industry-notes { margin: 6px 0 0; padding-left: 18px; color: var(--dsw-alias-label-secondary, #6b7280); font-size: 12px; line-height: 1.5; }
+.xb-kpi-chart { display: block; width: 100%; height: auto; max-height: 190px; margin: 8px 0 2px; overflow: visible; }
+.xb-kpi-chart line { stroke: var(--dsw-alias-border-l2, rgba(128,128,128,.35)); stroke-width: 1; }
+.xb-kpi-line { fill: none; stroke: var(--dsw-alias-brand-primary, #4d6bfe); stroke-width: 2; }
+.xb-kpi-dot { fill: var(--dsw-alias-brand-primary, #4d6bfe); }
+.xb-kpi-axis { fill: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; }
+.xb-kpi-last { fill: var(--dsw-alias-label-primary, #1f2329); font-size: 11px; font-weight: 600; }
+.xb-kpi-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 8px; }
+.xb-chip-active { border-color: var(--dsw-alias-brand-primary, #4d6bfe); color: var(--dsw-alias-brand-primary, #4d6bfe); }
+.xb-pagination { display: flex; align-items: center; gap: 8px; justify-content: flex-end; margin-top: 8px; font-size: 12px; color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-driver { margin-top: 12px; border-top: 1px dashed var(--dsw-alias-border-l2, rgba(128,128,128,.25)); padding-top: 10px; }
+.xb-beam { margin-top: 12px; }
+.xb-beam-chart { display: block; width: 100%; height: auto; max-height: 250px; margin: 6px 0 2px; overflow: visible; }
+.xb-beam-axis { stroke: var(--dsw-alias-border-l2, rgba(128,128,128,.35)); stroke-width: 1; }
+.xb-beam-band { fill: var(--dsw-alias-brand-primary-soft, rgba(77,107,254,.12)); }
+.xb-beam-current { stroke: var(--dsw-alias-label-secondary, #6b7280); stroke-width: 1.5; stroke-dasharray: 5 4; }
+.xb-beam-history { fill: none; stroke: #4b5563; stroke-width: 2.5; }
+.xb-beam-cross { fill: none; stroke: #8b95a7; stroke-width: 1.2; stroke-dasharray: 3 4; opacity: .75; }
+.xb-beam-cross:hover { stroke: #4d6bfe; opacity: 1; }
+.xb-beam-forecast-line { stroke: var(--dsw-alias-label-secondary, #6b7280); stroke-width: 1; stroke-dasharray: 3 4; opacity: .65; }
+.xb-beam-grid { stroke: var(--dsw-alias-border-l2, rgba(128,128,128,.18)); stroke-width: 1; }
+.xb-beam-line { fill: none; stroke-width: 2.2; }
+.xb-beam-current-label { fill: var(--dsw-alias-label-secondary, #6b7280); font-size: 10px; }
+.xb-beam-line-label { font-size: 10px; font-weight: 600; }
+.xb-beam-line-label.xb-beam-low { fill: #d97706; }
+.xb-beam-line-label.xb-beam-base { fill: var(--dsw-alias-brand-primary, #4d6bfe); }
+.xb-beam-line-label.xb-beam-high { fill: #059669; }
+.xb-beam-low { stroke: #d97706; }
+.xb-beam-base { stroke: var(--dsw-alias-brand-primary, #4d6bfe); }
+.xb-beam-high { stroke: #059669; }
 .xb-chip {
   font: inherit; font-size: 12px; cursor: pointer; color: inherit;
   background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.08));
@@ -2364,6 +3653,10 @@ window.__ModuleLoader__.load({
 .xb-empty-icon { color: var(--dsw-alias-brand-primary, #4d6bfe); opacity: .8; }
 .xb-result { display: flex; flex-direction: column; gap: 16px; }
 .xb-company { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.xb-company-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.xb-print-button { font: inherit; font-size: 12px; cursor: pointer; color: inherit; background: transparent;
+  border: 1px solid var(--dsw-alias-border-l1, rgba(128,128,128,.25)); border-radius: 8px; padding: 7px 12px; }
+.xb-print-button:hover { border-color: var(--dsw-alias-brand-primary, #4d6bfe); color: var(--dsw-alias-brand-primary, #4d6bfe); }
 .xb-company-name { margin: 0; font-size: 18px; font-weight: 650; }
 .xb-company-meta { margin: 4px 0 0; font-size: 12px; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-peer-count { display: flex; align-items: baseline; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary, #6b7280); }
@@ -2411,6 +3704,14 @@ window.__ModuleLoader__.load({
 .xb-report-body { margin: 10px 0 0; max-height: 520px; overflow: auto; padding: 12px; border-radius: 8px;
   background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.06)); font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap; word-break: break-word; }
+.xb-research { line-height: 1.6; }
+.xb-research table { border-collapse: collapse; width: 100%; font-size: 12px; }
+.xb-research th, .xb-research td { padding: 7px; border-bottom: 1px solid #ddd; text-align: right; }
+.xb-research th:first-child, .xb-research td:first-child { text-align: left; }
+.xb-research blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid #94a3b8; }
+.xb-research pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+.xb-research button { padding: 5px 12px; margin: 0 6px 8px 0; border: 1px solid #bbb; border-radius: 6px; }
+.xb-research button[aria-pressed="true"] { font-weight: 700; background: #eff6ff; }
 .xb-disclaimer { margin: 0; font-size: 10px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-implied { margin: -4px 0 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-chart-section { display: flex; flex-direction: column; gap: 12px; }
@@ -2489,6 +3790,39 @@ window.__ModuleLoader__.load({
 @media (max-width: 900px) { .xb-charts { grid-template-columns: 1fr; } .xb-chart-wide { grid-column: auto; } }
 @media (max-width: 640px) { .xb-header { align-items: flex-start; } .xb-verdict-price { align-items: flex-start; } .xb-subcharts { grid-template-columns: 1fr; } }
 @media (pointer: coarse) { .xb-chip, .xb-run { min-height: 34px; } }
+@media print {
+  @page { size: A4 portrait; margin: 12mm; }
+  html, body { background: #fff !important; }
+  body * { visibility: hidden !important; }
+  .xb-print-area, .xb-print-area * { visibility: visible !important; }
+  .xb-print-area { position: absolute; left: 0; top: 0; width: 100%; max-width: none; padding: 0; gap: 10px; }
+  .xb-print-area .xb-print-button,
+  .xb-print-area .xb-controls,
+  .xb-print-area .xb-chips,
+  .xb-print-area .xb-chip,
+  .xb-print-area button,
+  .xb-print-area .xb-report { display: none !important; }
+  .xb-print-area .xb-chart-section,
+  .xb-print-area .xb-beam,
+  .xb-print-area .xb-section { break-inside: avoid; }
+  .xb-print-area .xb-beam-chart,
+  .xb-print-area .xb-kpi-chart,
+  .xb-print-area .xb-svg { max-height: none !important; }
+  .xb-print-area .xb-table-wrap,
+  .xb-print-area .xb-industry-block { overflow: visible !important; }
+  .xb-print-area .xb-page { overflow: visible !important; height: auto !important; }
+  .xb-research .xb-report-body { max-height: none; overflow: visible; }
+  .xb-research { font-size: 10px; }
+  .xb-research table { font-size: 9px; }
+  .xb-research tr, .xb-research svg { break-inside: avoid; }
+  html:has(.xb-print-area), body:has(.xb-print-area), body *:has(.xb-print-area) {
+    position: static !important; height: auto !important; min-height: 0 !important;
+    max-height: none !important; overflow: visible !important; contain: none !important;
+    transform: none !important; display: block !important;
+  }
+  body:has(.xb-print-area) *:not(:has(.xb-print-area)):not(.xb-print-area):not(.xb-print-area *) { display: none !important; }
+  .xb-print-area { position: static !important; }
+}
 `
 
     function apply(ctx) {
@@ -2549,6 +3883,7 @@ window.__ModuleLoader__.load({
       apply,
       __test: {
         Page,
+        ResearchPanel,
         ChartFrame,
         PriceChart,
         MetricForecastChart,
@@ -2559,6 +3894,7 @@ window.__ModuleLoader__.load({
         GrowthWarning,
         GrowthQuality,
         PeerComparison,
+        PeerTrajectoryChart,
         translate,
       },
     }

@@ -333,6 +333,7 @@ class Projection:
     terminal_multiple: float
     terminal_basis: str
     assumptions: dict[str, float]
+    bridge: dict[str, object] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -349,6 +350,16 @@ class ValuationResult:
     implied_exit_multiple: float | None
     implied_roe: float | None
     warnings: list[str] = field(default_factory=list)
+    price_currency: str = ""
+    financial_currency: str = ""
+    fx_current: float = 1.0
+    hurdle_prices_quote: dict[float, float] = field(default_factory=dict)
+    buy_price_quote: float | None = None
+    sell_price_quote: float | None = None
+    sensitivity_price_quote: float | None = None
+    zone: str = "unknown"
+    distance: float | None = None
+    distance_kind: str = "unknown"
 
 
 @dataclass
@@ -367,6 +378,11 @@ class ReportBundle:
     heatmap: dict[str, object] | None = None
     events: dict[str, object] = field(default_factory=dict)
     diagnostics: dict[str, object] = field(default_factory=dict)
+    cache_manifest: list[dict[str, object]] = field(default_factory=list)
+    industry: dict[str, object] = field(default_factory=dict)
+    driver_model: dict[str, object] = field(default_factory=dict)
+    cross_check: dict[str, object] = field(default_factory=dict)
+    valuation_basis: str = "model"
 
 
 def cagr_from_values(values: Iterable[float], periods: int) -> float | None:

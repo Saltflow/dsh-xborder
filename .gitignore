@@ -14,3 +14,5 @@ __pycache__/
 engine/data/cache/
 engine/data/snapshots/
 engine/reports/
+
+*.egg-info/

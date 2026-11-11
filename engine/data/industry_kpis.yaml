@@ -1,0 +1,335 @@
+version: 1
+# Curated, explicitly sourced operating metrics.  These are NOT auto-derived
+# from the standard financial statements.  A missing/partial series stays
+# partial; the report must never imply 7-year coverage from one observation.
+companies:
+  "0883.HK":
+    profile: oil_gas
+    label: 中国海洋石油
+    status: ok
+    metrics:
+      lifting_cost_usd_boe:
+        label: 桶油主要成本
+        unit: USD/boe
+        points:
+          - {period: "2019", value: 29.78, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2020/0408/2020040800014_c.pdf"}
+          - {period: "2020", value: 26.34, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0408/2021040800122_c.pdf"}
+          - {period: "2021", value: 29.49, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2022/0412/2022041200026_c.pdf"}
+          - {period: "2022", value: 30.39, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2023/0411/2023041100804_c.pdf"}
+          - {period: "2023", value: 28.83, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0402/2024040202011_c.pdf"}
+          - {period: "2024", value: 28.52, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0408/2025040800614_c.pdf"}
+          - {period: "2025", value: 27.90, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf"}
+      realized_oil_price_usd_bbl:
+        label: 实现油价
+        unit: USD/bbl
+        points:
+          - {period: "2019", value: 63.34, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2020/0408/2020040800014_c.pdf"}
+          - {period: "2020", value: 40.96, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0408/2021040800122_c.pdf"}
+          - {period: "2021", value: 67.89, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2022/0412/2022041200026_c.pdf"}
+          - {period: "2022", value: 96.59, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2023/0411/2023041100804_c.pdf"}
+          - {period: "2023", value: 77.96, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0402/2024040202011_c.pdf"}
+          - {period: "2024", value: 76.75, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0408/2025040800614_c.pdf"}
+          - {period: "2025", value: 66.47, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf"}
+      net_production_mmboe:
+        label: 油气净产量
+        unit: mmboe
+        points:
+          - {period: "2019", value: 506.5, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2020/0408/2020040800014_c.pdf"}
+          - {period: "2020", value: 528.2, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0408/2021040800122_c.pdf"}
+          - {period: "2021", value: 572.9, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2022/0412/2022041200026_c.pdf"}
+          - {period: "2022", value: 623.8, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2023/0411/2023041100804_c.pdf"}
+          - {period: "2023", value: 678.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0402/2024040202011_c.pdf"}
+          - {period: "2024", value: 726.8, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0408/2025040800614_c.pdf"}
+          - {period: "2025", value: 777.3, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf"}
+      realized_gas_price_usd_mcf:
+        label: 实现气价
+        unit: USD/mcf
+        points:
+          - {period: "2019", value: 6.27, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2020/0408/2020040800014_c.pdf"}
+          - {period: "2020", value: 6.17, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0408/2021040800122_c.pdf"}
+          - {period: "2021", value: 6.95, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2022/0412/2022041200026_c.pdf"}
+          - {period: "2022", value: 8.58, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2023/0411/2023041100804_c.pdf"}
+          - {period: "2023", value: 7.98, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0402/2024040202011_c.pdf"}
+          - {period: "2024", value: 7.72, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0408/2025040800614_c.pdf"}
+          - {period: "2025", value: 7.95, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf"}
+    notes:
+      - "桶油成本含作业费用、折旧折耗摊销、弃置费、销售及管理费、除所得税外其他税金；不含所得税与财务费用。"
+      - "实现油价为石油液体平均实现价；2019–2022 年报列名略有差异，口径一致。"
+  "601088.SS":
+    profile: coal
+    label: 中国神华
+    status: ok_with_definition_break
+    metrics:
+      self_produced_cost_cny_t:
+        label: 自产煤单位生产成本
+        unit: CNY/t
+        points:
+          - {period: "2019", value: 134.8, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2020/0329/2020032900664_c.pdf"}
+          - {period: "2020", value: 139.6, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0328/2021032800510_c.pdf"}
+          - {period: "2021", value: 149.9, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2022/0328/2022032800085_c.pdf"}
+          - {period: "2022", value: 166.3, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2023/0326/2023032600420_c.pdf"}
+          - {period: "2023", value: 162.4, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0325/2024032500004_c.pdf"}
+          - {period: "2024", value: 168.1, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0330/2026033003749_c.pdf"}
+          - {period: "2025", value: 167.3, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0330/2026033003749_c.pdf"}
+      comprehensive_price_cny_t:
+        label: 吨煤综合售价（不含税）
+        unit: CNY/t
+        points:
+          - {period: "2019", value: 426.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2020/0329/2020032900664_c.pdf"}
+          - {period: "2020", value: 410.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0328/2021032800510_c.pdf"}
+          - {period: "2021", value: 588.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2022/0328/2022032800085_c.pdf"}
+          - {period: "2022", value: 644.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2023/0326/2023032600420_c.pdf"}
+          - {period: "2023", value: 584.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0325/2024032500004_c.pdf"}
+          - {period: "2024", value: 564.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0321/2025032101836_c.pdf"}
+          - {period: "2025", value: 495.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0330/2026033003749_c.pdf"}
+      self_produced_price_cny_t:
+        label: 自产煤销售价格
+        unit: CNY/t
+        points:
+          - {period: "2022", value: 597.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2023/0326/2023032600420_c.pdf"}
+          - {period: "2023", value: 548.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0325/2024032500004_c.pdf"}
+          - {period: "2024", value: 521.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0330/2026033003749_c.pdf"}
+          - {period: "2025", value: 472.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0330/2026033003749_c.pdf"}
+      coal_gross_margin:
+        label: 煤炭分部毛利率
+        unit: "%"
+        points:
+          - {period: "2019", value: 20.4, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2020/0329/2020032900664_c.pdf"}
+          - {period: "2020", value: 19.3, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0328/2021032800510_c.pdf"}
+          - {period: "2021", value: 23.1, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2022/0328/2022032800085_c.pdf"}
+          - {period: "2022", value: 30.5, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2023/0326/2023032600420_c.pdf"}
+          - {period: "2023", value: 27.9, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0325/2024032500004_c.pdf"}
+          - {period: "2024", value: 25.6, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0321/2025032101836_c.pdf"}
+          - {period: "2025", value: 23.9, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0330/2026033003749_c.pdf"}
+    notes:
+      - "自产煤售价 2019–2021 年报明确无法按煤源拆分，只有 2022 年起可披露，故该指标覆盖 4/7；综合售价覆盖 7/7。"
+      - "2024 年自产煤成本/售价/毛利率被 2025 年报重述，本表采用重述值；2026 年资产重组会进一步降低历史可比性。"
+      - "煤炭毛利率为煤炭分部口径；煤炭产品合计与自产煤毛利率不同，不能混用。"
+  "01339.HK":
+    profile: insurance
+    label: 中国人民保险集团
+    status: ok_with_definition_break
+    metrics:
+      combined_ratio:
+        label: 财险综合成本率
+        unit: "%"
+        points:
+          - period: "2019"
+            value: 99.2
+            source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0323/2021032300812_c.pdf"
+          - period: "2020"
+            value: 98.9
+            source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2021/0323/2021032300812_c.pdf"
+          - period: "2021"
+            value: 99.6
+            source: "http://group.picccdn.cn/jttzzgx/dqbg/202304/P020230420318842799198.pdf"
+          - period: "2022"
+            value: 97.6
+            source: "http://group.picccdn.cn/jttzzgx/dqbg/202304/P020230420318842799198.pdf"
+          - period: "2023"
+            value: 97.8
+            source: "https://www.hkexnews.hk/listedco/listconews/sehk/2025/0327/2025032701837_c.pdf"
+          - period: "2024"
+            value: 98.5
+            source: "https://www.hkexnews.hk/listedco/listconews/sehk/2025/0327/2025032701837_c.pdf"
+          - period: "2025"
+            value: 97.5
+            source: "https://property.picc.com.cn/cx_gywm/zxzx/xwsd/202603/t20260330_693938158215131136.html"
+    notes:
+      - "COR 为人保财险子公司口径；寿险/健康险不适用综合成本率。"
+      - "2023 年起执行新保险合同准则，2019–2022 为旧准则，跨年不可直接比较。"
+      - "2024 年报摘要口径 98.5%；管理层发布会口径 98.8%，本序列采用年报摘要口径。"
+      - "2023 年报原披露 97.8%，2024 年报比较数重述为 97.6%；本序列保留原披露 97.8% 并标记断点。"
+  "601985.SS":
+    profile: nuclear
+    label: 中国核电
+    status: partial
+    metrics:
+      utilization_hours:
+        label: 核电机组平均利用小时
+        unit: hours
+        points:
+          - {period: "2019", value: 7134, source: "https://pdf.dfcfw.com/pdf/H2_AN202004231378507869_1.pdf"}
+          - {period: "2020", value: 7621, source: "https://pdf.dfcfw.com/pdf/H2_AN202204271561987327_1.pdf"}
+          - {period: "2021", value: 7871, source: "https://pdf.dfcfw.com/pdf/H2_AN202204271561987327_1.pdf"}
+          - {period: "2022", value: 7889, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+          - {period: "2023", value: 7852, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+          - {period: "2024", value: 7710, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+          - {period: "2025", value: 8038, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+      average_tariff:
+        label: 综合上网电价（含税）
+        unit: CNY/kWh
+        points:
+          - {period: "2021", value: 0.3969, source: "https://pdf.dfcfw.com/pdf/H2_AN202204271561987327_1.pdf"}
+          - {period: "2022", value: 0.4226, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+          - {period: "2024", value: 0.4160, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+          - {period: "2025", value: 0.3899, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+    notes:
+      - "公司级 7 年利用小时；电价仅 4 年可追溯，2019/2020/2023 待补。"
+      - "2020 年利用小时为按 2021 年报同比 +250h 反推，原表未直接列示。"
+      - "逐项目在运/在建表按年报项目表归并；同一年商运的机组合并为一组。"
+    units:
+      - {id: QS, plant: 秦山/方家山, capacity_mw: 5000, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
+      - {id: TW, plant: 田湾, capacity_mw: 6000, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
+      - {id: FQ, plant: 福清, capacity_mw: 6300, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
+      - {id: SM, plant: 三门, capacity_mw: 2500, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
+      - {id: HN, plant: 海南, capacity_mw: 1300, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
+      - {id: ZZ, plant: 漳州, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2025-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: TW78, plant: 田湾7/8, capacity_mw: 2530, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: HN34, plant: 海南3/4, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: SM34, plant: 三门3/4, capacity_mw: 2500, ownership_pct: 100, status: construction, commercial_date: "2027-06", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: XDB, plant: 徐大堡, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2028-06", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+  "003816.SZ":
+    profile: nuclear
+    label: 中国广核
+    status: ok
+    metrics:
+      utilization_hours:
+        label: 在运机组平均利用小时（含联营）
+        unit: hours
+        points:
+          - {period: "2019", value: 7507, source: "https://pdf.dfcfw.com/pdf/H2_AN202003251376955120_1.pdf"}
+          - {period: "2020", value: 7309, source: "https://pdf.dfcfw.com/pdf/H2_AN202104221487084386_1.pdf"}
+          - {period: "2021", value: 7731, source: "https://pdf.dfcfw.com/pdf/H2_AN202203171553231434_1.pdf"}
+          - {period: "2022", value: 7311, source: "https://pdf.dfcfw.com/pdf/H2_AN202203171553231434_1.pdf"}
+          - {period: "2023", value: 7509, source: "https://pdf.dfcfw.com/pdf/H2_AN202403271628310884_1.pdf"}
+          - {period: "2024", value: 7710, source: "https://pdf.dfcfw.com/pdf/H2_AN202403271628310884_1.pdf"}
+          - {period: "2025", value: 7767, source: "https://pdf.dfcfw.com/pdf/H2_AN202403271628310884_1.pdf"}
+      average_tariff:
+        label: 平均上网电价（含税）
+        unit: CNY/kWh
+        points:
+          - {period: "2019", value: 0.4000, source: "https://pdf.dfcfw.com/pdf/H2_AN202104221487084386_1.pdf"}
+          - {period: "2020", value: 0.4062, source: "https://pdf.dfcfw.com/pdf/H2_AN202104221487084386_1.pdf"}
+          - {period: "2021", value: 0.4013, source: "https://pdf.dfcfw.com/pdf/H2_AN202203171553231434_1.pdf"}
+          - {period: "2022", value: 0.4197, source: "https://pdf.dfcfw.com/pdf/H2_AN202203171553231434_1.pdf"}
+          - {period: "2023", value: 0.4228, source: "https://pdf.dfcfw.com/pdf/H2_AN202403271628310884_1.pdf"}
+          - {period: "2024", value: 0.4162, source: "https://pdf.dfcfw.com/pdf/H2_AN202403271628310884_1.pdf"}
+          - {period: "2025", value: 0.3803, source: "https://pdf.dfcfw.com/pdf/H2_AN202403271628310884_1.pdf"}
+    notes:
+      - "利用小时为管理口径（含联营红沿河）；2019 年公司年报与管理口径存在 7,507 vs 7,549 的差异。"
+      - "平均上网电价含税；2025 年市场化电量占比上升，电价同比下降。"
+      - "逐项目在运/在建表按年报项目表归并；同一年商运的机组合并为一组。"
+    units:
+      - {id: DYB, plant: 大亚湾, capacity_mw: 1968, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
+      - {id: LA, plant: 岭澳, capacity_mw: 3960, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
+      - {id: YJ, plant: 阳江, capacity_mw: 6480, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
+      - {id: TS, plant: 台山, capacity_mw: 3500, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
+      - {id: HYH, plant: 红沿河, capacity_mw: 6714, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
+      - {id: ND, plant: 宁德, capacity_mw: 4320, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
+      - {id: FCG, plant: 防城港, capacity_mw: 4320, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
+      - {id: HZ, plant: 惠州, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7300}
+      - {id: CN, plant: 苍南, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2027-06", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7300}
+  "000958.SZ":
+    profile: nuclear_platform
+    label: 电投产融（电投核能）
+    status: pre_listing
+    anchors:
+      appraisal_value_cny_bn:
+        label: 置入资产评估值
+        unit: CNY bn
+        value: 55.394
+        source: "553.94亿元；http://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11908984"
+      issue_price_cny:
+        label: 发行价
+        unit: CNY/share
+        value: 3.36
+        source: "http://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11908984"
+      post_shares_bn:
+        label: 发行后总股本（未含配套）
+        unit: bn shares
+        value: 17.373
+        source: "http://vip.stock.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11908984"
+      per_share_appraisal_cny:
+        label: 目标资产每股评估值（未桥接）
+        unit: CNY/share
+        value: 3.19
+        source: "derived: 553.94 / 17.373"
+      installed_capacity_mw:
+        label: 控股在运及核准在建装机
+        unit: MW
+        value: 7500
+        source: "http://yuanchuang.10jqka.com.cn/20260714/c678157676.shtml"
+      utilization_hours:
+        label: 山东核电利用小时区间下限
+        unit: hours
+        value: 7453
+        source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
+      tariff_cny_kwh:
+        label: 一期计划电价（不含税）
+        unit: CNY/kWh
+        value: 0.3673
+        source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
+    projects:
+      - id: HY-1
+        project: 山东海阳
+        unit: 1号机组
+        owner: 山东核电
+        ownership_pct: 65
+        capacity_mw: 1250
+        status: operating
+        commercial_date: 已商运
+        tariff_cny_kwh: 0.4151
+        tariff_basis: approved
+        utilization_hours: 8301
+        utilization_year: 2025
+        source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
+      - id: HY-2
+        project: 山东海阳
+        unit: 2号机组
+        owner: 山东核电
+        ownership_pct: 65
+        capacity_mw: 1250
+        status: operating
+        commercial_date: 已商运
+        tariff_cny_kwh: 0.4151
+        tariff_basis: approved
+        utilization_hours: 7829
+        utilization_year: 2025
+        source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
+      - id: HY-3
+        project: 山东海阳
+        unit: 3号机组
+        owner: 山东核电
+        ownership_pct: 65
+        capacity_mw: 1250
+        status: construction
+        commercial_date: "2027-04"
+        tariff_cny_kwh: 0.3949
+        tariff_basis: benchmark_assumed
+        utilization_hours: 5706
+        utilization_year: 2027
+        source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
+      - id: HY-4
+        project: 山东海阳
+        unit: 4号机组
+        owner: 山东核电
+        ownership_pct: 65
+        capacity_mw: 1250
+        status: construction
+        commercial_date: "2028-01"
+        tariff_cny_kwh: 0.3949
+        tariff_basis: benchmark_assumed
+        utilization_hours: 8370
+        utilization_year: 2028
+        source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
+    transaction:
+      closing_date: "2026-01"
+      inject_value_cny_bn: 55.394
+      divest_value_cny_bn: 15.108
+      consideration_gap_cny_bn: 40.285
+      issue_price_cny: 3.36
+      purchase_shares_bn: 11.990
+      post_deal_shares_bn: 17.373
+      placement_raise_cny_bn: 5.0
+      placement_shares_bn: 0.95
+      current_shares_bn: 18.323
+      commitments_cny_bn:
+        "2025": 33.75
+        "2026": 30.00
+        "2027": 35.87
+        "2028": 49.08
+    notes:
+      - "这是上市前/交易口径，不是普通 7 年上市公司历史；不要与旧东方能源财报直接拼接。"
+      - "评估基准日 2025-06-30；后经 2025-09 增值税返还所得税口径调整为 553.94 亿元。"
+      - "海阳 3/4 号机组在评估基准日没有批复电价，0.3949 为山东燃煤标杆假设，不是核准电价。"

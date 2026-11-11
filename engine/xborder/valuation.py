@@ -57,7 +57,16 @@ def derive_assumptions(
     company = history.company
     shares_change = _share_change(history)
     buyback = clip(-shares_change, -0.01, 0.03)
-    diagnostics = growth_diagnostics(history, events)
+    if company.sector in ("energy", "consumer", "generic") and not history.series("revenue"):
+        raise ValueError(
+            "不适用：非金融模型需要收入数据；当前历史缺少 revenue，"
+            "无法给出可解释的估值。"
+        )
+    diagnostics = growth_diagnostics(
+        history,
+        events,
+        require_revenue=company.sector != "financial",
+    )
 
     if company.sector in ("energy", "consumer", "generic"):
         raw_growth = history.cagr("revenue") or 0.0
@@ -188,7 +197,11 @@ def derive_assumptions(
             low=low,
             high=high,
             rationale=rationale,
-            fixed={"buyback": buyback, "forecast_years": float(settings.forecast_years)},
+            fixed={
+                "buyback": buyback,
+                "buyback_price_fin": history.current_price_fin,
+                "forecast_years": float(settings.forecast_years),
+            },
             diagnostics=diagnostics,
         )
 
@@ -252,6 +265,7 @@ def derive_assumptions(
         rationale=rationale,
         fixed={
             "buyback": buyback,
+            "buyback_price_fin": history.current_price_fin,
             "forecast_years": float(settings.forecast_years),
         },
         diagnostics=diagnostics,
@@ -326,6 +340,9 @@ def project(
         drivers.update(overrides)
     years = int(forecast_years or assumptions.fixed.get("forecast_years", 7))
     buyback = assumptions.fixed.get("buyback", 0.0)
+    buyback_price = assumptions.fixed.get(
+        "buyback_price_fin", history.current_price_fin
+    )
     latest = history.latest
     shares0 = _safe_shares(history)
     warnings: list[str] = []
@@ -356,8 +373,30 @@ def project(
 
         for t in range(1, years + 1):
             net_income = equity * roe
-            equity = equity + net_income * (1.0 - payout)
-            shares = shares0 * ((1.0 - buyback) ** t)
+            shares_previous = shares0 if t == 1 else rows[-1].shares
+            shares = shares_previous
+            buyback_cost = 0.0
+            if buyback > 0:
+                requested_shares = shares_previous * buyback
+                requested_cost = requested_shares * buyback_price
+                # A bank buyback must consume capital; cap annual cash use at
+                # 5% of opening equity rather than creating free BVPS.
+                capacity = max(0.0, equity * 0.05)
+                if requested_cost > capacity:
+                    requested_shares = capacity / buyback_price if buyback_price else 0.0
+                    requested_cost = requested_shares * buyback_price
+                    warnings.append(
+                        f"FY{latest.year + t}: 回购受资本约束，实际回购 "
+                        f"{requested_shares / shares_previous * 100:.1f}% 而非 "
+                        f"{buyback * 100:.1f}%"
+                    )
+                shares = shares_previous - requested_shares
+                buyback_cost = requested_cost
+            elif buyback < 0:
+                issued = shares_previous * (-buyback)
+                shares = shares_previous + issued
+                equity += issued * buyback_price
+            equity = equity + net_income * (1.0 - payout) - buyback_cost
             eps = net_income / shares
             bvps = equity / shares
             dps = eps * payout
@@ -396,15 +435,39 @@ def project(
             warnings.append("终值PE低于4x，已接近清算/极度悲观假设")
 
         equity = latest.equity or (latest.bvps * shares0 if latest.bvps else 0.0)
+        cash = latest.cash or 0.0
         for t in range(1, years + 1):
             revenue = revenue0 * ((1.0 + growth) ** t)
             net_income = revenue * margin
-            shares = shares0 * ((1.0 - buyback) ** t)
+            shares_previous = shares0 if t == 1 else rows[-1].shares
+            shares = shares_previous
+            fcf = net_income * conversion
+            dividends = net_income * payout
+            buyback_cost = 0.0
+            if buyback > 0:
+                requested_shares = shares_previous * buyback
+                requested_cost = requested_shares * buyback_price
+                capacity = max(0.0, cash + fcf - dividends)
+                if requested_cost > capacity:
+                    requested_shares = capacity / buyback_price if buyback_price else 0.0
+                    requested_cost = requested_shares * buyback_price
+                    warnings.append(
+                        f"FY{latest.year + t}: 回购受现金约束，实际回购 "
+                        f"{requested_shares / shares_previous * 100:.1f}% 而非 "
+                        f"{buyback * 100:.1f}%"
+                    )
+                shares = shares_previous - requested_shares
+                buyback_cost = requested_cost
+            elif buyback < 0:
+                issued = shares_previous * (-buyback)
+                shares = shares_previous + issued
+                equity += issued * buyback_price
+                cash += issued * buyback_price
+            cash = cash + fcf - dividends - buyback_cost
             eps = net_income / shares
             dps = eps * payout
-            equity = equity + net_income * (1.0 - payout)
+            equity = equity + net_income * (1.0 - payout) - buyback_cost
             bvps = equity / shares if equity else None
-            fcf = net_income * conversion
             rows.append(
                 ProjectionYear(
                     year=latest.year + t,
@@ -428,7 +491,11 @@ def project(
         terminal_value=terminal_value,
         terminal_multiple=drivers.get("terminal_pb", drivers.get("terminal_pe", 0.0)),
         terminal_basis=basis,
-        assumptions={**drivers, "buyback": buyback},
+        assumptions={
+            **drivers,
+            "buyback": buyback,
+            "buyback_price_fin": buyback_price,
+        },
         warnings=warnings,
     )
 
@@ -506,16 +573,29 @@ def evaluate(
     history: CompanyHistory,
     assumptions: Assumptions,
     settings: Settings,
+    driver_model: dict[str, object] | None = None,
 ) -> dict[str, ValuationResult]:
     results: dict[str, ValuationResult] = {}
     current = history.current_price_fin
+    fx_current = history.fx_current if history.fx_current and history.fx_current > 0 else 1.0
+    driver_projections = (
+        (driver_model or {}).get("projections")
+        if (driver_model or {}).get("status") == "ok"
+        else None
+    )
     for scenario in ("low", "base", "high"):
-        projection = project(
-            history,
-            assumptions,
-            scenario,
-            forecast_years=settings.forecast_years,
+        projection = (
+            driver_projections.get(scenario)
+            if driver_projections
+            else None
         )
+        if projection is None:
+            projection = project(
+                history,
+                assumptions,
+                scenario,
+                forecast_years=settings.forecast_years,
+            )
         hurdle_prices = {
             hurdle: price_for_hurdle(projection, hurdle)
             for hurdle in settings.hurdle_grid
@@ -575,6 +655,15 @@ def evaluate(
                 multiple_high,
             )
 
+        hurdle_prices_quote = {
+            hurdle: price / fx_current if fx_current else None
+            for hurdle, price in hurdle_prices.items()
+        }
+        zone, distance, distance_kind = classify_price(
+            current,
+            hurdle_prices.get(settings.buy_hurdle, 0.0),
+            hurdle_prices.get(settings.sell_hurdle, 0.0),
+        )
         results[scenario] = ValuationResult(
             scenario=scenario,
             label=projection.label,
@@ -587,6 +676,18 @@ def evaluate(
             implied_exit_multiple=implied_multiple,
             implied_roe=implied_roe,
             warnings=list(projection.warnings),
+            price_currency=history.company.price_currency,
+            financial_currency=history.company.financial_currency,
+            fx_current=fx_current,
+            hurdle_prices_quote={
+                key: value for key, value in hurdle_prices_quote.items() if value is not None
+            },
+            buy_price_quote=hurdle_prices_quote.get(settings.buy_hurdle),
+            sell_price_quote=hurdle_prices_quote.get(settings.sell_hurdle),
+            sensitivity_price_quote=hurdle_prices_quote.get(settings.sensitivity_hurdle),
+            zone=zone,
+            distance=distance,
+            distance_kind=distance_kind,
         )
     return results
 
@@ -701,10 +802,33 @@ def sensitivity(
                 "driver": label,
                 "change": description,
                 "price": price,
+                "price_quote": price / history.fx_current
+                if history.fx_current
+                else None,
                 "delta": price / base_price - 1.0 if base_price else None,
             }
         )
     return rows
+
+
+def classify_price(
+    current_price: float,
+    buy_price: float,
+    sell_price: float,
+) -> tuple[str, float | None, str]:
+    """Return zone, positive distance and whether distance is drop/margin.
+
+    All three prices must be in the same currency.  The caller is responsible
+    for choosing quote or financial currency; this function never converts.
+    """
+
+    if not current_price or not buy_price:
+        return "unknown", None, "unknown"
+    if current_price <= buy_price:
+        return "buy", 1.0 - current_price / buy_price, "margin"
+    if current_price <= sell_price:
+        return "hold", 1.0 - buy_price / current_price, "drop"
+    return "sell", 1.0 - buy_price / current_price, "drop"
 
 
 def price_discipline(
@@ -712,17 +836,13 @@ def price_discipline(
     buy_price: float,
     sell_price: float,
 ) -> tuple[str, float | None]:
-    """Classify the current price and return a positive distance to the buy price.
+    """Backward-compatible Chinese label wrapper around classify_price."""
 
-    Above the buy price, the second value is the *decline* needed to reach it.
-    Below the buy price, it is the *discount* (margin of safety) versus it.
-    """
-
-    if not current_price:
-        return "—", None
-    if current_price <= buy_price:
-        discount = 1.0 - current_price / buy_price
-        return "满足7% hurdle（可买区）", discount
-    if current_price <= sell_price:
-        return "仅满足5% hurdle，不满足7%（持有/等待区）", 1.0 - buy_price / current_price
-    return "不满足5% hurdle（高估/卖出区）", 1.0 - buy_price / current_price
+    zone, distance, _ = classify_price(current_price, buy_price, sell_price)
+    labels = {
+        "buy": "满足7% hurdle（可买区）",
+        "hold": "仅满足5% hurdle，不满足7%（持有/等待区）",
+        "sell": "不满足5% hurdle（高估/卖出区）",
+        "unknown": "—",
+    }
+    return labels.get(zone, "—"), distance

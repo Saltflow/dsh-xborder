@@ -1,16 +1,16 @@
 # 跨市场投研面板
 #
 # 输入 A/H/US/SG/JP 公司代码，Host 半调用本地 xborder Python 引擎，
-# 生成 7 年同行比较、三情景和 5%/7%/9% hurdle 买入价。
+# 按最新主营和重组证据生成 7 年经营路径、三情景和股东现金流估值。
 #
 # config 可调项（全部可选）：
 #   engineDir      Python 引擎目录；默认使用包内 engine/
 #   cacheDir       数据缓存目录；默认 ~/.cache/xborder-research
 #   pythonCommand  调用 Python 的命令（默认 python）
-#   timeoutMs      单次研究超时毫秒数（默认 300000，即 5 分钟）
+#   timeoutMs      单次研究超时毫秒数（默认 900000，即 15 分钟）
 - insert:
     - id: xborder
       name: 'dsh-xborder'
       config:
         pythonCommand: python
-        timeoutMs: 300000
+        timeoutMs: 900000

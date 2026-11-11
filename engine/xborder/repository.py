@@ -16,7 +16,7 @@ from .providers.manual import load_manual_csv
 from .providers.sec import SecProvider
 from .providers.stockanalysis import StockAnalysisProvider
 from .providers.yahoo import YahooProvider
-from .universe import COMPANIES, DUAL_LISTINGS, candidates_for
+from .universe import COMPANIES, DUAL_LISTINGS, candidates_for, get_company
 
 logger = logging.getLogger(__name__)
 
@@ -183,6 +183,9 @@ class ResearchRepository:
                     latest_yoy_net_income = value
 
         flags: list[str] = []
+        for year in years:
+            for year_flag in year.flags:
+                flags.append(f"FY{year.year}: {year_flag}")
         if (
             current_shares
             and years[-1].shares
@@ -314,7 +317,7 @@ class ResearchRepository:
         auto_peers: Iterable[Company] | None = None,
     ) -> tuple[CompanyHistory, list[CompanyHistory], list[str]]:
         target_company = (
-            target_key if isinstance(target_key, Company) else COMPANIES[target_key]
+            target_key if isinstance(target_key, Company) else get_company(target_key)
         )
         target = self.load_company(target_company)
         if auto_peers or target_company.key not in COMPANIES:
@@ -330,14 +333,20 @@ class ResearchRepository:
                     "同行比较的统计意义有限。"
                 )
             if explicit_peers:
-                peer_companies = [COMPANIES[key] for key in explicit_peers]
+                peer_companies = [get_company(key) for key in explicit_peers]
                 selection_notes.append("用户显式指定同行，覆盖动态同行。")
         else:
             peer_companies, selection_notes = self.select_peers(
                 target_company, explicit_peers
             )
+        from .identity import issuer_key
         peers: list[CompanyHistory] = []
+        seen_issuers = {issuer_key(target_company)}
         for company in peer_companies:
+            identity = issuer_key(company)
+            if identity in seen_issuers:
+                continue
+            seen_issuers.add(identity)
             try:
                 peers.append(self.load_company(company))
             except Exception as exc:  # noqa: BLE001 - a missing peer must not kill report
@@ -354,6 +363,12 @@ class ResearchRepository:
     # ------------------------------------------------------------------
     def dual_listing_snapshot(self, company: Company) -> dict[str, object] | None:
         info = DUAL_LISTINGS.get(company.key)
+        if not info and company.dual_listing:
+            from .identity import known_company
+            alternate = known_company(company.dual_listing)
+            if alternate:
+                info = {"key": alternate.key, "name": alternate.name,
+                        "yahoo": alternate.yahoo, "price_currency": alternate.price_currency}
         if not info:
             return None
         chart = self.yahoo.chart(info["yahoo"], range_="10y")
@@ -372,6 +387,7 @@ class ResearchRepository:
             "price_currency": info["price_currency"],
             "price_fin": price_fin,
             "fx": fx,
-            "a_share_premium": premium,
+            "selected_listing_premium": premium,
+            "a_share_premium": premium if company.market == "A" else (1 / (1 + premium) - 1 if premium is not None else None),
             "date": chart.current_date.isoformat(),
         }

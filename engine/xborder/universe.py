@@ -306,9 +306,11 @@ DUAL_LISTINGS: dict[str, dict[str, str]] = {
 
 
 def get_company(key: str) -> Company:
-    if key not in COMPANIES:
-        raise KeyError(f"company not in universe: {key}")
-    return COMPANIES[key]
+    from .identity import known_company
+    company = known_company(key)
+    if company is None:
+        raise KeyError(f"company identity not in registry: {key}")
+    return company
 
 
 def candidates_for(target: Company) -> list[Company]:

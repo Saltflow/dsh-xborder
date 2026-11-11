@@ -1,0 +1,399 @@
+"""Sector-aware operating KPI panels.
+
+Tier 1 is intentionally cheap: gross margin is taken from the same seven-year
+fundamental history already used by the valuation, and is never inferred from a
+single report.  Tier 2 is a small auditable layer: bank ratios come from the
+Eastmoney F10 main-indicator table; coal/oil/insurance/nuclear values come from
+explicitly sourced annual-report or transaction data.  Missing values stay
+missing and are shown as partial coverage.
+"""
+
+from __future__ import annotations
+
+import statistics
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from .config import PROJECT_ROOT
+from .models import Company, CompanyHistory
+
+INDUSTRY_DATA = PROJECT_ROOT / "data" / "industry_kpis.yaml"
+
+PROFILE_LABELS = {
+    "coal": "煤炭",
+    "oil_gas": "油气",
+    "coal_power": "煤电",
+    "renewables": "风光",
+    "nuclear_platform": "核电平台",
+    "nuclear": "核电运营",
+    "bank": "银行",
+    "insurance": "保险",
+    "shipping": "航运",
+    "telecom": "电信",
+    "internet": "互联网",
+    "gaming": "游戏",
+    "otc": "OTC",
+    "external_medicine": "外用药",
+    "baijiu": "白酒/饮料",
+    "appliances": "家电",
+    "generic": "通用",
+}
+
+BANK_FIELDS = (
+    ("net_interest_margin", "净息差", "NET_INTEREST_MARGIN"),
+    ("npl_ratio", "不良率", "NONPERLOAN"),
+    ("provision_ratio", "拨贷比", "LOAN_PROVISION_RATIO"),
+    ("core_tier1", "核心一级资本充足率", "FIRST_ADEQUACY_RATIO"),
+    ("roe", "加权ROE", "ROEJQ"),
+)
+
+MAX_YEARS = 7
+
+
+def _normalize_key(key: str) -> str:
+    text = str(key or "").upper()
+    if text.endswith(".HK"):
+        code = text[:-3].zfill(5)
+        return f"{code}.HK"
+    return text
+
+
+def profile_for(company: Company) -> str:
+    from .business import profile_from_company
+    return profile_from_company(company)
+
+
+def _number(value: Any) -> float | None:
+    try:
+        if value is None or value == "":
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _stats(points: list[dict[str, Any]]) -> dict[str, Any]:
+    values = [point["value"] for point in points if point.get("value") is not None]
+    if not values:
+        return {
+            "latest": None,
+            "median": None,
+            "trimmed_mean": None,
+            "coverage": f"0/{len(points)}",
+            "status": "missing",
+        }
+    ordered = sorted(values)
+    trimmed = ordered
+    if len(ordered) >= 5:
+        trimmed = ordered[1:-1]
+    return {
+        "latest": points[-1]["value"] if points[-1].get("value") is not None else None,
+        "median": statistics.median(values),
+        "trimmed_mean": statistics.fmean(trimmed),
+        "coverage": f"{len(values)}/{len(points)}",
+        "status": "ok" if len(values) == len(points) else "partial",
+    }
+
+
+def _gross_margin_series(history: CompanyHistory) -> list[dict[str, Any]]:
+    points: list[dict[str, Any]] = []
+    for year in history.years:
+        value = year.gross_margin
+        if value is not None and value > -1:
+            points.append(
+                {
+                    "period": f"FY{year.year}",
+                    "year": year.year,
+                    "value": value,
+                    "source": year.sources.get("gross_margin", "financial statements"),
+                }
+            )
+    return points
+
+
+def _peer_median(peers: list[CompanyHistory], section: str = "gross_margin") -> list[dict[str, Any]]:
+    by_year: dict[int, list[float]] = {}
+    for peer in peers:
+        if peer.company.is_financial:
+            continue
+        for point in _gross_margin_series(peer):
+            by_year.setdefault(point["year"], []).append(point["value"])
+    return [
+        {
+            "period": f"FY{year}",
+            "year": year,
+            "value": statistics.median(values),
+        }
+        for year, values in sorted(by_year.items())
+        if values
+    ]
+
+
+def gross_margin_panel(
+    target: CompanyHistory, peers: list[CompanyHistory]
+) -> dict[str, Any]:
+    if target.company.is_financial:
+        return {
+            "key": "gross_margin",
+            "label": "毛利率",
+            "unit": "%",
+            "points": [],
+            "peer_median": [],
+            "latest": None,
+            "median": None,
+            "trimmed_mean": None,
+            "coverage": "0/0",
+            "status": "not_applicable",
+            "reason": "金融企业没有可比的销售毛利率，使用 Tier2 行业指标。",
+        }
+    points = _gross_margin_series(target)[-MAX_YEARS:]
+    stats = _stats(points)
+    return {
+        "key": "gross_margin",
+        "label": "毛利率",
+        "unit": "%",
+        "points": points,
+        "peer_median": _peer_median(peers),
+        **stats,
+        "source": "financial statements / Eastmoney F10 gross margin",
+        "note": "毛利率是 Tier1 代理变量；不能替代桶油成本、吨煤成本或 COR。",
+    }
+
+
+def _annual_bank_rows(provider: Any, company: Company) -> list[dict[str, Any]]:
+    from .providers.eastmoney import A_MAIN
+
+    secucode = company.eastmoney or company.key
+    if secucode.endswith(".SS"):
+        secucode = f"{secucode[:-3]}.SH"
+    rows = provider._a_report(A_MAIN, secucode)
+    annual = [
+        row
+        for row in rows
+        if str(row.get("REPORT_DATE", ""))[5:10] == "12-31"
+    ]
+    annual.sort(key=lambda row: str(row.get("REPORT_DATE", "")))
+    return annual[-MAX_YEARS:]
+
+
+def bank_panel(provider: Any, company: Company) -> dict[str, Any]:
+    try:
+        rows = _annual_bank_rows(provider, company)
+    except Exception as error:  # provider/cache/network failures stay explicit
+        return {
+            "key": "bank",
+            "label": "银行",
+            "status": "unavailable",
+            "reason": f"F10 主要指标不可用：{error}",
+            "metrics": [],
+        }
+    metrics: list[dict[str, Any]] = []
+    for key, label, field in BANK_FIELDS:
+        points = []
+        for row in rows:
+            value = _number(row.get(field))
+            if value is None:
+                continue
+            # F10 ratio fields are percentage points; panels store fractions.
+            value = value / 100.0
+            points.append(
+                {
+                    "period": f"FY{str(row.get('REPORT_DATE', ''))[:4]}",
+                    "year": int(str(row.get("REPORT_DATE", ""))[:4]),
+                    "value": value,
+                }
+            )
+        stats = _stats(points)
+        metrics.append(
+            {
+                "key": key,
+                "label": label,
+                "unit": "%",
+                "points": points,
+                **stats,
+                "source": "Eastmoney F10 RPT_F10_FINANCE_MAINFINADATA",
+            }
+        )
+    return {
+        "key": "bank",
+        "label": "银行",
+        "status": "ok" if metrics else "missing",
+        "metrics": metrics,
+        "notes": [
+            "净息差、不良率、拨贷比、核心一级资本充足率、ROE 为 F10 主要指标口径。",
+            "信用成本没有直接字段，本次不臆造；如需使用，应从利润表/贷款平均余额推导。",
+        ],
+    }
+
+
+@lru_cache(maxsize=1)
+def _curated_data() -> dict[str, Any]:
+    if not INDUSTRY_DATA.exists():
+        return {}
+    with open(INDUSTRY_DATA, encoding="utf-8") as handle:
+        return yaml.safe_load(handle) or {}
+
+
+def _curated_company(company: Company) -> dict[str, Any]:
+    data = _curated_data().get("companies", {}) or {}
+    key = _normalize_key(company.key)
+    for candidate_key, value in data.items():
+        if _normalize_key(candidate_key) == key:
+            return value
+    return {}
+
+
+def _metrics_from_curated(
+    entry: dict[str, Any], status_fallback: str = "partial"
+) -> list[dict[str, Any]]:
+    metrics: list[dict[str, Any]] = []
+    for key, raw in (entry.get("metrics") or {}).items():
+        points = []
+        for point in raw.get("points") or []:
+            value = _number(point.get("value"))
+            if value is None:
+                continue
+            if raw.get("unit") == "%" and abs(value) > 1:
+                value = value / 100.0
+            points.append(
+                {
+                    "period": str(point.get("period") or ""),
+                    "value": value,
+                    "source": point.get("source"),
+                }
+            )
+        stats = _stats(points)
+        stats["coverage"] = f"{len(points)}/{MAX_YEARS}"
+        if len(points) < MAX_YEARS:
+            stats["status"] = "partial"
+        elif stats["status"] == "ok":
+            stats["status"] = status_fallback
+        metrics.append(
+            {
+                "key": key,
+                "label": raw.get("label") or key,
+                "unit": raw.get("unit") or "",
+                "points": points,
+                **stats,
+                "source": points[0]["source"] if points and points[0].get("source") else None,
+            }
+        )
+    return metrics
+
+
+def _nuclear_panel(company: Company) -> dict[str, Any]:
+    entry = _curated_company(company)
+    anchors = []
+    for key, raw in (entry.get("anchors") or {}).items():
+        value = _number(raw.get("value"))
+        if value is None:
+            continue
+        anchors.append(
+            {
+                "key": key,
+                "label": raw.get("label") or key,
+                "unit": raw.get("unit") or "",
+                "value": value,
+                "source": raw.get("source"),
+            }
+        )
+    projects = []
+    for raw in entry.get("projects") or []:
+        capacity = _number(raw.get("capacity_mw"))
+        utilization = _number(raw.get("utilization_hours"))
+        projects.append(
+            {
+                "id": raw.get("id"),
+                "project": raw.get("project"),
+                "unit": raw.get("unit"),
+                "owner": raw.get("owner"),
+                "ownership_pct": _number(raw.get("ownership_pct")),
+                "capacity_mw": capacity,
+                "status": raw.get("status"),
+                "commercial_date": raw.get("commercial_date"),
+                "tariff_cny_kwh": _number(raw.get("tariff_cny_kwh")),
+                "tariff_basis": raw.get("tariff_basis"),
+                "utilization_hours": utilization,
+                "utilization_year": raw.get("utilization_year"),
+                "load_factor": (
+                    utilization / 8760.0
+                    if utilization is not None and utilization > 0
+                    else None
+                ),
+                "source": raw.get("source"),
+            }
+        )
+    return {
+        "key": "nuclear_platform",
+        "label": "核电平台",
+        "status": entry.get("status") or "pre_listing",
+        "mode": "pre_listing",
+        "anchors": anchors,
+        "projects": projects,
+        "transaction": entry.get("transaction") or {},
+        "metrics": [],
+        "notes": entry.get("notes") or [],
+    }
+
+
+def _curated_panel(company: Company, profile: str) -> dict[str, Any]:
+    entry = _curated_company(company)
+    if not entry:
+        return {
+            "key": profile,
+            "label": PROFILE_LABELS.get(profile, profile),
+            "status": "source_pending",
+            "metrics": [],
+            "notes": ["该行业的 7 年关键 KPI 尚未完成结构化回填。"],
+        }
+    return {
+        "key": profile,
+        "label": entry.get("label") or PROFILE_LABELS.get(profile, profile),
+        "status": entry.get("status") or "partial",
+        "metrics": _metrics_from_curated(entry, entry.get("status") or "partial"),
+        "projects": entry.get("projects") or [],
+        "units": entry.get("units") or [],
+        "transaction": entry.get("transaction") or {},
+        "notes": entry.get("notes") or [],
+    }
+
+
+def build_industry_panel(
+    target: CompanyHistory,
+    peers: list[CompanyHistory],
+    provider: Any | None = None,
+) -> dict[str, Any]:
+    """Build one report's Tier1 + Tier2 panel without changing valuation."""
+    profile = profile_for(target.company)
+    tier1 = gross_margin_panel(target, peers)
+    notes: list[str] = []
+    if profile == "nuclear_platform":
+        tier1 = {
+            "key": "gross_margin",
+            "label": "毛利率",
+            "unit": "%",
+            "points": [],
+            "peer_median": [],
+            "status": "not_comparable",
+            "coverage": "0/0",
+            "reason": "000958 是交易/上市前口径，旧上市公司毛利序列不适用于核电资产。",
+        }
+        tier2 = _nuclear_panel(target.company)
+        notes.append("核电采用上市前评估值/交易桥接，不把旧东方能源历史当作核电历史。")
+    elif profile == "bank" and provider is not None:
+        tier2 = bank_panel(provider, target.company)
+    else:
+        tier2 = _curated_panel(target.company, profile)
+    if not tier2.get("metrics") and not tier2.get("anchors"):
+        notes.append("Tier2 指标未形成可用序列；报告只展示 Tier1 与缺失标记。")
+    return {
+        "profile": profile,
+        "profile_label": PROFILE_LABELS.get(profile, profile),
+        "tier1": tier1,
+        "tier2": tier2,
+        "notes": notes,
+        "coverage": tier1.get("coverage"),
+    }

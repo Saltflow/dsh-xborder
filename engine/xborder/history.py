@@ -104,13 +104,23 @@ def central_price_series(history: CompanyHistory) -> list[dict[str, Any]]:
         if multiple is not None and multiple > 0:
             multiples.append(multiple)
         rolling = rolling_median(multiples, 5)
+        central_price_fin = (
+            rolling * per_share if rolling and per_share else None
+        )
+        central_price_quote = (
+            central_price_fin / point.fx
+            if central_price_fin is not None and point.fx
+            else None
+        )
         rows.append(
             {
                 "year": year.year,
                 "price": point.price,
                 "multiple": multiple,
                 "rolling_multiple": rolling,
-                "central_price": rolling * per_share if rolling and per_share else None,
+                "central_price": central_price_quote,
+                "central_price_fin": central_price_fin,
+                "central_price_quote": central_price_quote,
                 "label": multiple_label,
             }
         )
@@ -131,6 +141,28 @@ def tsr_components(history: CompanyHistory) -> dict[str, float | None]:
         "multiple": multiple,
         "total": summary.get("tsr"),
     }
+
+
+def indexed_trajectory(history: CompanyHistory, field: str = "revenue") -> list[dict[str, Any]]:
+    """Index a per-share/revenue series to 100 at the first valid year."""
+
+    rows: list[dict[str, Any]] = []
+    base: float | None = None
+    for year in history.years:
+        value = getattr(year, field)
+        if value is None or value <= 0:
+            rows.append({"year": year.year, "value": value, "index": None})
+            continue
+        if base is None:
+            base = float(value)
+        rows.append(
+            {
+                "year": year.year,
+                "value": float(value),
+                "index": float(value) / base * 100.0,
+            }
+        )
+    return rows
 
 
 def peer_metrics(history: CompanyHistory) -> dict[str, Any]:
@@ -168,6 +200,12 @@ def peer_metrics(history: CompanyHistory) -> dict[str, Any]:
         "market_cap": history.market_cap_fin,
         "latest_eps": latest.eps,
         "latest_bvps": latest.bvps,
+        "current_eps": ttm_eps if ttm_eps is not None else latest.eps,
+        "basis": "ttm_net_income" if ttm_eps is not None else "annual_eps",
+        "as_of": history.current_price_date.isoformat(),
+        "current_price": history.current_price,
+        "current_price_fin": history.current_price_fin,
+        "price_currency": history.company.price_currency,
     }
 
 

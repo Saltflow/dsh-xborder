@@ -15,6 +15,7 @@ events:
     shares_issued: 0
     acquired_revenue: null
     acquired_net_income: null
+    currency: CNY
     consolidation_months: 1
     one_off_gain: null
     source_url: https://finance.sina.cn/2026-03-20/detail-inhrqimp7125199.d.html?vt=4
@@ -35,6 +36,7 @@ events:
     shares_issued: 0
     acquired_revenue: null
     acquired_net_income: null
+    currency: CNY
     consolidation_months: null
     one_off_gain: null
     source_url: https://finance.sina.cn/2026-03-20/detail-inhrqimp7125199.d.html?vt=4

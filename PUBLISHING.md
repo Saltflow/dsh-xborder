@@ -11,11 +11,11 @@ npm pack --dry-run
 npm run pack
 ```
 
-产物：`dist/dsh-xborder-1.2.0.tgz`。
+产物：`dist/dsh-xborder-1.3.0.tgz`。
 
 这个 tarball 内含：
 
-- `index.js`（Host）
+- `index.js`、`research.js`（Host、报告证据研究）
 - `client.js`（Client + 5–6 张 SVG 图）
 - `engine/`（Python 研究引擎，含自动 A/H 识别）
 - locale、icon、README、PUBLISHING
@@ -23,7 +23,7 @@ npm run pack
 安装：
 
 ```bash
-plugin_manager install_bundle /absolute/path/to/dsh-xborder-1.2.0.tgz
+plugin_manager install_bundle /absolute/path/to/dsh-xborder-1.3.0.tgz
 ```
 
 首次运行前安装 Python 依赖：

@@ -9,10 +9,10 @@ def test_resolve_a_share_forms():
     assert resolve_company_key("600036.SS") == "600036.SS"
 
 
-def test_resolve_dual_listing_to_primary():
-    assert resolve_company_key("01088.HK") == "601088.SS"
-    assert resolve_company_key("1088.HK") == "601088.SS"
-    assert resolve_company_key("03968.HK") == "600036.SS"
+def test_resolve_dual_listing_preserves_selected_security():
+    assert resolve_company_key("01088.HK") == "1088.HK"
+    assert resolve_company_key("1088.HK") == "1088.HK"
+    assert resolve_company_key("03968.HK") == "3968.HK"
 
 
 def test_resolve_sg_and_jp():
