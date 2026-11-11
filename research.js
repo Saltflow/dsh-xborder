@@ -47,13 +47,21 @@ function jsonAnswer(text) {
 
 export async function collectResearch(ctx, settings, symbol, outerSignal, runner = pythonJson) {
   const controller = new AbortController()
-  const abort = () => controller.abort()
+  let interruption
+  const abort = () => {
+    interruption ??= 'aborted'
+    controller.abort()
+  }
   outerSignal?.addEventListener('abort', abort, { once: true })
   if (outerSignal?.aborted) abort()
-  const timer = setTimeout(abort, settings.timeoutMs)
+  const timer = setTimeout(() => {
+    interruption ??= 'research-timeout'
+    controller.abort()
+  }, settings.timeoutMs)
   const signal = controller.signal
   const diagnostic = {symbol, sources:[], attempts:[]}
   try {
+    signal.throwIfAborted()
     const web = ctx.get('web'), llm = ctx.get('llm')
     if (!web?.search || !web?.fetch || !llm?.prepareCall) {
       throw new Error('DSH web.search/fetch or llm.prepareCall unavailable; configure the framework services before research')
@@ -243,12 +251,18 @@ export async function collectResearch(ctx, settings, symbol, outerSignal, runner
     }
     if (market?.financial_currency && extracted.financial_currency && market.financial_currency !== extracted.financial_currency) extracted.gaps = [...(extracted.gaps || []), 'Market FX reporting currency differs from report currency; explicit FX bridge required.']
     if (!market) extracted.gaps = [...(extracted.gaps || []), 'Selected security market quote or FX is unavailable; no valuation can be generated.']
+    signal.throwIfAborted()
     return { ...extracted, schema_version: 1, identity: { ...identity, evidence_ids: extracted.identity?.evidence_ids || [] },
       as_of: asOf, sources: accepted,
       retrieval_failures: failures, extraction: { provider: route.provider, model: route.model, usage: usage || null, raw_response: answer, attempts } }
   } catch (error) {
-    error.researchAttempt = diagnostic
-    throw error
+    const failure = interruption
+      ? Object.assign(new Error(interruption === 'research-timeout'
+        ? `研究超过本次调用的 ${settings.timeoutMs / 1000} 秒上限，已停止；未生成估值。`
+        : '本次研究已取消；未生成估值。', {cause:error}), {code:interruption})
+      : error
+    failure.researchAttempt = diagnostic
+    throw failure
   } finally { clearTimeout(timer); outerSignal?.removeEventListener('abort', abort) }
 }
 

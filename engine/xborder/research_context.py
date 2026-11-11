@@ -117,6 +117,12 @@ def validate_context(raw, symbol=None):
     for item in ctx.get("evidence", []):
         eid = item.get("id")
         src = sources.get(item.get("source_id"))
+        if not src:
+            raise ResearchGap(
+                "missing_evidence_source",
+                f"{eid}: source {item.get('source_id')} is absent or excluded; "
+                "an unaccepted source cannot support research evidence",
+            )
         quote = item.get("quote", "")
         matched = (
             source_span(src["text"], quote)

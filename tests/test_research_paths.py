@@ -16,6 +16,14 @@ from xborder.universe import COMPANIES
 from tests.research_fixtures import context
 
 
+def test_excluded_source_is_not_misreported_as_a_quote_mismatch():
+    c = context()
+    c["evidence"][0]["source_id"] = "excluded-mirror"
+    with pytest.raises(ResearchGap, match="excluded-mirror is absent or excluded") as exc:
+        validate_context(c)
+    assert exc.value.code == "missing_evidence_source"
+
+
 @pytest.mark.parametrize("profile", MODEL_INPUTS)
 def test_each_business_runs_and_reconciles(profile):
     result = run_context(context(profile))

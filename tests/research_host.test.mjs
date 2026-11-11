@@ -74,6 +74,36 @@ test('missing framework capability fails explicitly', async () => {
   await assert.rejects(collectResearch({get:()=>undefined},{timeoutMs:100},'TEST'),/unavailable/)
 })
 
+test('deadline and caller cancellation have distinct errors and retain diagnostics', async () => {
+  const h = harness()
+  const waitingRunner = (_settings, _args, signal) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), {once:true})
+  })
+  await assert.rejects(collectResearch(h.ctx,{timeoutMs:10},'TEST',undefined,waitingRunner), error => {
+    assert.equal(error.code,'research-timeout')
+    assert.match(error.message,/超过本次调用/)
+    assert.equal(error.researchAttempt.symbol,'TEST')
+    return true
+  })
+  const controller = new AbortController()
+  const pending = collectResearch(h.ctx,{timeoutMs:1000},'TEST',controller.signal,waitingRunner)
+  controller.abort()
+  await assert.rejects(pending, error => {
+    assert.equal(error.code,'aborted')
+    assert.match(error.message,/已取消/)
+    assert.equal(error.researchAttempt.symbol,'TEST')
+    return true
+  })
+})
+
+test('already cancelled requests never start Python or model work', async () => {
+  const controller = new AbortController()
+  controller.abort()
+  let calls = 0
+  await assert.rejects(collectResearch(harness().ctx,{timeoutMs:1000},'TEST',controller.signal,async()=>{calls++}), error => error.code==='aborted')
+  assert.equal(calls,0)
+})
+
 test('failed quote is a gap and never an invented current price', async () => {
   const h=harness({marketFailure:true})
   const result=await collectResearch(h.ctx,{timeoutMs:10000},'TEST',undefined,h.runner)

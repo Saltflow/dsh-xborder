@@ -602,7 +602,7 @@ async function runResearch(ctx, settings, symbol, refresh = false, signal = null
         writeFileSync(diagnosticPath, JSON.stringify(error.researchAttempt), 'utf8')
       } catch { /* Preserve the original failure even if diagnostics cannot be saved. */ }
     }
-    return { ok: false, error: signal?.aborted ? 'aborted' : 'research-evidence-failed', message: String(error.message || error), diagnosticPath }
+    return { ok: false, error: error.code || (signal?.aborted ? 'aborted' : 'research-evidence-failed'), message: String(error.message || error), diagnosticPath }
   }
   if (signal?.aborted) return { ok: false, error: 'aborted', message: '请求已取消' }
   return new Promise((resolvePromise) => {
@@ -1069,7 +1069,7 @@ export function apply(ctx, config) {
               )
               sendJson(
                 response,
-                result.error === 'engine-missing' ? 503 : 500,
+                result.error === 'engine-missing' ? 503 : result.error === 'research-timeout' ? 504 : 500,
                 result,
               )
               return
