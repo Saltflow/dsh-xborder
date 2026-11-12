@@ -40,10 +40,17 @@ class Company:
     stockanalysis: str | None = None
     dual_listing: str | None = None
     scale_hint_usd_bn: float | None = None
+    # "equity" for operating companies, "etf" for exchange-traded funds.  ETFs
+    # deliberately do not use the company driver/statement models.
+    instrument_type: str = "equity"
 
     @property
     def is_financial(self) -> bool:
         return self.sector == "financial"
+
+    @property
+    def is_etf(self) -> bool:
+        return self.instrument_type == "etf"
 
 
 @dataclass
@@ -387,6 +394,7 @@ class ReportBundle:
     industry: dict[str, object] = field(default_factory=dict)
     driver_model: dict[str, object] = field(default_factory=dict)
     cross_check: dict[str, object] = field(default_factory=dict)
+    etf_metrics: dict[str, object] = field(default_factory=dict)
     valuation_basis: str = "model"
 
 

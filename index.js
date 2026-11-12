@@ -550,6 +550,7 @@ function summarize(bundle) {
       : null,
     crossCheck: bundle?.cross_check ?? null,
     valuationBasis: bundle?.valuation_basis ?? 'model',
+    etf: bundle?.etf_metrics ?? null,
     events: bundle?.events ?? {},
     trajectories: bundle?.trajectories ?? null,
     cache: {

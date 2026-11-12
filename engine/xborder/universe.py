@@ -15,7 +15,34 @@ SECTOR_LABELS = {
     "financial": "金融（银行）",
     "consumer": "消费（白酒 / 啤酒 / 品牌饮料）",
     "generic": "通用经营模型（自动识别行业）",
+    "fund": "ETF / 指数基金",
 }
+
+# Mainland exchange-traded funds: SSE 51/52/56/58 and SZSE 159xxx.  LOF
+# 16/18 and REIT 50/508 prefixes are deliberately excluded: they are not ETFs.
+ETF_CODE_PREFIXES = ("51", "52", "56", "58", "15")
+
+
+def normalize_etf_code(raw: str) -> str | None:
+    """Return the six-digit ETF code, or ``None`` for a non-ETF input."""
+
+    digits = str(raw).strip().upper().split(".")[0]
+    if len(digits) != 6 or not digits.isdigit():
+        return None
+    return digits if digits.startswith(ETF_CODE_PREFIXES) else None
+
+
+def is_a_share_etf_code(raw: str) -> bool:
+    return normalize_etf_code(raw) is not None
+
+
+def etf_listing_key(raw: str) -> str:
+    """Canonical ``510880.SS`` / ``159915.SZ`` key for an ETF code."""
+
+    digits = normalize_etf_code(raw)
+    if digits is None:
+        raise ValueError(f"not an A-share ETF code: {raw}")
+    return f"{digits}{'.SS' if digits.startswith('5') else '.SZ'}"
 
 COMPANIES: dict[str, Company] = {
     # ------------------------------------------------------------------

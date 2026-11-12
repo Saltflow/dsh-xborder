@@ -207,13 +207,22 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         "events": bundle.events,
         "diagnostics": bundle.diagnostics,
         "cache_manifest": bundle.cache_manifest,
-        "target_metrics": peer_metrics(bundle.target),
-        "peer_metrics": [peer_metrics(peer) for peer in bundle.peers],
-        "central": _central_payload(bundle.target),
-        "trajectories": _trajectory_payload(bundle),
+        "target_metrics": (
+            {} if bundle.target.company.is_etf else peer_metrics(bundle.target)
+        ),
+        "peer_metrics": (
+            []
+            if bundle.target.company.is_etf
+            else [peer_metrics(peer) for peer in bundle.peers]
+        ),
+        "central": None if bundle.target.company.is_etf else _central_payload(bundle.target),
+        "trajectories": (
+            None if bundle.target.company.is_etf else _trajectory_payload(bundle)
+        ),
         "industry": bundle.industry,
         "driver_model": _driver_payload(bundle.driver_model),
         "cross_check": bundle.cross_check,
+        "etf_metrics": bundle.etf_metrics,
         "valuation_basis": bundle.valuation_basis,
     }
 
@@ -228,7 +237,6 @@ def cmd_report(args: argparse.Namespace) -> int:
         offline=args.offline,
         force_refresh=args.refresh,
         verbose=args.verbose,
-        cross_check=getattr(args, "cross_check", False),
         report_dir=Path(args.out).parent if args.out else None,
     )
     _configure_logging(args.verbose)
@@ -411,11 +419,6 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--buy-hurdle", type=float, default=0.07)
     report.add_argument("--sell-hurdle", type=float, default=0.05)
     report.add_argument("--sensitivity-hurdle", type=float, default=0.09)
-    report.add_argument(
-        "--cross-check",
-        action="store_true",
-        help="diagnostic only: also run the generic model for a cross-check",
-    )
     report.add_argument("--offline", action="store_true")
     report.add_argument("--refresh", action="store_true")
     report.add_argument("--verbose", action="store_true")

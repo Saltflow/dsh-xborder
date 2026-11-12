@@ -164,10 +164,7 @@ def test_default_report_does_not_show_second_generic_model(monkeypatch) -> None:
     markdown = render_report(default)
     assert "基准情景七年预测" not in markdown
     assert "generic 7% 买入价" not in markdown
-
-    diagnostic = build_bundle(hist.company, Settings(offline=True, cross_check=True))
-    diagnostic_markdown = render_report(diagnostic)
-    assert "基准情景七年预测" in diagnostic_markdown
+    assert default.cross_check == {}
 
 
 def test_cross_scenario_failure_is_isolated(monkeypatch) -> None:

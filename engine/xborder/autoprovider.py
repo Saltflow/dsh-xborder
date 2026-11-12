@@ -17,6 +17,8 @@ from .cache import Cache, DataUnavailable
 from .config import Settings
 from .identity import known_company
 from .models import Company
+from .providers.etf import EtfProvider
+from .universe import etf_listing_key, is_a_share_etf_code
 
 logger = logging.getLogger(__name__)
 
@@ -514,9 +516,56 @@ class AutoProvisioner:
         return company, peers
 
     def provision(self, raw: str) -> tuple[Company, list[Company]]:
+        if is_a_share_etf_code(raw):
+            return self._provision_etf(raw)
         if _is_hk_input(raw):
             return self._provision_hk(raw)
         return self._provision_a(raw)
+
+    def _provision_etf(self, raw: str) -> tuple[Company, list[Company]]:
+        key = etf_listing_key(raw)
+        code = key.split(".")[0]
+        exchange = "SSE" if key.endswith(".SS") else "SZSE"
+        try:
+            profile = EtfProvider(self.cache).fund_profile(code)
+        except DataUnavailable as exc:
+            raise ValueError(
+                f"{code} 未获取到 ETF 基金资料；请检查代码或稍后重试。"
+            ) from exc
+        name = str(profile.get("SHORTNAME") or profile.get("FCODE") or code)
+        fund_type = str(profile.get("FTYPE") or "")
+        index_code = str(profile.get("INDEXCODE") or "").strip()
+        index_name = str(
+            profile.get("INDEXNAME")
+            or profile.get("TRACKINDEXNAME")
+            or profile.get("BENCH")
+            or ""
+        ).strip()
+        if "ETF" not in name.upper() and "指数" not in fund_type:
+            raise ValueError(f"{code} 不是 ETF/指数基金（{name}，{fund_type}）")
+        if not index_code and not index_name:
+            raise ValueError(f"{code} 未披露跟踪指数，无法做成分股聚合估值")
+        company = Company(
+            key=key,
+            name=name,
+            name_en=name,
+            market="A",
+            exchange=exchange,
+            sector="fund",
+            subsector="index_etf",
+            financial_currency="CNY",
+            price_currency="CNY",
+            fiscal_year_end="12-31",
+            yahoo=key,
+            eastmoney=f"{code}.{'SH' if exchange == 'SSE' else 'SZ'}",
+            description=(
+                f"ETF，跟踪 {index_name or index_code}（{index_code}）；"
+                "估值按指数成分股 PE/PB 聚合，不使用企业财务模型（自动识别）"
+            ),
+            business_tags=("etf", index_name or index_code),
+            instrument_type="etf",
+        )
+        return company, []
 
     def _provision_a(self, raw: str) -> tuple[Company, list[Company]]:
         code, secucode, exchange = _normalize_a_share(raw)

@@ -203,6 +203,34 @@ class ResearchRepository:
                     return side
         return None
 
+    def _load_etf_history(self, company: Company) -> CompanyHistory:
+        """ETF histories carry prices only; index PE/PB come from EtfProvider."""
+
+        chart = self.yahoo.chart(company.yahoo, range_="10y")
+        history = CompanyHistory(
+            company=company,
+            years=[],
+            market={},
+            current_price=chart.current_price,
+            current_price_date=chart.current_date,
+            current_price_fin=chart.current_price,
+            fx_current=1.0,
+            current_shares=None,
+            source_notes={
+                "price": (
+                    f"Yahoo Finance chart: {chart.symbol}；ETF 行情仅用于价格，"
+                    "不进入企业财务模型"
+                ),
+                "valuation": "指数成分股 PE/PB 聚合；指数官方估值文件 + 成分股权重",
+            },
+            flags=[
+                "ETF：不适用企业财务/行业驱动模型；估值按跟踪指数成分股 PE/PB 聚合，"
+                "不是基金净值或企业价值"
+            ],
+        )
+        self._histories[company.key] = history
+        return history
+
     def _load_from_canonical_ah(
         self,
         company: Company,
@@ -284,6 +312,8 @@ class ResearchRepository:
     def load_company(self, company: Company) -> CompanyHistory:
         if company.key in self._histories:
             return self._histories[company.key]
+        if company.is_etf:
+            return self._load_etf_history(company)
 
         canonical_key = self._canonical_ah_key(company)
         if canonical_key is not None and canonical_key != company.key:
@@ -525,6 +555,12 @@ class ResearchRepository:
         from .industry import PROFILE_LABELS, profile_for
         from .universe import curated_profile_peers
 
+        if target.is_etf:
+            return [], [
+                "ETF 不做个股同行比较：其估值按跟踪指数成分股 PE/PB 聚合，"
+                "同行股池会把基金与单只股票混为一谈。"
+            ]
+
         def profile_of(company: Company) -> str | None:
             try:
                 return profile_for(company)
@@ -640,7 +676,7 @@ class ResearchRepository:
             except Exception as exc:  # noqa: BLE001 - a missing peer must not kill report
                 logger.warning("peer %s failed: %s", company.key, exc)
                 selection_notes.append(f"警告：{company.name} 数据加载失败（{exc}），已从同行表剔除。")
-        if len(peers) < 3:
+        if not target_company.is_etf and len(peers) < 3:
             selection_notes.append(
                 f"警告：仅成功加载 {len(peers)} 家同行，低于 3 家；跨市场比较的统计意义有限。"
             )

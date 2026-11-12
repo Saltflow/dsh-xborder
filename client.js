@@ -2890,6 +2890,56 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function EtfPanel({ summary }) {
+      const metrics = summary?.etf
+      if (summary?.valuationBasis !== 'etf_index' || !metrics) return null
+      const rows = [
+        ['跟踪指数', metrics.index_name || metrics.index_code || '—'],
+        ['指数代码', metrics.index_code || '—'],
+        ['指数 PE', metrics.pe == null ? '—' : Number(metrics.pe).toFixed(2)],
+        ['指数 PB', metrics.pb == null ? '—' : Number(metrics.pb).toFixed(2)],
+        [
+          '指数股息率',
+          metrics.dividend_yield == null
+            ? '—'
+            : `${(Number(metrics.dividend_yield) * 100).toFixed(2)}%`,
+        ],
+        [
+          '成分股 PE 覆盖率',
+          metrics.pe_coverage == null
+            ? '—'
+            : `${(Number(metrics.pe_coverage) * 100).toFixed(1)}%`,
+        ],
+        ['数据日期', metrics.as_of || '—'],
+      ]
+      return h(
+        'section',
+        { className: 'xb-section' },
+        h(
+          'div',
+          { className: 'xb-industry-head' },
+          h('strong', null, 'ETF 指数估值'),
+          h('span', null, '成分股 PE/PB 聚合，不是基金净值/企业价值'),
+        ),
+        h(
+          'table',
+          { className: 'xb-table xb-table-compact' },
+          h(
+            'tbody',
+            null,
+            rows.map(([label, value]) =>
+              h(
+                'tr',
+                { key: label },
+                h('th', null, label),
+                h('td', null, value),
+              ),
+            ),
+          ),
+        ),
+      )
+    }
+
     function DriverPanel({ summary, t }) {
       const model = summary?.driverModel
       if (!model) return null
@@ -3516,18 +3566,29 @@ window.__ModuleLoader__.load({
                         })
                       : null,
                     h(TsrWaterfall, { summary, t }),
-                    summary.driverModel?.status === 'ok' || valuationUnavailable
+                    summary.driverModel?.status === 'ok' ||
+                    valuationUnavailable ||
+                    summary.valuationBasis === 'etf_index'
                       ? null
                       : h(HeatmapChart, { summary, t }),
                   ),
                 ),
                 h(PeerComparison, { summary, t, marketFilter: peerMarket }),
-                h(IndustryPanel, { summary, t }),
-                h(DriverPanel, { summary, t }),
-                summary.driverModel?.status === 'ok' || valuationUnavailable
+                h(EtfPanel, { summary }),
+                summary.valuationBasis === 'etf_index'
+                  ? null
+                  : h(IndustryPanel, { summary, t }),
+                summary.valuationBasis === 'etf_index'
+                  ? null
+                  : h(DriverPanel, { summary, t }),
+                summary.driverModel?.status === 'ok' ||
+                valuationUnavailable ||
+                summary.valuationBasis === 'etf_index'
                   ? null
                   : h(ScenarioTable, { summary, t, language }),
-                summary.driverModel?.status === 'ok' || valuationUnavailable
+                summary.driverModel?.status === 'ok' ||
+                valuationUnavailable ||
+                summary.valuationBasis === 'etf_index'
                   ? null
                   : h(ParamsPanel, { summary, t }),
                 summary.peers?.length

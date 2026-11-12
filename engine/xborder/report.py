@@ -1702,7 +1702,136 @@ def _failure_reason(bundle: ReportBundle) -> str:
     return "关键行业经营数据不足"
 
 
+def _render_etf_report(bundle: ReportBundle) -> str:
+    company = bundle.target.company
+    metrics = bundle.etf_metrics or {}
+    base = (bundle.valuations or {}).get("base")
+    lines = [
+        f"# {company.name}（{company.key}）｜ETF 指数估值",
+        "",
+        "> 估值口径：跟踪指数成分股 PE/PB 聚合，不是基金净值，也不是企业自由现金流/终值 DCF。"
+        "hurdle 价仅衡量盈利收益率是否达标（PE ≤ 1/hurdle），不含盈利增长，不构成目标价。",
+        "",
+    ]
+    if base is None or bundle.valuation_basis != "etf_index":
+        reason = "；".join(bundle.model_failure) or "ETF 指数估值数据不可用"
+        lines.extend(
+            [
+                "## 0. 价格纪律",
+                "",
+                f"**未估值。** {reason}",
+                "",
+                "不输出买入价/卖出价，也不用企业财务模型或基金净值替代。",
+                "",
+            ]
+        )
+        lines.extend(_etf_sources_section(bundle))
+        return "\n".join(lines)
+
+    current = base.current_price
+    zone_text = {
+        "buy": "满足 7% hurdle（可买区）",
+        "hold": "仅满足 5% hurdle，不满足 7%（持有/等待区）",
+        "sell": "不满足 5% hurdle（高估/卖出区）",
+        "unknown": "—",
+    }.get(base.zone, "—")
+    lines.extend(
+        [
+            "## 0. 价格纪律",
+            "",
+            md_table(
+                ["项目", "数值"],
+                [
+                    ["当前价", _price(current, company.price_currency)],
+                    ["基准 7% 买入价", _price(base.buy_price_quote, company.price_currency)],
+                    ["基准 5% 卖出价", _price(base.sell_price_quote, company.price_currency)],
+                    [
+                        "9% 敏感性价",
+                        _price(base.sensitivity_price_quote, company.price_currency),
+                    ],
+                    ["判断", zone_text],
+                ],
+            ),
+            "",
+            "## 1. ETF 与跟踪指数",
+            "",
+            md_table(
+                ["项目", "数值"],
+                [
+                    ["基金代码", str(metrics.get("fund_code") or company.key.split(".")[0])],
+                    ["基金名称", str(metrics.get("fund_name") or company.name)],
+                    ["基金类型", str(metrics.get("fund_type") or "ETF")],
+                    ["跟踪指数", str(metrics.get("index_name") or "—")],
+                    ["指数代码", str(metrics.get("index_code") or "—")],
+                    ["数据日期", str(metrics.get("as_of") or "—")],
+                    ["指数 PE", f"{float(metrics.get('pe')):.2f}"],
+                    [
+                        "指数 PB",
+                        f"{float(metrics.get('pb')):.2f}"
+                        if metrics.get("pb")
+                        else "—（成分股 PB 覆盖率不足）",
+                    ],
+                    [
+                        "指数股息率",
+                        _pct(metrics.get("dividend_yield"))
+                        if metrics.get("dividend_yield") is not None
+                        else "—",
+                    ],
+                    [
+                        "成分股数量 / PE 覆盖率",
+                        f"{int(metrics.get('constituents') or 0)} / "
+                        f"{float(metrics.get('pe_coverage') or 0):.1%}",
+                    ],
+                    [
+                        "PB 覆盖率",
+                        f"{float(metrics.get('pb_coverage') or 0):.1%}",
+                    ],
+                ],
+            ),
+            "",
+            "## 2. Hurdle 价的计算",
+            "",
+            "指数盈利收益率 EY = 1 / 指数 PE；hurdle 价 = 当前价 × EY / hurdle。"
+            "该公式等价于要求买入时的指数盈利收益率不低于 hurdle；它不是 7 年现金流折现。",
+            "",
+            md_table(
+                ["Hurdle", "价格", "含义"],
+                [
+                    ["7%", _price(base.buy_price_quote, company.price_currency), "买入门槛"],
+                    ["5%", _price(base.sell_price_quote, company.price_currency), "卖出/高估门槛"],
+                    [
+                        "9%",
+                        _price(base.sensitivity_price_quote, company.price_currency),
+                        "更严格敏感性门槛",
+                    ],
+                ],
+            ),
+            "",
+            "## 3. 边界与风险",
+            "",
+        ]
+    )
+    lines.extend(f"- {risk}" for risk in bundle.risks)
+    lines.append("")
+    lines.extend(_etf_sources_section(bundle))
+    return "\n".join(lines)
+
+
+def _etf_sources_section(bundle: ReportBundle) -> list[str]:
+    lines = ["## 4. 数据来源与口径说明", ""]
+    for note in bundle.data_notes:
+        lines.append(f"- {note}")
+    lines.append("")
+    lines.append(
+        "ETF 不使用行业驱动/generic 企业模型，也不输出七年盈利预测、终值倍数或企业隐含增长。"
+    )
+    lines.append("")
+    return lines
+
+
 def render_report(bundle: ReportBundle) -> str:
+    if bundle.target.company.is_etf:
+        return _render_etf_report(bundle)
     company = bundle.target.company
     latest = bundle.target.latest
     unavailable = bundle.valuation_basis == "unavailable" or not bundle.valuations
@@ -2045,9 +2174,9 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append("## 4. 三情景假设：默认不生成 generic 对照")
         lines.append("")
         lines.append(
-            "默认报告只使用业务驱动模型（见 2.6）；generic 对照是诊断用途，"
-            "本次未运行，因此这里不展示第二套假设、七年预测或 generic 价格。"
-            "如需诊断，可用 `--cross-check` 重新生成。"
+            "默认报告只使用业务驱动模型（见 2.6）；企业 generic 对照已停用，"
+            "不再展示第二套假设、七年预测或 generic 价格。ETF 另行使用指数"
+            " PE/PB 聚合口径，不使用企业 generic 模型。"
         )
         lines.append("")
     else:

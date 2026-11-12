@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
-from typing import Any
 from urllib.parse import quote
 
 from ..cache import Cache, DataUnavailable

@@ -261,15 +261,8 @@ def test_pipeline_driver_bundle_keeps_one_chain(monkeypatch) -> None:
     assert bundle.heatmap["chain"] == "driver"
     assert bundle.heatmap["values"][3][3] == headline
     assert bundle.sensitivity[0]["price"] == headline
-    # Default report uses one model only: no generic cross-check price.
+    # Default report uses one model only: no generic cross-check prices.
     assert bundle.cross_check == {}
-    diagnostic = build_bundle(
-        history.company, Settings(offline=True, cross_check=True)
-    )
-    assert (
-        diagnostic.cross_check["driver_buy_quote"]
-        == diagnostic.valuations["base"].buy_price_quote
-    )
     markdown = render_report(bundle)
     assert "9.3 7% hurdle 敏感性矩阵" in markdown
     assert "业务驱动模型（与主估值同一链）" in markdown
