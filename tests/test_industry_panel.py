@@ -73,7 +73,7 @@ def make_history(
 
 
 def test_profile_routes_nuclear_and_bank():
-    assert profile_for(make_company("000958.SZ")) == "coal"
+    assert profile_for(make_company("000958.SZ")) == "nuclear_platform"
     assert (
         profile_for(
             make_company("600036.SS", sector="financial", subsector="银行")
@@ -82,9 +82,9 @@ def test_profile_routes_nuclear_and_bank():
     )
     assert (
         profile_for(
-            make_company("01339.HK", sector="financial", subsector="财产保险")
+            make_company("01339.HK", sector="financial", subsector="保险")
         )
-        == "insurance_pc"
+        == "insurance"
     )
 
 
@@ -151,7 +151,7 @@ def test_curated_tier2_series_cover_sector_metrics():
     assert coal_metrics["self_produced_price_cny_t"]["coverage"] == "4/7"
 
     insurer = make_history(
-        make_company("01339.HK", sector="financial", subsector="财产保险"),
+        make_company("01339.HK", sector="financial", subsector="保险"),
         [None] * 7,
     )
     insurer_panel = build_industry_panel(insurer, [], provider=None)
@@ -169,11 +169,24 @@ def test_curated_tier2_series_cover_sector_metrics():
     assert nuclear_metrics["average_tariff"]["coverage"] == "4/7"
 
 
-def test_unresolved_business_does_not_use_ticker_appraisal_model():
+def test_nuclear_panel_is_pre_listing_and_uses_appraisal_anchor():
     company = make_company("000958.SZ", sector="energy", subsector="新能源发电")
-    result = build_industry_panel(make_history(company, [0.2] * 7), [], provider=None)
-    assert result["profile"] == "unresolved"
-    assert not result["tier2"].get("anchors")
+    history = make_history(company, [0.2] * 7)
+    panel = build_industry_panel(history, [], provider=None)
+    assert panel["profile"] == "nuclear_platform"
+    assert panel["tier1"]["status"] == "not_comparable"
+    anchors = {item["key"]: item["value"] for item in panel["tier2"]["anchors"]}
+    assert anchors["appraisal_value_cny_bn"] == 55.394
+    assert anchors["issue_price_cny"] == 3.36
+    assert anchors["per_share_appraisal_cny"] == 3.19
+    projects = panel["tier2"]["projects"]
+    assert len(projects) == 4
+    assert projects[0]["capacity_mw"] == 1250
+    assert projects[0]["tariff_basis"] == "approved"
+    assert projects[2]["tariff_basis"] == "benchmark_assumed"
+    assert projects[0]["load_factor"] == pytest.approx(8301 / 8760)
+    assert panel["tier2"]["transaction"]["purchase_shares_bn"] == 11.99
+    assert panel["tier2"]["transaction"]["closing_date"] == "2026-01"
 
 
 def test_nuclear_operators_have_unit_tables():

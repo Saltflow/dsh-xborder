@@ -1,9 +1,9 @@
 {
   "name": "dsh-xborder",
-  "version": "1.3.0",
+  "version": "1.2.1",
   "private": true,
   "type": "module",
-  "description": "按最新披露的主营和重组资产进行七年经营路径与股东现金流研究。",
+  "description": "跨市场投研：输入公司代码，自动比较同行并计算 5%/7%/9% hurdle 买入价。",
   "icon": "./icon.svg",
   "exports": {
     ".": "./index.js",
@@ -14,8 +14,6 @@
   },
   "files": [
     "index.js",
-    "research.js",
-    "evidence.js",
     "client.js",
     "cordis.patch.yml",
     "locale/*.json",
@@ -38,9 +36,7 @@
   "bugs": "https://github.com/Saltflow/dsh-xborder/issues",
   "scripts": {
     "pack": "node -e \"require('node:fs').mkdirSync('dist', {recursive: true})\" && npm pack --pack-destination dist",
-    "pack:dry": "npm pack --dry-run",
-    "test": "node --test tests/research_host.test.mjs",
-    "test:python": "python -m pytest -q"
+    "pack:dry": "npm pack --dry-run"
   },
   "dsh": {
     "bundle": {

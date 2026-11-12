@@ -11,6 +11,7 @@ from typing import Iterable
 from .cache import Cache, DataUnavailable
 from .config import MANUAL_DIR, Settings
 from .models import Company, CompanyHistory, FiscalYear, MarketYear
+from .identity import known_company
 from .providers.eastmoney import EastmoneyProvider
 from .providers.manual import load_manual_csv
 from .providers.sec import SecProvider
@@ -280,7 +281,7 @@ class ResearchRepository:
         explicit: Iterable[str] | None = None,
     ) -> tuple[list[Company], list[str]]:
         if explicit:
-            companies = [COMPANIES[key] for key in explicit]
+            companies = [get_company(key) for key in explicit]
             notes = ["用户显式指定同行，跳过硬编码的自动筛选。"]
             return companies, notes
 
@@ -320,7 +321,7 @@ class ResearchRepository:
             target_key if isinstance(target_key, Company) else get_company(target_key)
         )
         target = self.load_company(target_company)
-        if auto_peers or target_company.key not in COMPANIES:
+        if auto_peers or known_company(target_company.key) is None:
             peer_companies = list(auto_peers or [])
             selection_notes = [
                 f"自动识别行业：{target_company.subsector}（{target_company.sector}）",
@@ -339,14 +340,8 @@ class ResearchRepository:
             peer_companies, selection_notes = self.select_peers(
                 target_company, explicit_peers
             )
-        from .identity import issuer_key
         peers: list[CompanyHistory] = []
-        seen_issuers = {issuer_key(target_company)}
         for company in peer_companies:
-            identity = issuer_key(company)
-            if identity in seen_issuers:
-                continue
-            seen_issuers.add(identity)
             try:
                 peers.append(self.load_company(company))
             except Exception as exc:  # noqa: BLE001 - a missing peer must not kill report
@@ -363,12 +358,6 @@ class ResearchRepository:
     # ------------------------------------------------------------------
     def dual_listing_snapshot(self, company: Company) -> dict[str, object] | None:
         info = DUAL_LISTINGS.get(company.key)
-        if not info and company.dual_listing:
-            from .identity import known_company
-            alternate = known_company(company.dual_listing)
-            if alternate:
-                info = {"key": alternate.key, "name": alternate.name,
-                        "yahoo": alternate.yahoo, "price_currency": alternate.price_currency}
         if not info:
             return None
         chart = self.yahoo.chart(info["yahoo"], range_="10y")
@@ -387,7 +376,6 @@ class ResearchRepository:
             "price_currency": info["price_currency"],
             "price_fin": price_fin,
             "fx": fx,
-            "selected_listing_premium": premium,
-            "a_share_premium": premium if company.market == "A" else (1 / (1 + premium) - 1 if premium is not None else None),
+            "a_share_premium": premium,
             "date": chart.current_date.isoformat(),
         }

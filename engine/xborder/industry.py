@@ -27,6 +27,7 @@ PROFILE_LABELS = {
     "oil_gas": "油气",
     "coal_power": "煤电",
     "renewables": "风光",
+    "hydro": "水电",
     "nuclear_platform": "核电平台",
     "nuclear": "核电运营",
     "bank": "银行",
@@ -62,8 +63,35 @@ def _normalize_key(key: str) -> str:
 
 
 def profile_for(company: Company) -> str:
-    from .business import profile_from_company
-    return profile_from_company(company)
+    # Reuse sourced local business metadata; never refetch its report here.
+    curated = _curated_company(company).get("profile")
+    if curated in PROFILE_LABELS and curated != "generic":
+        return curated
+    text = company.subsector.casefold()
+    if text in PROFILE_LABELS and text != "generic":
+        return text
+    aliases = {
+        "bank": ("银行", "retail_bank", "corporate_bank", "megabank"),
+        "insurance": ("保险", "insurance"),
+        "coal": ("煤炭", "煤矿"),
+        "oil_gas": ("油气", "石油", "天然气"),
+        "nuclear": ("核电",),
+        "hydro": ("水电",),
+        "coal_power": ("火电", "煤电"),
+        "renewables": ("风电", "光伏", "新能源发电"),
+        "shipping": ("航运", "海运"),
+        "telecom": ("电信", "通信运营"),
+        "internet": ("互联网", "互动媒体"),
+        "gaming": ("游戏",),
+        "otc": ("中药", "非处方药"),
+        "external_medicine": ("外用药",),
+        "baijiu": ("白酒", "啤酒", "饮料", "beer", "beverages"),
+        "appliances": ("家电", "家用电器"),
+    }
+    matches = [key for key, terms in aliases.items() if any(t in text for t in terms)]
+    if len(matches) != 1:
+        raise ValueError(f"主营行业无法明确识别：{company.subsector!r}；请补充行业资料")
+    return matches[0]
 
 
 def _number(value: Any) -> float | None:
@@ -239,9 +267,13 @@ def _curated_data() -> dict[str, Any]:
 
 def _curated_company(company: Company) -> dict[str, Any]:
     data = _curated_data().get("companies", {}) or {}
-    key = _normalize_key(company.key)
+    from .identity import issuer_key, known_company, normalize_listing
+
+    key = issuer_key(company)
     for candidate_key, value in data.items():
-        if _normalize_key(candidate_key) == key:
+        candidate = known_company(candidate_key)
+        candidate_issuer = issuer_key(candidate) if candidate else "issuer:" + normalize_listing(candidate_key)
+        if candidate_issuer == key:
             return value
     return {}
 
@@ -392,6 +424,7 @@ def build_industry_panel(
     return {
         "profile": profile,
         "profile_label": PROFILE_LABELS.get(profile, profile),
+        "profile_basis": "本地已整理业务资料" if _curated_company(target.company) else "公司行业元数据",
         "tier1": tier1,
         "tier2": tier2,
         "notes": notes,

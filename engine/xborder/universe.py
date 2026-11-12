@@ -307,12 +307,13 @@ DUAL_LISTINGS: dict[str, dict[str, str]] = {
 
 def get_company(key: str) -> Company:
     from .identity import known_company
+
     company = known_company(key)
     if company is None:
-        raise KeyError(f"company identity not in registry: {key}")
+        raise KeyError(f"company not in universe: {key}")
     return company
 
 
 def candidates_for(target: Company) -> list[Company]:
-    keys = PEER_GROUPS[target.sector]
+    keys = PEER_GROUPS.get(target.sector, [])
     return [COMPANIES[k] for k in keys if k != target.key and k != target.dual_listing]

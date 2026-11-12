@@ -21,8 +21,6 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { collectResearch, summarizeResearch } from './research.js'
-
 export const name = 'xborder'
 export const inject = ['webServer']
 
@@ -30,7 +28,7 @@ const PACKAGE_DIR = dirname(fileURLToPath(import.meta.url))
 const RESEARCH_PATH = '/xborder/research'
 const MAX_BODY_BYTES = 16 * 1024
 const STDERR_TAIL_BYTES = 5000
-const DEFAULT_TIMEOUT_MS = 900_000
+const DEFAULT_TIMEOUT_MS = 300_000
 const activeResearch = new Map()
 const AUTH_PATH = '/xborder/auth'
 const AUTH_COOKIE = 'xborder_auth'
@@ -50,7 +48,7 @@ function normalizeConfig(raw) {
   const timeout = Number(config.timeoutMs)
   return {
     engineDir: text(config.engineDir) ?? resolve(PACKAGE_DIR, 'engine'),
-    pythonCommand: text(config.pythonCommand) ?? process.env.XBORDER_PYTHON ?? 'python',
+    pythonCommand: text(config.pythonCommand) ?? 'python',
     timeoutMs: Number.isFinite(timeout)
       ? Math.min(Math.max(Math.trunc(timeout), 15_000), 900_000)
       : DEFAULT_TIMEOUT_MS,
@@ -424,7 +422,6 @@ function forecastSeries(bundle, key, financial) {
 }
 
 function summarize(bundle) {
-  if (bundle?.schema_version === 3) return summarizeResearch(bundle)
   const target = bundle?.target ?? {}
   const base = bundle?.valuations?.base ?? {}
   const prices = base.hurdle_prices ?? {}
@@ -589,22 +586,7 @@ function readableError(stderr, fallback) {
   return preferred.replace(/^ERROR:\s*/i, '').slice(0, 500)
 }
 
-async function runResearch(ctx, settings, symbol, refresh = false, signal = null) {
-  let context
-  try { context = await collectResearch(ctx, settings, symbol, signal) }
-  catch (error) {
-    let diagnosticPath
-    if (error.researchAttempt) {
-      try {
-        const folder = join(settings.cacheDir, 'research-attempts')
-        mkdirSync(folder, { recursive: true })
-        diagnosticPath = join(folder, `${Date.now()}-${randomBytes(6).toString('hex')}.json`)
-        writeFileSync(diagnosticPath, JSON.stringify(error.researchAttempt), 'utf8')
-      } catch { /* Preserve the original failure even if diagnostics cannot be saved. */ }
-    }
-    return { ok: false, error: error.code || (signal?.aborted ? 'aborted' : 'research-evidence-failed'), message: String(error.message || error), diagnosticPath }
-  }
-  if (signal?.aborted) return { ok: false, error: 'aborted', message: '请求已取消' }
+function runResearch(settings, symbol, refresh = false, signal = null) {
   return new Promise((resolvePromise) => {
     const enginePackage = join(settings.engineDir, 'xborder', '__main__.py')
     if (!existsSync(enginePackage)) {
@@ -619,8 +601,6 @@ async function runResearch(ctx, settings, symbol, refresh = false, signal = null
     const tempDir = mkdtempSync(join(tmpdir(), 'xborder-'))
     const markdownPath = join(tempDir, 'report.md')
     const jsonPath = join(tempDir, 'bundle.json')
-    const contextPath = jsonPath // Python reads the context before writing its result.
-    writeFileSync(contextPath, JSON.stringify(context), 'utf8')
     const args = [
       '-m',
       'xborder',
@@ -630,8 +610,6 @@ async function runResearch(ctx, settings, symbol, refresh = false, signal = null
       markdownPath,
       '--json',
       jsonPath,
-      '--research-input',
-      contextPath,
     ]
     if (refresh) args.push('--refresh')
 
@@ -815,14 +793,14 @@ async function readWebBody(request) {
   return new TextDecoder().decode(merged)
 }
 
-function createResearchJob(ctx, settings, symbol, refresh) {
+function createResearchJob(settings, symbol, refresh) {
   const controller = new AbortController()
   const job = {
     subscribers: 0,
     controller,
     promise: null,
   }
-  job.promise = runResearch(ctx, settings, symbol, refresh, controller.signal)
+  job.promise = runResearch(settings, symbol, refresh, controller.signal)
   job.promise.finally(() => {
     if (activeResearch.get(symbol) === job) activeResearch.delete(symbol)
   })
@@ -873,7 +851,6 @@ function recordResearch(settings, result) {
     currency: summary.currency ?? null,
     priceCurrency: summary.priceCurrency ?? null,
     cache: summary.cache ?? null,
-    researchStatus: summary.research?.status ?? null,
   }
   const entries = readResearchIndex(settings).filter(
     (item) => item?.symbol !== entry.symbol,
@@ -892,7 +869,6 @@ function cachedResearchEntries(settings) {
         : null
       const stale = Boolean(entry?.cache?.stale) || Boolean(entry?.cache?.refreshFailed)
       const valid =
-        entry.researchStatus === 'ok' &&
         ageSeconds !== null &&
         ageSeconds <= CACHED_RESULT_TTL_MS / 1000 &&
         !stale
@@ -995,15 +971,8 @@ export function apply(ctx, config) {
           if (request.method === 'GET' || request.method === 'HEAD') {
             sendJson(response, 200, {
               ok: true,
-              version: '1.3.0',
               engineDir: settings.engineDir,
               pythonCommand: settings.pythonCommand,
-              capabilities: {
-                search: typeof ctx.get('web')?.search === 'function',
-                fetch: typeof ctx.get('web')?.fetch === 'function',
-                model: typeof ctx.get('llm')?.prepareCall === 'function',
-                defaultModel: Boolean(ctx.get('agentDefaultModel')?.currentSelection()?.model),
-              },
             })
             return
           }
@@ -1045,7 +1014,7 @@ export function apply(ctx, config) {
             return
           }
           if (!job) {
-            job = createResearchJob(ctx, settings, symbol, refresh)
+            job = createResearchJob(settings, symbol, refresh)
             activeResearch.set(symbol, job)
           }
           job.subscribers += 1
@@ -1069,7 +1038,7 @@ export function apply(ctx, config) {
               )
               sendJson(
                 response,
-                result.error === 'engine-missing' ? 503 : result.error === 'research-timeout' ? 504 : 500,
+                result.error === 'engine-missing' ? 503 : 500,
                 result,
               )
               return

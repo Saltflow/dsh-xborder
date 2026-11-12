@@ -243,16 +243,20 @@ def test_driver_manual_override_is_applied_and_recorded():
 
 def test_unsupported_industry_uses_explicit_statement_proxy():
     c = company("600519.SS", "consumer", "白酒")
-    model = build_driver_model(history(c), {"tier2": {"metrics": []}}, assumptions(), 7)
+    model = build_driver_model(history(c), {"profile": "baijiu", "tier2": {"metrics": []}}, assumptions(), 7)
     assert model and model["status"] == "ok"
     assert model["profile"] == "statement"
     assert model["cross"]
     assert any("业务 KPI" in warning for warning in model["warnings"])
 
 
-def test_nuclear_ticker_does_not_create_unrequested_transaction():
+def test_nuclear_prelisting_uses_unit_schedule_and_transaction_bridge():
     c = company("000958.SZ", "energy", "核电")
-    model = build_driver_model(history(c), panel("nuclear"), assumptions(), 7)
+    selected_panel = panel("nuclear")
+    selected_panel["profile"] = "nuclear_platform"
+    model = build_driver_model(history(c), selected_panel, assumptions(), 7)
     assert model and model["status"] == "ok"
-    assert model["profile"] == "nuclear"
-    assert "purchase_shares_bn" not in model["projections"]["base"].bridge
+    assert model["profile"] == "nuclear_platform"
+    bridge = model["projections"]["base"].bridge
+    assert bridge["capacity_mw"] > 0
+    assert "closing_date" in bridge

@@ -1,44 +1,159 @@
-# XBorder 主营业务研究插件
+# 跨市场投研 · XBorder — DSH 插件
 
-低频、按需调用的 DSH 插件。用户选择上市证券后，检索公开披露，提取主营与重组证据，使用 Python 业务模型生成逐年情景、每股估值及报告。没有后台拉数或交易执行。
+在 DSH Web UI 左侧栏新增 **跨市场投研** 面板。输入公司代码后，插件自动：
 
-## 开发与安装
+1. 选择 3–5 家跨市场同行；
+2. 拉取最近 7 个财年的经营、估值与股东回报数据；
+3. 按能源 / 金融 / 消费模型做 7 年三情景预测；
+4. 计算 5% / 7% / 9% hurdle 对应的买入价；
+5. 在面板中展示结论、价格纪律、情景表和完整 Markdown 报告。
 
-独立仓库包含 Host、Client、Python 引擎、资料和完整测试，不依赖 trade_eyes_keeper。
+**不需要使用 CLI。** CLI 只是 Host 半内部调用的研究引擎入口。
 
-```powershell
-python -m venv --system-site-packages .venv
-.venv/Scripts/python -m pip install -e .
-New-Item -ItemType Directory -Force .tmp | Out-Null
-.venv/Scripts/python -m pytest --basetemp=.tmp/pytest -q
-node --test tests/research_host.test.mjs
-npm run pack
+## 使用
+
+1. 打开 DSH Web UI。
+2. 点击左侧栏的 **跨市场投研** 图标（在日K看板下方）。
+3. 输入 `601088`、`600036`、`600519`、`600900`、`00700`、`00939`、`D05.SI`、`8306.T` 等代码。
+   任意 A 股/港股代码会自动识别行业并发现同行业同行；美股/新加坡/日本暂走内置池。
+4. 点击“开始研究”；耗时取决于数据接口，可复用本地缓存。
+   首页会列出最近研究过的公司（24 小时内且无 stale 标记的显示为“缓存有效”），点击即可重跑。
+5. 面板会显示：
+   - 当前价 / 7% 买入价 / 5% 卖出价 / 当前价 IRR；
+   - 是否满足 7% hurdle，以及还需下跌多少或安全边际；
+   - 股价 vs 滚动估值中枢 vs 5%/7%/9% hurdle；
+   - ROE（或 EPS/FCF）历史 + 三情景预测；
+   - 金融股的 BVPS/DPS 历史 + 预测；
+   - 过去 7 年 TSR 拆解（增长 / 股息 / 估值变化）；
+   - 同行散点（增长 vs 估值，点大小 = ROE）；
+   - 终值倍数 × 正常化 ROE/利润率 的 7% 买入价热力图；
+   - 可展开的参数论证和完整 Markdown 报告。
+
+图表控制：可切换基准/悲观/乐观、三情景/仅选中、含预测/仅历史，
+以及同行市场（全部/A/H/US/SG/JP）。情景与时间范围只影响预测图；同行市场只影响同行对比表/散点；
+价格图始终是历史价格与当前 hurdle。所有图表数据同时写入 Markdown 报告第 9 节。
+
+## 自动识别（A 股 / 港股）
+
+- 不在内置 `COMPANIES` 里的 A 股/港股代码会走自动 provision：
+  - A 股：Eastmoney 公司资料 → `EM2016` 行业 → 同行业板块成分股。
+  - 港股：`RPT_HKF10_INFO_ORGPROFILE` → `INDUSTRY_TYPE` → 同行业港股列表 →
+    批量行情按市值筛选，过滤 8xxxx 人民币柜台和微盘重复项。
+- `600900` 长江电力：自动识别“公用事业-电力-水电”，同行包括华能水电、国投电力等。
+- `00700` 腾讯控股：自动识别“互动媒体与服务”，同行包括百度、快手、哔哩哔哩。
+- `00939` 建设银行：自动识别“综合性银行”，同行包括工行、农行、中行、招行、交行；
+  港股银行没有主指标表时，用利润表/资产负债表/现金流推导 EPS/BVPS/DPS。
+- 已识别但没有专用经营 driver 的行业保留原版明确标注的财务代理；行业本身无法识别时显式报错。
+- 美股/新加坡/日本暂不支持任意代码自动识别；请使用内置代码，后续再扩展。
+- 未知或不支持的代码会返回可读原因，不再显示进程退出码。
+
+## 增长质量与事件层
+
+- 报告新增“增长质量与假设桥”、EPS bridge、并购/股本事件表。
+- 7 年收入 CAGR 为正但最近 2 年/最新报告期同比为负时，基准增长降为 0%，
+  不把历史 CAGR 直接外推。
+- 利润率/FCF 转化率使用 7 年去极值均值；终值 PE 与增长锚做一致性约束。
+- 事件文件位于 `engine/data/events/`；`600750.SS` 已登记江中饮片/精诚徽药事件。
+- Agent 可把事件候选写成 JSON，再执行
+  `python -m xborder events-import 600750.SS candidates.json` 导入并校验。
+  导入默认按 event_id 合并到用户目录 `~/.cache/xborder-research/events`，不覆盖安装包种子；
+  `--replace` 才整体替换，全部非法时非零退出且保留旧文件。
+- 行情缓存 TTL 15 分钟，财报 1 天；`--refresh` 强制刷新，失败回退会标记 stale。
+  UI 顶部会出现“数据过期/刷新失败”提示，并新增“刷新数据”按钮。
+
+## 运行边界
+
+- `/xborder/auth` 签发 5 分钟 HttpOnly HMAC cookie，作为 bootstrap/CSRF token；
+  `/xborder/research` 接受有效 token 或浏览器同源请求，非浏览器脚本无 token 返回 401。
+  真正的身份边界仍由 DSH 宿主负责。
+- 报告有 Tier1 7 年毛利率/同行中位数；Tier2 覆盖煤炭、油气、保险、银行、核电：
+  可切换指标折线图、项目表分页、来源/覆盖/口径提示。
+- 五个行业用业务 KPI 驱动模型（价格/成本/COR/NIM/利用小时）做主估值，generic PE/PB 只做 cross-check；
+  其余 10 个标的用“收入增速/净利率/派息率”财务驱动代理，并在 UI/报告标注无行业 KPI；
+  油气链显式包含产量、特别收益金、派息与终值。
+- 核电三家统一为机组级投产表：601985/003816 按机组商运月份累计；
+  000958 叠加资产置换、11.990 bn 股发行、配套融资、3.19 评估锚与 3.36 发行价。
+- 同标的请求共享 in-flight 任务；每个请求独立退订，最后一个退订才取消 Python 子进程。
+- 最多两个研究任务并发，超限返回 429。
+- 行情/汇率缓存 15 分钟、财报 1 天；面板“刷新数据”强制刷新，失败回退会标记 stale。
+
+## 依赖
+
+插件包已内含 Python 引擎（`engine/`），不再依赖工作区绝对路径。运行前需要：
+
+```bash
+python --version                 # 3.10+
+python -m pip install -r engine/requirements.txt
 ```
 
-通过 DSH 插件管理安装本地包；无需 npm 账号。插件配置 `pythonCommand` 指向上述虚拟环境 Python。`engineDir` 默认包内 engine，`cacheDir` 是用户运行目录。优先使用 DSH 的 web.search/fetch、llm.prepareCall 和 agentDefaultModel；这些服务缺失会明确报告，不自行读取 API 密钥或退回猜测模型。
+数据缓存默认写到 `~/.cache/xborder-research`，不写进插件包。
 
-## 研究与重放
+## 私有 Git 分发 / 本地安装
 
-保持 `/xborder/research` 的 POST `{ "symbol": "600938.SS" }` 入口。报告选择保留输入的上市证券；A/H 共享发行人，行情和报价币种分别处理。
+通过私有 GitHub 仓库或本地 tarball 分发，不需要注册或登录 npm。
+`private: true` 禁止将此包发布到 npm registry；GitHub 仓库可见性需单独设置为 Private。
 
-研究结果的 `schema_version` 为 3。包含 `research_context`、`scenarios`、`pro_forma`、`sensitivity`、`transaction_matrix` 和明确状态。`ok` 是代码及数据契约通过，不代表投资结论已经由人工核实；`partial` 保留亏损/资金缺口等路径；`unavailable` 不生成估值。
-
-```powershell
-cd engine
-../.venv/Scripts/python -m xborder research-contract
-../.venv/Scripts/python -m xborder report 600938.SS --research-input context.json --offline --out report.md --json result.json
+```bash
+cd dsh-xborder
+npm pack --dry-run               # 先检查打包内容
+npm run pack                    # 生成 dist/dsh-xborder-1.2.0.tgz
 ```
 
-没有研究上下文时，CLI report 不再静默运行旧通用估值。历史数值工具保留用于回归比较，生产报告入口统一使用 research_context + simulation。
+- `npm pack` 生成的是可安装的 npm tarball，内含 `index.js`、`client.js`、`engine/`、
+  locale、icon 和 README。
+- 包名为 `dsh-xborder`，仅用于 Git 或本地安装。
+- 目标私有源码仓库：<https://github.com/Saltflow/dsh-xborder>，访问者需具有 GitHub 仓库权限。
+- 也可以把整个 `dsh-xborder/` 目录压缩为 zip 分发；解压后直接用
+  `plugin_manager install_bundle` 指向该目录。
 
-## 模型边界
+## 配置
 
-- 以有来源的分部主营证据分类，不能由代码或公司名称决定模型。
-- 现有 20 类业务计算分支包括煤炭、油气、火电、水电、风电、光伏、核电、银行、财险、寿险、航运、电信、互联网、游戏、医药、饮料、家电、铁路、港口和煤化工。
-- 参数有单位、逐年数值、依据类型、说明与证据引用；缺失不能补零。期望路径属于研究假设，不能冒充已发生事实或已披露指引。
-- 混业采用持有权益比例口径，各分部金融业务 PB、经营业务 PE 加总，加上剩余总部净资产并扣除总部费用资本化值。它不是法定合并报表；需要明确分部权益分配和对账。
-- 重组历史保留上市公司、标的资产、备考三个序列；当前与待交割情景分开。日期和融资股数敏感性是显式研究假设，不是已发生事实。
-- PDF 仅解析文字页；扫描件、缺页、未知披露日期、证据冲突和关键资料不足都必须显示缺口。
-- 历史记录不代表行情仍然新鲜；每次点击都重新发起研究。
+`cordis.patch.yml` 的 `config`：
 
-代码和离线 fixture 通过不能替代真实披露案例验收。完整验收范围及当前实测记录见 [实施记录](docs/llm/implementation_20261111.md)。
+| 字段 | 默认 | 说明 |
+| --- | --- | --- |
+| `engineDir` | 包内 `engine/` 的绝对路径（自动解析） | xborder Python 引擎目录（含 `xborder/` 包） |
+| `cacheDir` | `~/.cache/xborder-research` | 运行时数据与缓存目录 |
+| `pythonCommand` | `python` | 调用 Python 的命令 |
+| `timeoutMs` | `300000` | 单次研究超时（毫秒） |
+
+Host 通过 `/xborder/research` 接收 `POST {"symbol":"601088"}`，在临时目录运行：
+
+```bash
+python -m xborder report 601088 --out <tmp>/report.md --json <tmp>/bundle.json
+```
+
+业务驱动模型可由 CLI 覆盖或改用 10 年回看：
+
+```bash
+python -m xborder report 601088 --driver base.price_factor=1.0 --driver volume_growth=0.02
+python -m xborder report 0883 --history-years 10
+```
+
+然后把 JSON 摘要和 Markdown 报告返回给面板。数据缓存、URL 与检索时间仍由
+包内引擎维护在配置的缓存目录中。
+
+## 文件
+
+- `index.js` — Host 半：HTTP 路由、Python 进程、JSON/Markdown 解析，并把
+  history/forecast/central/peerMetrics/heatmap 整理成图表数据。
+- `client.js` — Client 半：侧栏入口、主面板、表单、结果卡片、5–6 张内联 SVG 图表、
+  参数论证和完整报告预览。没有引入图表库，全部用 React + SVG 绘制。
+- `cordis.patch.yml` — 插件行与配置。
+- `locale/zh.json`、`locale/en.json` — 插件管理页的标题与描述。
+- `icon.svg` — 侧栏与插件管理页图标。
+
+## 边界
+
+- 研究结果来自 `xborder_research` 引擎，模型输出不构成投资建议。
+- 首次运行需要联网抓取公开数据；之后可离线走缓存。
+- 面板只负责输入与呈现，不做自动交易、实时行情监控或定时任务。
+- Host 端会校验代码格式，不接受任意命令注入；只调用固定的 Python 模块入口。
+
+## 1.2.1 回滚边界
+
+保留结构化财务接口、缓存、本地已整理 KPI 和原版 Python 估值。
+每次研究不默认搜索年报、中报、季报或重组报告，不调用文本模型抽取。
+保留 A/H 所选证券、发行人资料复用及行业分类修复；这不是自动重研最新主营。
+已撤回 1.3.0 的整套报告研究和 20 类新模拟路径；不宣称其真实案例已通过。
+开发新增行每累计 300 行必须向用户报告；删除行不限且不能抵消新增行。

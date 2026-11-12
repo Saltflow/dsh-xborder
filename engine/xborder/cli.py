@@ -10,10 +10,12 @@ from pathlib import Path
 
 from . import __version__
 from .autoprovider import resolve_target
-from .config import settings_for
+from .config import resolve_peer_keys, settings_for
 from .events import events_from_candidates, save_events
 from .history import central_price_series, indexed_trajectory, peer_metrics
 from .models import ReportBundle
+from .pipeline import build_bundle
+from .report import render_report
 from .repository import ResearchRepository
 from .universe import COMPANIES, DUAL_LISTINGS
 
@@ -66,7 +68,9 @@ def _central_payload(history) -> dict:
         "current": {
             "year": history.current_price_date.isoformat(),
             "price": history.current_price,
-            "multiple": (history.current_price_fin / per_share if per_share else None),
+            "multiple": (
+                history.current_price_fin / per_share if per_share else None
+            ),
             "rollingMultiple": rolling,
             "centralPrice": central_quote,
             "centralPriceFin": central_fin,
@@ -215,9 +219,72 @@ def _bundle_json(bundle: ReportBundle) -> dict:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
-    from .research_report import execute
-
-    return execute(args)
+    settings = settings_for(
+        history_years=args.history_years,
+        forecast_years=args.forecast_years,
+        buy_hurdle=args.buy_hurdle,
+        sell_hurdle=args.sell_hurdle,
+        sensitivity_hurdle=args.sensitivity_hurdle,
+        offline=args.offline,
+        force_refresh=args.refresh,
+        verbose=args.verbose,
+        report_dir=Path(args.out).parent if args.out else None,
+    )
+    _configure_logging(args.verbose)
+    company, auto_peers = resolve_target(args.company, settings)
+    explicit = resolve_peer_keys(args.peers) if args.peers else None
+    overrides = _parse_overrides(args.set)
+    driver_overrides = _parse_driver_overrides(args.driver)
+    bundle = build_bundle(
+        company,
+        settings,
+        explicit_peers=explicit,
+        auto_peers=auto_peers,
+        overrides=overrides,
+        driver_overrides=driver_overrides,
+    )
+    markdown = render_report(bundle)
+    out_path = (
+        Path(args.out)
+        if args.out
+        else settings.report_dir / f"{company.key.replace('.', '_')}.md"
+    )
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(markdown, encoding="utf-8")
+    print(f"report: {out_path}")
+    if args.json:
+        json_path = Path(args.json)
+        json_path.parent.mkdir(parents=True, exist_ok=True)
+        json_path.write_text(
+            json.dumps(_bundle_json(bundle), ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"json:   {json_path}")
+    base = bundle.valuations["base"]
+    current = bundle.target.current_price
+    buy = base.buy_price_quote
+    if buy is None:
+        buy = 0.0
+    if current and buy:
+        distance = (
+            f"need_drop={(1 - buy / current) * 100:.1f}%"
+            if current > buy
+            else f"below_buy={(1 - current / buy) * 100:.1f}%"
+        )
+    else:
+        distance = ""
+    if bundle.valuation_basis == "pre_listing_appraisal":
+        print(
+            f"{bundle.target.company.name}: current={current:.2f} "
+            f"appraisal={buy:.2f} issue={base.sell_price_quote or 0:.2f} "
+            "(交易口径；未生成7% hurdle)"
+        )
+    else:
+        print(
+            f"{bundle.target.company.name}: current={current:.2f} "
+            f"7%_buy={buy:.2f} {distance}"
+        )
+    return 0
 
 
 def cmd_peers(args: argparse.Namespace) -> int:
@@ -262,9 +329,7 @@ def cmd_data(args: argparse.Namespace) -> int:
     if args.json_out:
         path = Path(args.json_out)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"json: {path}")
     else:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -305,124 +370,16 @@ def cmd_list(_: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_identity(args):
-    from .identity import identity_payload
-
-    company, _ = resolve_target(
-        args.company, settings_for(force_refresh=True), include_peers=False
-    )
-    print(json.dumps(identity_payload(company), ensure_ascii=False))
-    return 0
-
-
-def cmd_document(args):
-    from .documents import fetch_pdf
-
-    print(json.dumps(fetch_pdf(args.url), ensure_ascii=False))
-    return 0
-
-
-def cmd_market(args):
-    company, _ = resolve_target(
-        args.company, settings_for(force_refresh=True), include_peers=False
-    )
-    repo = ResearchRepository(settings_for(force_refresh=True))
-    chart = repo.yahoo.chart(company.yahoo, range_="1mo")
-    fx = repo.yahoo.fx_rate(
-        company.price_currency, company.financial_currency, chart.current_date
-    )
-    print(
-        json.dumps(
-            {
-                "ticker": company.key,
-                "price": chart.current_price,
-                "date": chart.current_date.isoformat(),
-                "fx_quote_to_fin": fx,
-                "financial_currency": company.financial_currency,
-                "url": "https://finance.yahoo.com/quote/" + company.yahoo,
-                "manifest": repo.cache.manifest(),
-            },
-            ensure_ascii=False,
-        )
-    )
-    return 0
-
-
-def cmd_contract(args):
-    from .contract import contract
-
-    print(json.dumps(contract(), ensure_ascii=False))
-    return 0
-
-
-def cmd_structured(args):
-    """Reuse existing financial providers without any model/valuation fallback."""
-    from datetime import date
-
-    settings = settings_for(force_refresh=True)
-    company, _ = resolve_target(args.company, settings, include_peers=False)
-    repo = ResearchRepository(settings)
-    rows, notes = repo._primary_fundamentals(company)
-    manifest = repo.cache.manifest()
-    if not rows or any(
-        item.get("stale") or item.get("refresh_failed") for item in manifest
-    ):
-        raise ValueError("fresh structured financial observations unavailable")
-    print(
-        json.dumps(
-            {
-                "ticker": company.key,
-                "financial_currency": company.financial_currency,
-                "retrieved_at": date.today().isoformat(),
-                "observations": [
-                    row.to_dict()
-                    for row in sorted(
-                        rows, key=lambda row: row.period_end, reverse=True
-                    )[:7]
-                ],
-                "source_notes": notes,
-                "manifest": manifest,
-                "basis": "provider-normalized observations; retain flags and derived ratios; not a primary business or restructuring report",
-            },
-            ensure_ascii=False,
-        )
-    )
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="xborder",
         description="Cross-market 7-year peer comparison and hurdle-rate valuation.",
     )
-    parser.add_argument(
-        "--version", action="version", version=f"%(prog)s {__version__}"
-    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
-    identity = sub.add_parser("identity", help="resolve issuer and selected listing")
-    identity.add_argument("company")
-    identity.set_defaults(func=cmd_identity)
-    market = sub.add_parser("market", help="retrieve the selected listing quote and FX")
-    market.add_argument("company")
-    market.set_defaults(func=cmd_market)
-    structured = sub.add_parser(
-        "structured", help="retrieve normalized financial provider observations"
-    )
-    structured.add_argument("company")
-    structured.set_defaults(func=cmd_structured)
-    document = sub.add_parser("document", help="retrieve a public report PDF")
-    document.add_argument("url")
-    document.set_defaults(func=cmd_document)
-    contract = sub.add_parser(
-        "research-contract", help="print structured research input contract"
-    )
-    contract.set_defaults(func=cmd_contract)
     report = sub.add_parser("report", help="generate a Markdown research report")
     report.add_argument("company", help="e.g. 601088, 600036, D05.SI, 8306.T")
-    report.add_argument(
-        "--research-input", help="validated evidence and annual-path context JSON"
-    )
     report.add_argument("--peers", help="explicit comma-separated peer keys")
     report.add_argument(
         "--set",
@@ -448,9 +405,7 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--verbose", action="store_true")
     report.set_defaults(func=cmd_report)
 
-    peers = sub.add_parser(
-        "peers", help="show auto-selected peers and headline metrics"
-    )
+    peers = sub.add_parser("peers", help="show auto-selected peers and headline metrics")
     peers.add_argument("company")
     peers.add_argument("--history-years", type=int, default=7)
     peers.add_argument("--offline", action="store_true")
@@ -458,9 +413,7 @@ def build_parser() -> argparse.ArgumentParser:
     peers.add_argument("--verbose", action="store_true")
     peers.set_defaults(func=cmd_peers)
 
-    data = sub.add_parser(
-        "data", help="dump normalized seven-year JSON for one company"
-    )
+    data = sub.add_parser("data", help="dump normalized seven-year JSON for one company")
     data.add_argument("company")
     data.add_argument("--json-out")
     data.add_argument("--history-years", type=int, default=7)

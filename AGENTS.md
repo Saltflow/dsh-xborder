@@ -1,17 +1,12 @@
-# XBorder development rules
+# XBorder 开发边界
 
-This independent repository is the source of truth for the DSH plugin and Python engine. Do not hand-maintain another engine copy in trade_eyes_keeper. Preserve the old checkout as a rollback reference until independent acceptance is complete.
-
-- Research is an explicit on-demand call. Do not introduce background refresh, scheduling, stop-loss or trade execution.
-- A listing identifies a security, not an operating model. Preserve the selected listing, currency and per-share rights. Select each business model exactly once from sourced business evidence.
-- Use DSH public retrieval, default-model selection and call preparation. Do not read or embed provider credentials. Text models extract evidence and assumptions; they do not generate or execute valuation code.
-- Retain report bodies, raw-file/text hashes, dates, periods and locations. Search snippets never substitute for a report. Prefer structured financial observations where available, but label provider normalization and require primary business/restructuring evidence.
-- Missing facts are not zero. Unresolved identity, ambiguous business, malformed extraction or incomplete transaction bridges must fail explicitly. No silent generic/financial-proxy fallback.
-- Keep listed-company, acquired-asset and pro-forma histories separate. Completed transactions belong in opening balances; pending transactions belong in separate scenarios. Reconcile consideration, cash, debt, goodwill, equity and share issuance.
-- Annual assumptions require units, evidence, basis and rationale. Short-term guidance cannot become seven years of guidance. Future values are not actuals. Retain losses, negative cash flow and capital constraints.
-- Main valuation, sensitivities and heatmaps use the same Python model. Recompute dependent stocks after parameter shocks. Balance-sheet identity alone does not establish economic correctness.
-- UI, Markdown and PDF consume the same schema 3 result. Display unavailable values as missing, not zero, and preserve source/assumption and current/pro-forma distinctions.
-- Real-case acceptance is distinct from synthetic unit tests. Every declared business coverage claim requires a primary-disclosure numerical case. A correct data-gap failure does not count as a completed industry case.
-- Keep private Git/local-tarball distribution. Do not publish npm packages unless explicitly requested.
-
-Validate changes with `python -X utf8 -m pytest --basetemp=.tmp/pytest -o addopts= -q`, `node --test tests/research_host.test.mjs`, and JS syntax checks. Create `.tmp` before tests. Document material changes and acceptance limitations in `docs/llm/proj4llm.md` and the linked implementation ledger.
+- 独立项目以本目录为准，原目录仅保留回滚基线。
+- 用户 2026-11-12 撤回重型报告研究方案；只保留小插件原有取数、计算及主营/行业识别修复。
+- 不得默认搜索年报、中报、季报和重组报告，不得让文本模型重读整套报告作为计算前置条件。
+- 优先复用结构化财务接口、缓存、本地有来源的 KPI；不新增后台刷新、定时任务或交易执行。
+- A/H 别名只解析发行人和所选证券；行业使用公司行业元数据及已有业务资料，禁止恢复 ticker 硬编码模型表。
+- 行业未知显式报错；已识别行业使用财务代理时必须保留原有标注，不冒充专用经营模型。
+- 每累计新增 300 行，立即向用户报告范围和行数；删除行不限，不能用删除抵消新增。恢复旧代码与新写代码分别报告。
+- 不擅自扩充模型、资料链或服务架构。包保持 private，不发布 npm。
+- 测试运行 `python -X utf8 -m pytest --basetemp=.tmp/pytest -o addopts= -q`；先创建 `.tmp`。
+- 修改后检查 JS 语法、包与提交来源一致性。离线测试不等于真实资料验收。

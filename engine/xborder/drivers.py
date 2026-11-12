@@ -19,7 +19,6 @@ from dataclasses import dataclass
 from statistics import median
 from typing import Any
 
-from .industry import profile_for
 from .models import Assumptions, CompanyHistory, Projection, ProjectionYear
 
 SUPPORTED = {"coal", "oil_gas", "insurance", "bank", "nuclear", "nuclear_platform"}
@@ -1048,7 +1047,7 @@ def build_driver_model(
     forecast_years: int,
     overrides: dict[str, float] | None = None,
 ) -> dict[str, Any] | None:
-    requested_profile = profile_for(history.company)
+    requested_profile = panel["profile"]
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
     scenarios = _scenario_dict(profile, panel, history)
     if not scenarios:

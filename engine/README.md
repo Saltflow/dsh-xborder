@@ -1,13 +1,3 @@
-# XBorder Python engine 1.3.0
-
-Current report entry: `python -m xborder report TICKER --research-input context.json --out report.md --json result.json`.
-
-The report requires source-bound ResearchContext and executes `simulation.py`. Ticker-selected generic models and the old report CLI are not a fallback. Read the root README and `docs/llm/implementation_20261111.md` for current contracts, limitations and acceptance status.
-
-## Archived 1.2 behavior (reference only)
-
-The following records the baseline implementation and is not the 1.3 report contract.
-
 # Cross-Market Investment Research — MVP
 
 一个**独立运行**的跨市场投研插件：输入一家上市公司，自动选择 3–5 家跨市场同行，

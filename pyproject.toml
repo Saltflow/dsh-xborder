@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xborder-research"
-version = "1.3.0"
-description = "Evidence-driven on-demand business research engine"
+version = "1.2.1"
+description = "On-demand structured-data research engine"
 requires-python = ">=3.10"
-dependencies = ["requests>=2.28", "PyYAML>=6.0", "beautifulsoup4>=4.12", "lxml>=4.9", "pypdf>=5,<7"]
+dependencies = ["requests>=2.28", "PyYAML>=6.0", "beautifulsoup4>=4.12", "lxml>=4.9"]
 
 [tool.setuptools.packages.find]
 where = ["engine"]

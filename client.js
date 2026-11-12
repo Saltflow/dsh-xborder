@@ -27,17 +27,17 @@ window.__ModuleLoader__.load({
       zh: {
         navLabel: '跨市场投研',
         title: '跨市场投研',
-        subtitle: '输入公司代码，检索最新披露，按主营和重组资产建立七年经营情景及估值。',
+        subtitle: '输入公司代码，自动选择 3–5 家跨市场同行，比较 7 年经营与估值，并计算 hurdle 买入价。',
         inputLabel: '公司代码',
         placeholder: '601088 / 600036 / D05.SI / 8306.T',
         run: '开始研究',
         refresh: '刷新数据',
         running: '正在拉取数据并估值…',
         examples: '快速开始',
-        cachedTitle: '研究记录 · 点击重新研究',
+        cachedTitle: '已研究 · 缓存有效',
         cachedEmpty: '还没有研究记录',
-        cachedValid: '上次研究完成',
-        cachedStale: '历史记录',
+        cachedValid: '缓存有效',
+        cachedStale: '缓存已过期',
         cachedAge: '{n} 分钟前',
         cachedHours: '{n} 小时前',
         industryTitle: '行业经营指标',
@@ -145,7 +145,7 @@ window.__ModuleLoader__.load({
         asOf: '数据截至 {date}',
         currency: '财报币种 {currency}',
         empty: '输入一个公司代码，或点击上面的示例。',
-        emptyHint: '每次主动研究都会检索披露并核对证据，可能需要数分钟。资料不完整时会列出缺口。',
+        emptyHint: '研究进程首次运行需要抓取公开数据，通常 20–60 秒；之后会走本地缓存。',
         failed: '研究失败',
         retry: '重试',
         reload: '重载页面',
@@ -238,17 +238,17 @@ window.__ModuleLoader__.load({
       en: {
         navLabel: 'Cross-market research',
         title: 'Cross-market research',
-        subtitle: 'Research current disclosures, select business models, and simulate seven-year operating and restructuring paths.',
+        subtitle: 'Enter a ticker to auto-select 3–5 cross-market peers, compare seven years, and calculate hurdle buy prices.',
         inputLabel: 'Ticker',
         placeholder: '601088 / 600036 / D05.SI / 8306.T',
         run: 'Run research',
         refresh: 'Refresh data',
         running: 'Fetching data and valuing…',
         examples: 'Quick start',
-        cachedTitle: 'Research history · click to research again',
+        cachedTitle: 'Researched · cached',
         cachedEmpty: 'No research history yet',
-        cachedValid: 'Previously completed',
-        cachedStale: 'Historical record',
+        cachedValid: 'Cached',
+        cachedStale: 'Cache expired',
         cachedAge: '{n} min ago',
         cachedHours: '{n} h ago',
         industryTitle: 'Industry KPIs',
@@ -356,7 +356,7 @@ window.__ModuleLoader__.load({
         asOf: 'Data as of {date}',
         currency: 'Reporting currency {currency}',
         empty: 'Enter a ticker, or pick one of the examples above.',
-        emptyHint: 'Each research request retrieves disclosures and checks evidence. This can take several minutes; incomplete data is reported as specific gaps.',
+        emptyHint: 'The first run fetches public data and usually takes 20–60 seconds; later runs use the local cache.',
         failed: 'Research failed',
         retry: 'Retry',
         reload: 'Reload page',
@@ -2124,62 +2124,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ResearchPanel({ summary, result, scenario, setScenario }) {
-      const research = summary.research
-      const context = research.research_context || {}
-      const selected = research.scenarios?.[scenario]
-      const rows = selected?.years || []
-      const selections = context.model_selection?.segments || []
-      const unitFactor = rows.some(r=>Math.max(Math.abs(r.revenue || 0),Math.abs(r.cash || 0),Math.abs(r.shares || 0))>=1e6) ? 1e6 : 1
-      const field = 'eps'
-      const series = Object.entries(research.scenarios || {}).map(([name, value]) => ({ name, points: value.years || [] }))
-      const allValues = series.flatMap(s => s.points.map(p => Number(p[field]))).filter(Number.isFinite)
-      const lo = Math.min(0, ...allValues), hi = Math.max(1, ...allValues)
-      const colors = { low: '#d97706', base: '#2563eb', high: '#16a34a' }
-      const fmt = v => v == null ? '—' : Number(v).toLocaleString(undefined, { maximumFractionDigits: 4 })
-      return h('div', { className: 'xb-result xb-print-area xb-research' },
-        h('h2', null, `${summary.name || ''} · ${summary.symbol || ''}`),
-        h('p', null, `主营证据驱动研究 · ${context.as_of || ''} · ${research.status === 'ok' ? '研究完成' : '研究尚未完成'}`),
-        h('button', { type: 'button', onClick: () => window.print() }, '打印 / PDF'),
-        summary.warnings.map((w,i) => h('p', { key:i, className:'xb-warning' }, w)),
-        h('p', null, `当前价 ${fmt(summary.currentPrice)} ${summary.priceCurrency || ''} · 7%价格 ${fmt(summary.buyPrice)} · IRR ${summary.currentIrr == null ? '—' : (summary.currentIrr*100).toFixed(2)+'%'}`),
-        h('h3', null, '主营与模型依据'),
-        selections.map(item => h('p', { key:item.segment_id }, `${item.segment_id}: ${item.model_id} · ${item.evidence_ids.join(', ')}`)),
-        !selections.length ? h('p', null, '输入尚未通过完整验证，暂未确认业务模型。') : null,
-        h('details', null, h('summary', null, research.status==='ok' || research.error==='research_incomplete' ? '已核对的引文' : '待核对的提取片段'),
-          (context.evidence || []).map((item,i) => h('blockquote', {key:item.id || i},
-            h('p', null, item.quote), h('small', null, `${item.source_id} · ${item.period || ''} · ${item.locator || ''}`)))),
-        h('p', null, '经营按持有权益比例计算；不是法定合并报表。待交割交易单独列示。'),
-        h('div', null, ['low','base','high'].map(name => h('button', { key:name, type:'button', onClick:()=>setScenario(name), 'aria-pressed':scenario===name, style:{color:colors[name]} }, {low:'悲观',base:'基准',high:'乐观'}[name]))),
-        allValues.length ? h('svg', { viewBox:'0 0 720 230', role:'img', 'aria-label':'三情景每股收益路径', style:{width:'100%',maxHeight:'260px'} },
-          h('text',{x:10,y:15}, `EPS (${context.financial_currency || ''}/share)`),
-          ...series.map(s => h('polyline',{key:s.name,fill:'none',stroke:colors[s.name],strokeWidth:2,
-            points:s.points.map((p,i)=>`${40+i*640/Math.max(1,s.points.length-1)},${195-(p[field]-lo)/(hi-lo)*160}`).join(' ')})),
-          ...rows.map((r,i)=>h('text',{key:r.year,x:40+i*640/Math.max(1,rows.length-1),y:220,fontSize:11},r.year))
-        ) : null,
-        h('p', null, '曲线：橙色 悲观 · 蓝色 基准 · 绿色 乐观'),
-        h('h3', null, `${{low:'悲观',base:'基准',high:'乐观'}[scenario]} 逐年路径`),
-        h('p', null, `金额及股数${unitFactor===1e6?'以百万计':'按原始单位列示'}；EPS/DPS 为 ${context.financial_currency || ''}/股。`),
-        h('div',{style:{overflowX:'auto'}},h('table',null,
-          h('thead',null,h('tr',null,['年','收入','利润','现金流','现金','债务','权益','股数','EPS','DPS','资金缺口'].map(t=>h('th',{key:t},t)))),
-          h('tbody',null,rows.map(r=>h('tr',{key:r.year},['year','revenue','net_income','fcf','cash','debt','equity','shares','eps','dps','funding_gap'].map(k=>h('td',{key:k},k==='year' ? r[k] : fmt(['eps','dps'].includes(k) ? r[k] : r[k]/unitFactor)))))))),
-        Object.keys(research.pro_forma || {}).length ? h('details',null,h('summary',null,'待交割交易情景'),h('pre',null,JSON.stringify(research.pro_forma,null,2))) : null,
-        (research.sensitivity || []).map(grid => h('details',{key:grid.segment_id},
-          h('summary',null,`${grid.segment_id} · ${grid.x} × ${grid.y} · 同一模型敏感性`),
-          h('p',null,grid.basis),
-          h('table',null,h('thead',null,h('tr',null,h('th',null,'倍率'),grid.factors.map(f=>h('th',{key:f},f)))),
-            h('tbody',null,grid.cells.map((row,i)=>h('tr',{key:i},h('th',null,grid.factors[i]),row.map((cell,j)=>h('td',{key:j,title:cell.reason||cell.status},fmt(cell.buy_price))))))))),
-        (research.transaction_matrix || []).map(matrix => h('details',{key:matrix.transaction_id},
-          h('summary',null,`${matrix.transaction_id} · 交割日与配套股数敏感性`),
-          h('p',null,matrix.basis),
-          h('table',null,h('thead',null,h('tr',null,['交割日','配套股数','EPS 年','EPS','7%价格','状态'].map(t=>h('th',{key:t},t)))),
-            h('tbody',null,matrix.cells.map((cell,i)=>h('tr',{key:i},...['close_date','placement_shares','eps_year','eps','buy_price','status'].map(k=>h('td',{key:k},typeof cell[k]==='number'?fmt(cell[k]):cell[k])))))))),
-        h('details',null,h('summary',null,'业务假设和交易桥'),h('pre',null,JSON.stringify({segments:context.segments,finance:context.finance,transactions:context.transactions},null,2))),
-        h('h3',null,'资料来源'),
-        (context.sources || []).map(source=>h('p',{key:source.id},h('a',{href:source.url,target:'_blank',rel:'noreferrer'},source.title || source.id),` · ${source.published_at || (source.retrieved_at ? '取得于 '+source.retrieved_at : '披露日期未核实')} · ${source.locator}`)),
-        h('details',{open:true},h('summary',null,'完整研究报告'),h('pre',{className:'xb-report-body'},result.report || '')))
-    }
-
     function ParamsPanel({ summary, t }) {
       const financial = summary.sector === 'financial'
       const peers = Array.isArray(summary.peerMetrics) ? summary.peerMetrics : []
@@ -3307,9 +3251,7 @@ window.__ModuleLoader__.load({
               )
             : null,
           summary
-            ? summary.research
-              ? h(ResearchPanel, { summary, result, scenario, setScenario })
-              : h(
+            ? h(
                 'div',
                 { className: 'xb-result xb-print-area' },
                 h(
@@ -3704,14 +3646,6 @@ window.__ModuleLoader__.load({
 .xb-report-body { margin: 10px 0 0; max-height: 520px; overflow: auto; padding: 12px; border-radius: 8px;
   background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.06)); font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap; word-break: break-word; }
-.xb-research { line-height: 1.6; }
-.xb-research table { border-collapse: collapse; width: 100%; font-size: 12px; }
-.xb-research th, .xb-research td { padding: 7px; border-bottom: 1px solid #ddd; text-align: right; }
-.xb-research th:first-child, .xb-research td:first-child { text-align: left; }
-.xb-research blockquote { margin: 8px 0; padding: 8px 12px; border-left: 3px solid #94a3b8; }
-.xb-research pre { white-space: pre-wrap; overflow-wrap: anywhere; }
-.xb-research button { padding: 5px 12px; margin: 0 6px 8px 0; border: 1px solid #bbb; border-radius: 6px; }
-.xb-research button[aria-pressed="true"] { font-weight: 700; background: #eff6ff; }
 .xb-disclaimer { margin: 0; font-size: 10px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-implied { margin: -4px 0 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-chart-section { display: flex; flex-direction: column; gap: 12px; }
@@ -3811,17 +3745,6 @@ window.__ModuleLoader__.load({
   .xb-print-area .xb-table-wrap,
   .xb-print-area .xb-industry-block { overflow: visible !important; }
   .xb-print-area .xb-page { overflow: visible !important; height: auto !important; }
-  .xb-research .xb-report-body { max-height: none; overflow: visible; }
-  .xb-research { font-size: 10px; }
-  .xb-research table { font-size: 9px; }
-  .xb-research tr, .xb-research svg { break-inside: avoid; }
-  html:has(.xb-print-area), body:has(.xb-print-area), body *:has(.xb-print-area) {
-    position: static !important; height: auto !important; min-height: 0 !important;
-    max-height: none !important; overflow: visible !important; contain: none !important;
-    transform: none !important; display: block !important;
-  }
-  body:has(.xb-print-area) *:not(:has(.xb-print-area)):not(.xb-print-area):not(.xb-print-area *) { display: none !important; }
-  .xb-print-area { position: static !important; }
 }
 `
 
@@ -3883,7 +3806,6 @@ window.__ModuleLoader__.load({
       apply,
       __test: {
         Page,
-        ResearchPanel,
         ChartFrame,
         PriceChart,
         MetricForecastChart,
