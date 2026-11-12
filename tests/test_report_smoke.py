@@ -80,3 +80,39 @@ def test_financial_report_renders_without_revenue():
     markdown = render_report(bundle)
     assert "增长诊断状态" in markdown
     assert "金融模型不依赖收入" in markdown
+
+
+def test_unavailable_valuation_report_renders_failure_state_without_prices():
+    history = _history("energy")
+    settings = settings_for()
+    assumptions = derive_assumptions(history, settings, EventSet("TEST.SS"))
+    failure = "行业模型不可用：关键经营数据不足；已停止估值，未用通用模型替代"
+    bundle = ReportBundle(
+        target=history,
+        peers=[],
+        assumptions=assumptions,
+        valuations={},
+        selection_notes=["synthetic"],
+        generated_at=date(2026, 11, 12),
+        data_notes=[failure],
+        risks=["risk 1"],
+        model_failure=[failure],
+        sensitivity=[],
+        heatmap={},
+        diagnostics=assumptions.diagnostics,
+        events=EventSet("TEST.SS").to_dict(),
+        driver_model={
+            "profile": "statement",
+            "profile_label": "财务驱动代理",
+            "status": "unavailable",
+            "reason": "关键经营数据不足",
+            "scenarios": {},
+        },
+        valuation_basis="unavailable",
+    )
+    markdown = render_report(bundle)
+    assert "未估值" in markdown
+    assert "行业模型不可用" in markdown
+    assert "已停止估值，未用通用模型替代" in markdown
+    assert "| 基准 7% 买入价 | —（未估值） |" in markdown
+    assert "买入价约 ¥" not in markdown

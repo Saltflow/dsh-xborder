@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from .models import CompanyHistory
+from .models import SHARE_ANOMALY_MARKER, CompanyHistory
 from .util import median, safe_div
 
 
@@ -64,8 +64,19 @@ def capital_allocation(history: CompanyHistory) -> dict[str, float | None]:
     total_dividends = sum(year.dividends_paid or 0.0 for year in history.years)
     total_buybacks = sum(year.buybacks or 0.0 for year in history.years)
     first, last = history.first, history.latest
+
+    def share_quality_ok(year: Any) -> bool:
+        return not any(SHARE_ANOMALY_MARKER in flag for flag in year.flags)
+
+    # A flagged year keeps its original share count, but metrics that depend on
+    # it across periods are suspended rather than silently using bad data.
     shares_change = (
-        last.shares / first.shares - 1.0 if first.shares and last.shares else None
+        last.shares / first.shares - 1.0
+        if first.shares
+        and last.shares
+        and share_quality_ok(first)
+        and share_quality_ok(last)
+        else None
     )
     return {
         "total_cfo": total_cfo if total_cfo else None,

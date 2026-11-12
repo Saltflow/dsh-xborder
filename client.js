@@ -223,6 +223,11 @@ window.__ModuleLoader__.load({
         impliedExit: '终值倍数',
         impliedRoe: '正常化ROE',
         impliedNone: '超出模型合理区间',
+        verdictUnavailable: '未估值（行业模型不可用）',
+        valuationUnavailable:
+          '未估值：行业模型不可用，已停止估值，未用通用模型替代；不输出买入价/卖出价/IRR。',
+        valuationUnavailableReason: '原因：{reason}',
+        driverUnavailable: '业务驱动模型不可用',
         paramsTitle: '参数与论证',
         paramsTerminal: '终值口径',
         paramsWarnings: '模型警告',
@@ -434,6 +439,11 @@ window.__ModuleLoader__.load({
         impliedExit: 'Exit multiple',
         impliedRoe: 'Normalized ROE',
         impliedNone: 'Outside the plausible range',
+        verdictUnavailable: 'Not valued (sector model unavailable)',
+        valuationUnavailable:
+          'Not valued: the sector model is unavailable, so valuation stopped. The generic model was not used as a substitute; no buy/sell price or IRR is shown.',
+        valuationUnavailableReason: 'Reason: {reason}',
+        driverUnavailable: 'Business-driver model unavailable',
         paramsTitle: 'Assumptions and rationale',
         paramsTerminal: 'Terminal basis',
         paramsWarnings: 'Model warnings',
@@ -651,11 +661,15 @@ window.__ModuleLoader__.load({
         x: xOf(point.index),
         y: Number.isFinite(point.central) ? yOf(point.central) : NaN,
       }))
-      const y5 = yOf(finite(summary.sellPrice))
-      const y7 = yOf(finite(summary.buyPrice))
-      const y9 = yOf(finite(summary.sensitivityPrice))
-      const bandTop = Math.min(y5, y9)
-      const bandHeight = Math.abs(y5 - y9)
+      const sellPrice = finite(summary.sellPrice)
+      const buyPrice = finite(summary.buyPrice)
+      const lowPrice = finite(summary.sensitivityPrice)
+      const y5 = sellPrice === null ? null : yOf(sellPrice)
+      const y7 = buyPrice === null ? null : yOf(buyPrice)
+      const y9 = lowPrice === null ? null : yOf(lowPrice)
+      const hasBand = y5 !== null && y9 !== null
+      const bandTop = hasBand ? Math.min(y5, y9) : null
+      const bandHeight = hasBand ? Math.abs(y5 - y9) : null
       const ticks = niceTicks(min, max, 4)
       return h(
         ChartFrame,
@@ -669,7 +683,9 @@ window.__ModuleLoader__.load({
           items: [
             { label: t('historyPrice'), color: '#4d6bfe' },
             { label: t('centralPrice', { multiple: central.label || 'PE/PB' }), color: '#c47f17', dashed: true },
-            { label: t('hurdleBand'), color: 'rgba(77,107,254,.18)' },
+            ...(hasBand
+              ? [{ label: t('hurdleBand'), color: 'rgba(77,107,254,.18)' }]
+              : []),
           ],
         }),
         h(
@@ -700,39 +716,47 @@ window.__ModuleLoader__.load({
               ),
             ),
           ),
-          h('rect', {
-            x: pad.left,
-            y: bandTop,
-            width: width - pad.left - pad.right,
-            height: bandHeight,
-            fill: 'rgba(77,107,254,.07)',
-          }),
-          h('line', {
-            x1: pad.left,
-            x2: width - pad.right,
-            y1: y5,
-            y2: y5,
-            stroke: '#22a06b',
-            strokeDasharray: '5 4',
-            strokeOpacity: 0.8,
-          }),
-          h('line', {
-            x1: pad.left,
-            x2: width - pad.right,
-            y1: y7,
-            y2: y7,
-            stroke: '#4d6bfe',
-            strokeWidth: 1.6,
-          }),
-          h('line', {
-            x1: pad.left,
-            x2: width - pad.right,
-            y1: y9,
-            y2: y9,
-            stroke: '#c47f17',
-            strokeDasharray: '5 4',
-            strokeOpacity: 0.8,
-          }),
+          hasBand
+            ? h('rect', {
+                x: pad.left,
+                y: bandTop,
+                width: width - pad.left - pad.right,
+                height: bandHeight,
+                fill: 'rgba(77,107,254,.07)',
+              })
+            : null,
+          y5 === null
+            ? null
+            : h('line', {
+                x1: pad.left,
+                x2: width - pad.right,
+                y1: y5,
+                y2: y5,
+                stroke: '#22a06b',
+                strokeDasharray: '5 4',
+                strokeOpacity: 0.8,
+              }),
+          y7 === null
+            ? null
+            : h('line', {
+                x1: pad.left,
+                x2: width - pad.right,
+                y1: y7,
+                y2: y7,
+                stroke: '#4d6bfe',
+                strokeWidth: 1.6,
+              }),
+          y9 === null
+            ? null
+            : h('line', {
+                x1: pad.left,
+                x2: width - pad.right,
+                y1: y9,
+                y2: y9,
+                stroke: '#c47f17',
+                strokeDasharray: '5 4',
+                strokeOpacity: 0.8,
+              }),
           h('path', {
             d: linePath(pricePoints, (point) => point.x, (point) => point.y),
             fill: 'none',
@@ -789,9 +813,15 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'xb-inline-legend' },
-          h('span', null, `5% ${price(summary.sellPrice, summary.priceCurrency)}`),
-          h('span', null, `7% ${price(summary.buyPrice, summary.priceCurrency)}`),
-          h('span', null, `9% ${price(summary.sensitivityPrice, summary.priceCurrency)}`),
+          ...[
+            ['5%', summary.sellPrice],
+            ['7%', summary.buyPrice],
+            ['9%', summary.sensitivityPrice],
+          ]
+            .filter(([, value]) => finite(value) !== null)
+            .map(([label, value]) =>
+              h('span', { key: label }, `${label} ${price(value, summary.priceCurrency)}`),
+            ),
         ),
       )
     }
@@ -1933,9 +1963,12 @@ window.__ModuleLoader__.load({
     }
 
     function Verdict({ summary, t, language }) {
+      const valuationUnavailable =
+        summary.valuationBasis === 'unavailable' || summary.buyPrice == null
       const zone = summary.zone || 'unknown'
-      const label =
-        zone === 'buy'
+      const label = valuationUnavailable
+        ? t('verdictUnavailable')
+        : zone === 'buy'
           ? t('verdictBuy')
           : zone === 'hold'
             ? t('verdictHold')
@@ -1943,11 +1976,12 @@ window.__ModuleLoader__.load({
               ? t('verdictSell')
               : '—'
       const distance = Number(summary.distance)
-      const distanceText = Number.isFinite(distance)
-        ? summary.distanceKind === 'drop'
-          ? t('drop', { n: (distance * 100).toFixed(1) })
-          : t('margin', { n: (distance * 100).toFixed(1) })
-        : ''
+      const distanceText =
+        !valuationUnavailable && Number.isFinite(distance)
+          ? summary.distanceKind === 'drop'
+            ? t('drop', { n: (distance * 100).toFixed(1) })
+            : t('margin', { n: (distance * 100).toFixed(1) })
+          : ''
       return h(
         'section',
         { className: `xb-verdict xb-verdict-${zone}` },
@@ -2928,6 +2962,13 @@ window.__ModuleLoader__.load({
           h('strong', null, t('driverTitle')),
           h('span', null, `${model.profileLabel || model.profile || ''} · ${model.status || ''} · ${t('lookback')} ${model.lookbackYears || '—'}${t('years')}`),
         ),
+          (model.status || '') !== 'ok'
+            ? h(
+                'p',
+                { className: 'xb-industry-note' },
+                `${t('driverUnavailable')}${model.profileLabel ? `（${model.profileLabel}）` : ''}：${t('valuationUnavailable')}`,
+              )
+            : null,
         (model.overrides || []).length
           ? h('p', { className: 'xb-industry-note' }, `${t('overrides')}: ${model.overrides.join(', ')}`)
           : null,
@@ -2955,7 +2996,7 @@ window.__ModuleLoader__.load({
               ),
             )
           : null,
-        cross
+        cross && Object.keys(cross).length
           ? h(
               'p',
               { className: 'xb-industry-note' },
@@ -3091,6 +3132,9 @@ window.__ModuleLoader__.load({
       const summary = result?.summary
       const busy = status === 'running'
       const financial = summary?.sector === 'financial'
+      const valuationUnavailable =
+        Boolean(summary) &&
+        (summary.valuationBasis === 'unavailable' || summary.buyPrice == null)
       const implied = summary?.implied || {}
       const impliedText = financial
         ? `${t('impliedRoe')}: ${implied.roe == null ? t('impliedNone') : pct(implied.roe)} · ${t('impliedExit')}: ${implied.exitMultiple == null ? t('impliedNone') : multiple(implied.exitMultiple)}`
@@ -3288,6 +3332,13 @@ window.__ModuleLoader__.load({
                   ),
                 ),
                 h(Verdict, { summary, t, language }),
+                valuationUnavailable
+                  ? h(
+                      'section',
+                      { className: 'xb-growth-warning' },
+                      h('strong', null, t('valuationUnavailable')),
+                    )
+                  : null,
                 h(GrowthWarning, { summary, t }),
                 summary.cache?.stale || summary.cache?.refreshFailed
                   ? h(
@@ -3312,20 +3363,29 @@ window.__ModuleLoader__.load({
                   h(Metric, {
                     label: t('buy7'),
                     value: price(summary.buyPrice, summary.priceCurrency),
-                    tone: 'buy',
+                    tone: valuationUnavailable ? undefined : 'buy',
                   }),
                   h(Metric, {
                     label: t('sell5'),
                     value: price(summary.sellPrice, summary.priceCurrency),
-                    tone: 'sell',
+                    tone: valuationUnavailable ? undefined : 'sell',
                   }),
                   h(Metric, {
                     label: t('irr'),
                     value: pct(summary.currentIrr),
-                    tone: Number(summary.currentIrr) >= 0.07 ? 'buy' : Number(summary.currentIrr) >= 0.05 ? 'hold' : 'sell',
+                    tone:
+                      summary.currentIrr == null
+                        ? undefined
+                        : Number(summary.currentIrr) >= 0.07
+                          ? 'buy'
+                          : Number(summary.currentIrr) >= 0.05
+                            ? 'hold'
+                            : 'sell',
                   }),
                 ),
-                h('p', { className: 'xb-implied' }, impliedText),
+                valuationUnavailable
+                  ? null
+                  : h('p', { className: 'xb-implied' }, impliedText),
                 h(
                   'section',
                   { className: 'xb-chart-section' },
@@ -3456,7 +3516,7 @@ window.__ModuleLoader__.load({
                         })
                       : null,
                     h(TsrWaterfall, { summary, t }),
-                    summary.driverModel?.status === 'ok'
+                    summary.driverModel?.status === 'ok' || valuationUnavailable
                       ? null
                       : h(HeatmapChart, { summary, t }),
                   ),
@@ -3464,10 +3524,10 @@ window.__ModuleLoader__.load({
                 h(PeerComparison, { summary, t, marketFilter: peerMarket }),
                 h(IndustryPanel, { summary, t }),
                 h(DriverPanel, { summary, t }),
-                summary.driverModel?.status === 'ok'
+                summary.driverModel?.status === 'ok' || valuationUnavailable
                   ? null
                   : h(ScenarioTable, { summary, t, language }),
-                summary.driverModel?.status === 'ok'
+                summary.driverModel?.status === 'ok' || valuationUnavailable
                   ? null
                   : h(ParamsPanel, { summary, t }),
                 summary.peers?.length

@@ -17,7 +17,6 @@ from .cache import Cache, DataUnavailable
 from .config import Settings
 from .identity import known_company
 from .models import Company
-from .universe import COMPANIES
 
 logger = logging.getLogger(__name__)
 
@@ -298,7 +297,7 @@ class AutoProvisioner:
                     "美元": "USD",
                     "新加坡元": "SGD",
                     "日元": "JPY",
-                }.get(str(rows[0].get("CURRENCY") or ""), "HKD")
+                }.get(str(rows[0].get("CURRENCY") or ""), "")
         except DataUnavailable:
             pass
         # Banks often have no GMAININDICATOR rows; read the statement currency.
@@ -324,7 +323,10 @@ class AutoProvisioner:
                     return abbr
         except DataUnavailable:
             pass
-        return "HKD"
+        # Both currency lookups failed: do not guess HKD.  An unknown reporting
+        # currency must stay unknown so the pipeline can suspend FX valuation
+        # instead of pricing CNY/USD statements as if they were HKD.
+        return ""
 
     def _hk_industry_rows(self, industry_type: str, belong_industry: str) -> list[dict[str, Any]]:
         filters = []

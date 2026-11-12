@@ -24,6 +24,9 @@ class Settings:
     offline: bool = False
     force_refresh: bool = False
     verbose: bool = False
+    # Generic-model cross-check is a diagnostic, off by default: the default
+    # report must present one model (the business-driver chain when available).
+    cross_check: bool = False
     report_dir: Path = field(default_factory=lambda: REPORT_DIR)
 
     def __post_init__(self) -> None:
@@ -41,9 +44,17 @@ def resolve_company_key(raw: str) -> str:
     from .identity import known_company
 
     company = known_company(raw)
-    if company is None:
-        raise ValueError(f"identity not registered: {raw}")
-    return company.key
+    if company is not None:
+        return company.key
+    # Curated-only tickers (e.g. 601985.SS / 000958.SZ) have no identity entry
+    # but can be built from industry_kpis.yaml; --peers must use the same path
+    # as automatic peer selection instead of failing with KeyError.
+    from .universe import resolve_company
+
+    resolved = resolve_company(raw)
+    if resolved is not None:
+        return resolved.key
+    raise ValueError(f"identity not registered: {raw}")
 
 
 def resolve_peer_keys(raw: str) -> list[str]:
@@ -60,6 +71,7 @@ def settings_for(
     offline: bool = False,
     force_refresh: bool = False,
     verbose: bool = False,
+    cross_check: bool = False,
     report_dir: Path | None = None,
 ) -> Settings:
     return Settings(
@@ -71,5 +83,6 @@ def settings_for(
         offline=offline,
         force_refresh=force_refresh,
         verbose=verbose,
+        cross_check=cross_check,
         report_dir=report_dir or REPORT_DIR,
     )

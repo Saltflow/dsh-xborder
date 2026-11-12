@@ -497,11 +497,7 @@ function summarize(bundle) {
       high: forecastSeries(bundle, 'high', financial),
     },
     central: hostCentral(bundle?.central) ?? centralSeries(target, financial),
-    heatmap:
-      (bundle?.driver_model?.status === 'ok' ||
-      bundle?.valuation_basis === 'pre_listing_appraisal'
-        ? null
-        : bundle?.heatmap) ?? null,
+    heatmap: bundle?.heatmap ?? null,
     assumptions: bundle?.assumptions?.base ?? {},
     rationale: bundle?.assumptions?.rationale ?? {},
     fixed: bundle?.assumptions?.fixed ?? {},

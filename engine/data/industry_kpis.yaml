@@ -315,15 +315,20 @@ companies:
         source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
     transaction:
       closing_date: "2026-01"
+      purchase_listing_date: "2026-01-13"
+      placement_listing_date: "2026-06-10"
       inject_value_cny_bn: 55.394
       divest_value_cny_bn: 15.108
       consideration_gap_cny_bn: 40.285
       issue_price_cny: 3.36
-      purchase_shares_bn: 11.990
-      post_deal_shares_bn: 17.373
+      # 购买资产发行前股本 5,383,418,520 股；新增 11,989,710,207 股后
+      # 17,373,128,727 股；配套融资实际新增 943,396,226 股后 18,316,524,953 股。
+      current_shares_bn: 5.383418520
+      purchase_shares_bn: 11.989710207
+      post_deal_shares_bn: 17.373128727
       placement_raise_cny_bn: 5.0
-      placement_shares_bn: 0.95
-      current_shares_bn: 18.323
+      placement_shares_bn: 0.943396226
+      post_placement_shares_bn: 18.316524953
       commitments_cny_bn:
         "2025": 33.75
         "2026": 30.00

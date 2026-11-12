@@ -6,13 +6,17 @@ single report.  Tier 2 is a small auditable layer: bank ratios come from the
 Eastmoney F10 main-indicator table; coal/oil/insurance/nuclear values come from
 explicitly sourced annual-report or transaction data.  Missing values stay
 missing and are shown as partial coverage.
+
+Curation safety: a local curated profile may be older than the company's
+current industry metadata.  It is still preferred for modelling continuity, but
+``profile_conflict`` surfaces the disagreement explicitly instead of silently
+overriding newer industry information.
 """
 
 from __future__ import annotations
 
 import statistics
 from functools import lru_cache
-from pathlib import Path
 from typing import Any
 
 import yaml
@@ -53,6 +57,17 @@ BANK_FIELDS = (
 
 MAX_YEARS = 7
 
+# Profiles that describe the same underlying business for peer/industry
+# comparison purposes.  ``nuclear_platform`` (pre-listing nuclear assets) and
+# ``nuclear`` (listed nuclear operator) are both nuclear comparables.
+PROFILE_FAMILY = {
+    "nuclear_platform": "nuclear",
+}
+
+
+def profile_family(profile: str) -> str:
+    return PROFILE_FAMILY.get(profile, profile)
+
 
 def _normalize_key(key: str) -> str:
     text = str(key or "").upper()
@@ -62,12 +77,10 @@ def _normalize_key(key: str) -> str:
     return text
 
 
-def profile_for(company: Company) -> str:
-    # Reuse sourced local business metadata; never refetch its report here.
-    curated = _curated_company(company).get("profile")
-    if curated in PROFILE_LABELS and curated != "generic":
-        return curated
-    text = company.subsector.casefold()
+def _metadata_profile(company: Company) -> str | None:
+    """Profile implied by the company's own sector/subsector metadata."""
+
+    text = str(company.subsector or "").casefold()
     if text in PROFILE_LABELS and text != "generic":
         return text
     aliases = {
@@ -90,8 +103,81 @@ def profile_for(company: Company) -> str:
     }
     matches = [key for key, terms in aliases.items() if any(t in text for t in terms)]
     if len(matches) != 1:
-        raise ValueError(f"主营行业无法明确识别：{company.subsector!r}；请补充行业资料")
+        return None
     return matches[0]
+
+
+def profile_for(company: Company) -> str:
+    # Reuse sourced local business metadata; never refetch its report here.
+    curated = _curated_company(company).get("profile")
+    if curated in PROFILE_LABELS and curated != "generic":
+        return curated
+    metadata = _metadata_profile(company)
+    if metadata is not None:
+        return metadata
+    raise ValueError(f"主营行业无法明确识别：{company.subsector!r}；请补充行业资料")
+
+
+def profile_conflict(company: Company) -> dict[str, Any] | None:
+    """Explicitly report a curated-vs-metadata profile disagreement.
+
+    ``profile_for`` keeps the curated profile first for modelling continuity,
+    but a newer company industry metadata value that points at a different
+    business must be surfaced, not silently overridden.  Returns ``None`` when
+    there is no curated profile, no identifiable metadata, or both agree.
+    """
+
+    curated = _curated_company(company).get("profile")
+    if curated not in PROFILE_LABELS or curated == "generic":
+        return None
+    metadata = _metadata_profile(company)
+    if metadata is None or metadata == curated:
+        return None
+    return {
+        "curated": curated,
+        "metadata": metadata,
+        "curated_label": PROFILE_LABELS.get(curated, curated),
+        "metadata_label": PROFILE_LABELS.get(metadata, metadata),
+        "message": "本地画像与行业元数据冲突，需复核",
+    }
+
+
+def curated_company_entry(key: str) -> dict[str, Any] | None:
+    """Return one curated company entry for ``key`` (any A/H/curated ticker)."""
+
+    from .identity import normalize_listing
+
+    try:
+        normalized = normalize_listing(key)
+    except ValueError:
+        normalized = str(key).strip().upper()
+    companies = _curated_data().get("companies") or {}
+    for raw_key, entry in companies.items():
+        if not isinstance(entry, dict):
+            continue
+        try:
+            candidate = normalize_listing(str(raw_key))
+        except ValueError:
+            candidate = str(raw_key).strip().upper()
+        if candidate == normalized or str(raw_key).strip().upper() == str(key).strip().upper():
+            return {"key": candidate, **entry}
+    return None
+
+
+def curated_profile_entries(profile: str) -> list[dict[str, Any]]:
+    """Curated companies sharing one profile family, for peer selection."""
+
+    family = profile_family(profile)
+    entries: list[dict[str, Any]] = []
+    companies = _curated_data().get("companies") or {}
+    for key, entry in companies.items():
+        if not isinstance(entry, dict):
+            continue
+        entry_profile = entry.get("profile")
+        if not entry_profile or profile_family(str(entry_profile)) != family:
+            continue
+        entries.append({"key": str(key), **entry})
+    return entries
 
 
 def _number(value: Any) -> float | None:
@@ -160,6 +246,27 @@ def _peer_median(peers: list[CompanyHistory], section: str = "gross_margin") -> 
     ]
 
 
+def _margin_definition(company: Company) -> str:
+    """Which statement line supplies the denominator-side cost of sales."""
+
+    if company.market == "HK":
+        return "hk_operating_expense"
+    if company.market == "A":
+        return "a_share_operating_cost"
+    return "statement_gross_margin"
+
+
+MARGIN_DEFINITION_LABELS = {
+    "a_share_operating_cost": (
+        "A股营业成本口径（毛利=营业总收入-营业成本，营业成本含折旧摊销）"
+    ),
+    "hk_operating_expense": (
+        "港股营运支出口径（毛利=营运收入-营运支出；是否含折旧摊销/销售/减值需按公司逐项核对）"
+    ),
+    "statement_gross_margin": "报表披露毛利率口径",
+}
+
+
 def gross_margin_panel(
     target: CompanyHistory, peers: list[CompanyHistory]
 ) -> dict[str, Any]:
@@ -179,6 +286,13 @@ def gross_margin_panel(
         }
     points = _gross_margin_series(target)[-MAX_YEARS:]
     stats = _stats(points)
+    definitions = sorted(
+        {
+            _margin_definition(item.company)
+            for item in [target, *peers]
+            if not item.company.is_financial
+        }
+    )
     return {
         "key": "gross_margin",
         "label": "毛利率",
@@ -187,6 +301,8 @@ def gross_margin_panel(
         "peer_median": _peer_median(peers),
         **stats,
         "source": "financial statements / Eastmoney F10 gross margin",
+        "definition": _margin_definition(target.company),
+        "definitions": definitions,
         "note": "毛利率是 Tier1 代理变量；不能替代桶油成本、吨煤成本或 COR。",
     }
 
@@ -400,8 +516,35 @@ def build_industry_panel(
 ) -> dict[str, Any]:
     """Build one report's Tier1 + Tier2 panel without changing valuation."""
     profile = profile_for(target.company)
+    conflict = profile_conflict(target.company)
     tier1 = gross_margin_panel(target, peers)
     notes: list[str] = []
+    curated_entry = _curated_company(target.company)
+    if curated_entry:
+        profile_basis = "本地已整理业务资料"
+        if conflict:
+            profile_basis = (
+                "本地已整理业务资料（与行业元数据冲突，需复核："
+                f"{conflict['curated_label']} vs {conflict['metadata_label']}）"
+            )
+            notes.append(
+                f"画像冲突：本地画像为{conflict['curated_label']}，"
+                f"公司行业元数据为{conflict['metadata_label']}；"
+                "本次仍按本地画像计算，但该画像可能过时，需人工复核，不能视为已确认。"
+            )
+    else:
+        profile_basis = "公司行业元数据"
+    definitions = tier1.get("definitions") or []
+    if {"a_share_operating_cost", "hk_operating_expense"} <= set(definitions):
+        notes.append(
+            "毛利率口径不一致："
+            + "；".join(
+                MARGIN_DEFINITION_LABELS[key]
+                for key in ("a_share_operating_cost", "hk_operating_expense")
+            )
+            + "。本次未逐项对账，A/H 毛利率尚未完全调节一致；不同港股公司列示口径可能不同，"
+            "同行中位数不可直接横比。"
+        )
     if profile == "nuclear_platform":
         tier1 = {
             "key": "gross_margin",
@@ -424,7 +567,8 @@ def build_industry_panel(
     return {
         "profile": profile,
         "profile_label": PROFILE_LABELS.get(profile, profile),
-        "profile_basis": "本地已整理业务资料" if _curated_company(target.company) else "公司行业元数据",
+        "profile_basis": profile_basis,
+        "profile_conflict": conflict,
         "tier1": tier1,
         "tier2": tier2,
         "notes": notes,

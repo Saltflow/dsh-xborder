@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from typing import Any
-
 from .history import (
     capital_allocation,
     central_price_series,
@@ -15,7 +13,6 @@ from .history import (
 )
 from .models import CompanyHistory, ReportBundle, ValuationResult
 from .universe import SECTOR_LABELS
-from .util import median as median_or_none
 from .util import (
     CURRENCY_NAMES,
     fmt_money,
@@ -26,7 +23,7 @@ from .util import (
     fmt_x,
     md_table,
 )
-from .valuation import price_discipline
+from .util import median as median_or_none
 
 
 def _money(value: float | None, currency: str, digits: int = 1) -> str:
@@ -49,6 +46,12 @@ def _price(value: float | None, currency: str) -> str:
     return fmt_price(value, currency)
 
 
+def _axis_text(value: float, kind: str) -> str:
+    """Format a heatmap axis value by its declared kind."""
+
+    return _x(value) if kind == "multiple" else _pct(value)
+
+
 def _window(history: CompanyHistory) -> str:
     return f"FY{history.first.year}–FY{history.latest.year}（{len(history.years)} 个财年）"
 
@@ -63,6 +66,25 @@ def _relative_to_buy(current: float, buy: float) -> str:
 
 def _current_irr(result: ValuationResult) -> str:
     return _pct(result.current_irr) if result.current_irr is not None else "—"
+
+
+# Same-chain growth driver used to invert the price-implied growth rate.  Kept
+# in sync with valuation._GROWTH_LIKE_DRIVERS; nuclear has no single driver.
+_DRIVER_GROWTH_KEYS = {
+    "statement": "revenue_growth",
+    "coal": "volume_growth",
+    "oil_gas": "volume_growth",
+    "bank": "asset_growth",
+    "insurance": "premium_growth",
+}
+
+_DRIVER_GROWTH_LABELS = {
+    "statement": "收入增速",
+    "coal": "销量增速",
+    "oil_gas": "产量增速",
+    "bank": "资产增速",
+    "insurance": "保费增速",
+}
 
 
 def _model_text(bundle: ReportBundle) -> list[str]:
@@ -761,6 +783,20 @@ def _hurdle_table(bundle: ReportBundle) -> str:
 def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
     assumptions = bundle.assumptions
     base = bundle.valuations["base"]
+    model = bundle.driver_model or {}
+    driver_active = model.get("status") == "ok"
+    profile = str(model.get("profile") or "") if driver_active else ""
+    nuclear_terminal = driver_active and profile in ("nuclear", "nuclear_platform")
+    chain_terminal = base.projection.terminal_multiple
+    implied_display = (
+        "不反解（核电终值PE按情景固定）"
+        if nuclear_terminal
+        else "未生成（同链不可解）"
+        if driver_active and base.implied_exit_multiple is None
+        else "超出区间"
+        if base.implied_exit_multiple is None
+        else ""
+    )
     if assumptions.sector == "financial":
         roe = assumptions.base["roe"]
         growth = assumptions.fixed.get("normalized_book_growth", 0.045)
@@ -782,8 +818,16 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
                     _x(justified),
                     f"ROE {roe * 100:.1f}%、长期增长 {growth * 100:.1f}%、要求回报7%的理论PB",
                 ],
-                ["当前价隐含", _x(current_implied), "当前价格倒推的退出PB"],
-                ["基准采用", _x(assumptions.base["terminal_pb"]), "历史中枢，未采用Gordon高值"],
+                [
+                    "当前价隐含",
+                    _x(current_implied) if current_implied is not None else implied_display,
+                    "当前价格倒推的退出PB",
+                ],
+                [
+                    "基准采用",
+                    _x(chain_terminal),
+                    f"主估值链终值口径：{base.projection.terminal_basis}",
+                ],
             ],
         )
         justified_text = f"{justified:.2f}x" if justified is not None else "—"
@@ -813,8 +857,18 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
         [
             ["7年历史中位数", _x(historical), "市场过去愿意支付的中枢"],
             ["7% Gordon 交叉验证", _x(justified), "派息率、增长与7%要求回报一致的理论PE"],
-            ["当前价隐含", _x(current_implied), "当前价格倒推的退出PE"],
-            ["基准采用", _x(assumptions.base["terminal_pe"]), "历史中枢，未采用Gordon高值"],
+            [
+                "当前价隐含",
+                _x(current_implied) if current_implied is not None else implied_display,
+                "当前价格倒推的退出PE"
+                if current_implied is not None or not nuclear_terminal
+                else "核电终值PE按情景固定，无法反解",
+            ],
+            [
+                "基准采用",
+                _x(chain_terminal),
+                f"主估值链终值口径：{base.projection.terminal_basis}",
+            ],
         ],
     )
     justified_text = f"{justified:.1f}x" if justified is not None else "—"
@@ -833,6 +887,11 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
             f"{justified_text}；历史中位数只有{historical_text}。"
             "历史倍数隐含了更高的风险溢价（周期、政策、资源接续）。基准采用历史中位数，"
             "因此7%买入价偏保守；乐观情景仍低于Gordon值，说明报告没有用理论高值掩盖风险。"
+        )
+    if nuclear_terminal:
+        text += (
+            f" 核电业务驱动链的终值PE按情景固定（基准 {chain_terminal:.1f}x），"
+            "因此不反解当前价隐含终值PE，该行显式留空，未借用通用模型。"
         )
     return table, text
 
@@ -857,6 +916,13 @@ def _sensitivity_table(bundle: ReportBundle) -> str:
 def _implied_table(bundle: ReportBundle) -> str:
     result = bundle.valuations["base"]
     summary = growth_summary(bundle.target)
+    model = bundle.driver_model or {}
+    driver_active = model.get("status") == "ok"
+    profile = str(model.get("profile") or "") if driver_active else ""
+    drivers = (
+        ((model.get("scenarios") or {}).get("base") or {}).get("drivers") or {}
+    )
+    missing_text = "未生成（同链不可解）" if driver_active else "超出区间"
     rows: list[list[str]] = []
     if bundle.target.company.sector == "financial":
         rows.append(
@@ -864,8 +930,8 @@ def _implied_table(bundle: ReportBundle) -> str:
                 "终值 PB",
                 _x(result.implied_exit_multiple)
                 if result.implied_exit_multiple is not None
-                else "超出区间",
-                _x(bundle.assumptions.base["terminal_pb"]),
+                else missing_text,
+                _x(result.projection.terminal_multiple),
                 _x(
                     median_or_none(
                         [
@@ -886,11 +952,25 @@ def _implied_table(bundle: ReportBundle) -> str:
             ]
         )
     else:
+        growth_key = (
+            _DRIVER_GROWTH_KEYS.get(profile) if driver_active else "revenue_growth"
+        )
+        if driver_active and growth_key is None:
+            growth_label = "隐含增长率（核电驱动不可定义）"
+            growth_base = None
+        elif driver_active:
+            growth_label = f"隐含{_DRIVER_GROWTH_LABELS.get(profile, '驱动增速')}（同链）"
+            growth_base = drivers.get(growth_key)
+        else:
+            growth_label = "7年收入年化增速"
+            growth_base = bundle.assumptions.base["revenue_growth"]
         rows.append(
             [
-                "7年收入年化增速",
-                _pct(result.implied_growth) if result.implied_growth is not None else "超出区间",
-                _pct(bundle.assumptions.base["revenue_growth"]),
+                growth_label,
+                _pct(result.implied_growth)
+                if result.implied_growth is not None
+                else missing_text,
+                _pct(growth_base) if growth_base is not None else "—",
                 _pct(summary["revenue_cagr"]),
             ]
         )
@@ -899,8 +979,8 @@ def _implied_table(bundle: ReportBundle) -> str:
                 "终值 PE",
                 _x(result.implied_exit_multiple)
                 if result.implied_exit_multiple is not None
-                else "超出区间",
-                _x(bundle.assumptions.base["terminal_pe"]),
+                else missing_text,
+                _x(result.projection.terminal_multiple),
                 _x(
                     median_or_none(
                         [
@@ -1216,34 +1296,39 @@ def _chart_data_section(bundle: ReportBundle) -> str:
         )
     )
     lines.append("")
-    driver_active = (bundle.driver_model or {}).get("status") == "ok"
-    if (
-        not driver_active
-        and bundle.valuation_basis != "pre_listing_appraisal"
-        and bundle.heatmap
-    ):
+    if bundle.valuation_basis != "pre_listing_appraisal" and bundle.heatmap:
         heat = bundle.heatmap
         x_values = [float(value) for value in heat.get("x_values", [])]
         y_values = [float(value) for value in heat.get("y_values", [])]
         values = heat.get("values", [])
         x_label = str(heat.get("x_label", "X"))
         y_label = str(heat.get("y_label", "Y"))
-        headers = [f"{y_label} \\ {x_label}"] + [_x(value) for value in x_values]
+        x_kind = str(heat.get("x_kind") or "multiple")
+        y_kind = str(heat.get("y_kind") or "pct")
+        headers = [f"{y_label} \\ {x_label}"] + [
+            _axis_text(value, x_kind) for value in x_values
+        ]
         heat_rows = []
         for index in range(len(y_values) - 1, -1, -1):
             row_values = values[index] if index < len(values) else []
             heat_rows.append(
-                [_pct(y_values[index])]
+                [_axis_text(y_values[index], y_kind)]
                 + [_price(float(value), company.financial_currency) for value in row_values]
             )
         lines.append("### 9.3 7% hurdle 敏感性矩阵")
         lines.append("")
         lines.append(md_table(headers, heat_rows))
         lines.append("")
+        chain_label = (
+            "业务驱动模型（与主估值同一链）"
+            if heat.get("chain") == "driver"
+            else "通用模型（与主估值同一链）"
+        )
         lines.append(
-            f"矩阵单元格为 7% hurdle 买入价（{company.financial_currency}）；"
-            f"基准假设为 {x_label}={_x(float(heat.get('base_x', 0)))}、"
-            f"{y_label}={_pct(float(heat.get('base_y', 0)))}。"
+            f"矩阵使用{chain_label}，单元格为 7% hurdle 买入价"
+            f"（{company.financial_currency}）；中心格严格等于主估值 7% 买入价。"
+            f"基准假设为 {x_label}={_axis_text(float(heat.get('base_x', 0)), x_kind)}、"
+            f"{y_label}={_axis_text(float(heat.get('base_y', 0)), y_kind)}。"
         )
         lines.append("")
     diagnostics = bundle.diagnostics or {}
@@ -1305,7 +1390,9 @@ def _driver_section(bundle: ReportBundle) -> str:
     lines.append("")
     if model.get("status") != "ok":
         lines.append(
-            f"- 驱动模型未启用：{model.get('reason') or '数据不足'}；本报告回退 generic。"
+            "**行业模型不可用**："
+            f"{model.get('reason') or '关键经营数据不足'}；"
+            "已停止估值，未用通用模型替代。"
         )
         lines.append("")
         return "\n".join(lines)
@@ -1602,29 +1689,54 @@ def _industry_section(bundle: ReportBundle) -> str:
     return "\n".join(lines)
 
 
+def _failure_reason(bundle: ReportBundle) -> str:
+    model = bundle.driver_model or {}
+    reason = str(model.get("reason") or "").strip()
+    if reason:
+        return reason
+    for item in [*bundle.model_failure, *bundle.data_notes]:
+        text = str(item)
+        if text.startswith("行业模型不可用："):
+            body = text.split("：", 1)[1]
+            return body.split("；", 1)[0]
+    return "关键行业经营数据不足"
+
+
 def render_report(bundle: ReportBundle) -> str:
     company = bundle.target.company
     latest = bundle.target.latest
-    base = bundle.valuations["base"]
-    low = bundle.valuations["low"]
-    high = bundle.valuations["high"]
+    unavailable = bundle.valuation_basis == "unavailable" or not bundle.valuations
+    base = bundle.valuations.get("base") if bundle.valuations else None
     current = bundle.target.current_price
-    buy_price = base.buy_price_quote
-    sell_price = base.sell_price_quote
-    status = {
-        "buy": "满足7% hurdle（可买区）",
-        "hold": "仅满足5% hurdle，不满足7%（持有/等待区）",
-        "sell": "不满足5% hurdle（高估/卖出区）",
-        "unknown": "—",
-    }.get(base.zone, "—")
-    gap = base.distance
+    buy_price = base.buy_price_quote if base else None
+    sell_price = base.sell_price_quote if base else None
+    status = (
+        {
+            "buy": "满足7% hurdle（可买区）",
+            "hold": "仅满足5% hurdle，不满足7%（持有/等待区）",
+            "sell": "不满足5% hurdle（高估/卖出区）",
+            "unknown": "—",
+        }.get(base.zone, "—")
+        if base is not None
+        else "未估值"
+    )
+    gap = base.distance if base is not None else None
     gap_text = (
-        f"需下跌 {gap * 100:.1f}% 才到7%买入价"
-        if gap is not None and base.distance_kind == "drop"
+        "—"
+        if unavailable
+        else f"需下跌 {gap * 100:.1f}% 才到7%买入价"
+        if gap is not None and base is not None and base.distance_kind == "drop"
         else f"低于7%买入价 {gap * 100:.1f}%（安全边际）"
-        if gap is not None and base.distance_kind == "margin"
+        if gap is not None and base is not None and base.distance_kind == "margin"
         else "—"
     )
+    failure_reason = _failure_reason(bundle) if unavailable else ""
+    if unavailable:
+        valuation_state = "未估值（行业模型不可用）"
+    elif (bundle.driver_model or {}).get("status") == "ok":
+        valuation_state = "业务驱动模型"
+    else:
+        valuation_state = "通用模型"
 
     lines: list[str] = []
     lines.append(f"# 跨市场投研报告｜{company.name}（{company.key}）")
@@ -1632,12 +1744,20 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append(
         f"**研究日期**：{bundle.generated_at.isoformat()} ｜ "
         f"**历史窗口**：{_window(bundle.target)} ｜ "
-        f"**预测期**：{len(base.projection.years)} 年 ｜ "
+        f"**预测期**：{len(base.projection.years) if base is not None else '—'} 年 ｜ "
+        f"**估值状态**：{valuation_state} ｜ "
         f"**财报币种**：{company.financial_currency} ｜ "
         f"**价格币种**：{company.price_currency}"
     )
     lines.append("")
-    if bundle.valuation_basis == "pre_listing_appraisal":
+    if unavailable:
+        lines.append(
+            f"> **结论先行**：当前价 {_price(current, company.price_currency)}；"
+            "**未估值**。"
+            f"行业模型不可用：{failure_reason}；已停止估值，未用通用模型替代，"
+            "因此本报告不输出买入价、卖出价与 IRR。"
+        )
+    elif bundle.valuation_basis == "pre_listing_appraisal":
         lines.append(
             f"> **结论先行**：当前价 {_price(current, company.price_currency)}；"
             f"上市前目标资产每股评估值约 {_price(buy_price, company.price_currency)}，"
@@ -1674,7 +1794,17 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append("")
     lines.append("## 0. 价格纪律")
     lines.append("")
-    if bundle.valuation_basis == "pre_listing_appraisal":
+    if unavailable:
+        rows = [
+            ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
+            ["基准 7% 买入价", "—（未估值）"],
+            ["基准 5% 卖出价", "—（未估值）"],
+            ["当前价对应基准 IRR", "—"],
+            ["判断", "未估值（行业模型不可用）"],
+            ["原因", failure_reason],
+            ["说明", "已停止估值，未用通用模型替代；不输出买入价、目标价或 IRR"],
+        ]
+    elif bundle.valuation_basis == "pre_listing_appraisal":
         rows = [
             ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
             ["目标资产每股评估值（未桥接）", _price(buy_price, company.price_currency)],
@@ -1692,7 +1822,7 @@ def render_report(bundle: ReportBundle) -> str:
             ["距 7% 买入价", gap_text],
             ["误差边界", "±15%–20%（终值倍数与正常化利润率是主要误差源）"],
         ]
-    if company.price_currency != company.financial_currency:
+    if not unavailable and company.price_currency != company.financial_currency:
         rows.insert(
             1,
             [
@@ -1702,7 +1832,13 @@ def render_report(bundle: ReportBundle) -> str:
         )
     lines.append(md_table(["项目", "数值"], rows))
     lines.append("")
-    if bundle.valuation_basis == "pre_listing_appraisal":
+    if unavailable:
+        lines.append(
+            "**价格纪律的解释**：行业模型不可用时本报告停止估值："
+            "不给出买入价/卖出价/目标价，也不切换到通用模型重算——"
+            "换一条计算链会得到与主结论无关的价格。修复关键经营数据后重新生成报告。"
+        )
+    elif bundle.valuation_basis == "pre_listing_appraisal":
         lines.append(
             "**价格纪律的解释**：这是重大资产置换/借壳交易的上市前评估口径，"
             "不是普通上市公司的 7% hurdle。目标资产每股评估值尚未加回剩余资产、"
@@ -1877,132 +2013,207 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
 
     driver_active = (bundle.driver_model or {}).get("status") == "ok"
-    lines.append(
-        "## 4. 三情景假设（generic cross-check）"
-        if driver_active
-        else "## 4. 三情景假设"
+    model = bundle.driver_model or {}
+    profile = str(model.get("profile") or "") if driver_active else ""
+    drivers = (
+        ((model.get("scenarios") or {}).get("base") or {}).get("drivers") or {}
     )
-    lines.append("")
-    if driver_active:
-        lines.append(
-            "> 主估值已切换为 **业务驱动模型**（2.6）；本节参数是 generic 交叉验证，"
-            "不是主模型的驱动值。主模型的驱动值/校准见 2.6。"
-        )
-        lines.append("")
-    lines.append(
-        f"每个情景只保留 3–5 个关键变量；其余参数固定（回购率、预测期、会计口径）。"
-        f"基准起点的最新财年为 FY{latest.year}。"
-    )
-    lines.append("")
-    lines.append(_assumption_table(bundle))
-    lines.append("")
-    lines.append("### 4.1 基准情景七年预测")
-    lines.append("")
-    if (
-        bundle.target.ttm_revenue
-        and latest.revenue
-        and company.sector != "financial"
-        and abs(bundle.target.ttm_revenue / latest.revenue - 1) > 0.03
-    ):
-        lines.append(
-            f"**起点口径**：基准收入使用 TTM {_money(bundle.target.ttm_revenue, company.financial_currency)}"
-            f"（最新季度滚动12个月），而不是 FY{latest.year} 年报收入 "
-            f"{_money(latest.revenue, company.financial_currency)}；"
-            "这是为了反映资产注入/最新经营规模，历史表仍为年报口径。"
-        )
-        lines.append("")
-    lines.append(_projection_table(bundle))
-    lines.append("")
-    lines.append(
-        f"基准情景终值：**{_price(base.projection.terminal_value, company.financial_currency)}**，"
-        f"口径为 {base.projection.terminal_basis}。"
-    )
-    lines.append("")
-    if (
-        bundle.target.current_shares
-        and latest.shares
-        and abs(bundle.target.current_shares / latest.shares - 1) > 0.03
-    ):
-        lines.append(
-            f"**股本口径提示**：前瞻 EPS 使用当前股本 {fmt_shares(bundle.target.current_shares)}，"
-            f"而 FY{latest.year} 报告 EPS 使用加权/期末股本 {fmt_shares(latest.shares)}。"
-            "若新增股份对应的资产盈利尚未完整体现在最新年报中，FY2026E EPS 会被低估；"
-            "本报告未做 pro forma 重述。"
-        )
-        lines.append("")
-    if base.projection.warnings:
-        lines.append("**基准情景警告**：")
-        for warning in base.projection.warnings:
-            lines.append(f"- {warning}")
-        lines.append("")
-
-    lines.append("## 5. Hurdle 估值：5% / 7% / 9%")
-    lines.append("")
-    lines.append(_hurdle_table(bundle))
-    lines.append("")
-    lines.append(
-        "价格为对应 hurdle 下、未来股息与终值现金流贴现值；不是目标价，而是“在这个价格买入，"
-        "长期年化回报约等于该 hurdle”的上限。"
-    )
-    lines.append("")
-    terminal_table, terminal_text = _terminal_cross_check(bundle)
-    lines.append("### 5.1 终值倍数的经济交叉检验")
-    lines.append("")
-    lines.append(terminal_table)
-    lines.append("")
-    lines.append(terminal_text)
-    lines.append("")
-    lines.append("### 5.2 关键变量敏感性（基准情景，7% hurdle）")
-    lines.append("")
-    lines.append(_sensitivity_table(bundle))
-    lines.append("")
-    lines.append(
-        "敏感性只移动一个变量，其他保持不变；真实世界变量相关，不能把单变量结果相加。"
-    )
-    lines.append("")
-
-    lines.append("## 6. 当前市价隐含的盈利与增长预期")
-    lines.append("")
-    lines.append(_implied_table(bundle))
-    lines.append("")
-    summary = growth_summary(bundle.target)
-    if bundle.target.company.sector == "financial":
-        lines.append(
-            "银行不报告“隐含ROE”单变量解，因为ROE与终值PB必须同向变动；"
-            "固定PB反推ROE会得到误导性的低值。这里改用**当前价隐含终值PB**与"
-            "**基准情景当前IRR**来表达市场预期："
-        )
+    if unavailable:
+        lines.append("## 4. 三情景假设：未生成")
         lines.append("")
         lines.append(
-            f"- 当前价隐含终值PB约 **{_x(base.implied_exit_multiple)}**，"
-            f"基准假设 {_x(bundle.assumptions.base['terminal_pb'])}；"
-            "市场在定价资产质量、资本管制与ROE持续性风险。"
+            "行业模型不可用，本报告已停止估值：未生成三情景假设、七年预测、"
+            "hurdle 价格、终值交叉检验、敏感性矩阵与隐含增长。"
+            "为避免把另一条计算链的参数当作结论，未使用通用模型替代。"
         )
+        lines.append("")
+        lines.append("## 5. Hurdle 估值：未生成")
+        lines.append("")
         lines.append(
-            f"- 若基准假设成立，当前价对应 IRR **{_current_irr(base)}**，"
-            "高于7% hurdle；这只说明按7%门槛价格低于买入价，"
-            "不等于市场定价错误——市场可能要求更高的股权风险溢价。"
+            "未生成 5% / 7% / 9% hurdle 价格、终值倍数交叉检验与关键变量敏感性；"
+            "本报告不输出任何买入价、卖出价或 IRR。"
         )
+        lines.append("")
+        lines.append("## 6. 当前市价隐含的盈利与增长预期：未生成")
+        lines.append("")
+        lines.append(
+            "缺少同一驱动链时，反解当前价隐含的增长/终值倍数没有经济含义，"
+            "因此显式留空，也没有改用通用模型反解。"
+        )
+        lines.append("")
+    elif driver_active and not bundle.cross_check:
+        lines.append("## 4. 三情景假设：默认不生成 generic 对照")
+        lines.append("")
+        lines.append(
+            "默认报告只使用业务驱动模型（见 2.6）；generic 对照是诊断用途，"
+            "本次未运行，因此这里不展示第二套假设、七年预测或 generic 价格。"
+            "如需诊断，可用 `--cross-check` 重新生成。"
+        )
+        lines.append("")
     else:
-        if base.implied_growth is not None:
+        lines.append(
+            "## 4. 三情景假设（generic cross-check）"
+            if driver_active
+            else "## 4. 三情景假设"
+        )
+        lines.append("")
+        if driver_active:
             lines.append(
-                f"当前价隐含的7年收入年化增速约 **{_pct(base.implied_growth)}**，"
-                f"基准假设 {_pct(bundle.assumptions.base['revenue_growth'])}，"
-                f"历史实现 {_pct(summary['revenue_cagr'])}。"
+                "> 主估值已切换为 **业务驱动模型**（2.6）；本节参数是 generic 交叉验证，"
+                "不是主模型的驱动值。主模型的驱动值/校准见 2.6。"
+            )
+            lines.append("")
+        lines.append(
+            f"每个情景只保留 3–5 个关键变量；其余参数固定（回购率、预测期、会计口径）。"
+            f"基准起点的最新财年为 FY{latest.year}。"
+        )
+        lines.append("")
+        lines.append(_assumption_table(bundle))
+        lines.append("")
+        lines.append("### 4.1 基准情景七年预测")
+        lines.append("")
+        if (
+            bundle.target.ttm_revenue
+            and latest.revenue
+            and company.sector != "financial"
+            and abs(bundle.target.ttm_revenue / latest.revenue - 1) > 0.03
+        ):
+            lines.append(
+                f"**起点口径**：基准收入使用 TTM {_money(bundle.target.ttm_revenue, company.financial_currency)}"
+                f"（最新季度滚动12个月），而不是 FY{latest.year} 年报收入 "
+                f"{_money(latest.revenue, company.financial_currency)}；"
+                "这是为了反映资产注入/最新经营规模，历史表仍为年报口径。"
+            )
+            lines.append("")
+        lines.append(_projection_table(bundle))
+        lines.append("")
+        lines.append(
+            f"基准情景终值：**{_price(base.projection.terminal_value, company.financial_currency)}**，"
+            f"口径为 {base.projection.terminal_basis}。"
+        )
+        lines.append("")
+        if (
+            bundle.target.current_shares
+            and latest.shares
+            and abs(bundle.target.current_shares / latest.shares - 1) > 0.03
+        ):
+            lines.append(
+                f"**股本口径提示**：前瞻 EPS 使用当前股本 {fmt_shares(bundle.target.current_shares)}，"
+                f"而 FY{latest.year} 报告 EPS 使用加权/期末股本 {fmt_shares(latest.shares)}。"
+                "若新增股份对应的资产盈利尚未完整体现在最新年报中，FY2026E EPS 会被低估；"
+                "本报告未做 pro forma 重述。"
+            )
+            lines.append("")
+        if base.projection.warnings:
+            lines.append("**基准情景警告**：")
+            for warning in base.projection.warnings:
+                lines.append(f"- {warning}")
+            lines.append("")
+
+        lines.append("## 5. Hurdle 估值：5% / 7% / 9%")
+        lines.append("")
+        lines.append(_hurdle_table(bundle))
+        lines.append("")
+        lines.append(
+            "价格为对应 hurdle 下、未来股息与终值现金流贴现值；不是目标价，而是“在这个价格买入，"
+            "长期年化回报约等于该 hurdle”的上限。"
+        )
+        lines.append("")
+        terminal_table, terminal_text = _terminal_cross_check(bundle)
+        lines.append("### 5.1 终值倍数的经济交叉检验")
+        lines.append("")
+        lines.append(terminal_table)
+        lines.append("")
+        lines.append(terminal_text)
+        lines.append("")
+        lines.append("### 5.2 关键变量敏感性（基准情景，7% hurdle）")
+        lines.append("")
+        lines.append(_sensitivity_table(bundle))
+        lines.append("")
+        lines.append(
+            "敏感性只移动一个变量，其他保持不变；基准行与主估值为同一投影链，"
+            "真实世界变量相关，不能把单变量结果相加。"
+        )
+        lines.append("")
+
+        lines.append("## 6. 当前市价隐含的盈利与增长预期")
+        lines.append("")
+        lines.append(_implied_table(bundle))
+        lines.append("")
+        summary = growth_summary(bundle.target)
+        if bundle.target.company.sector == "financial":
+            lines.append(
+                "银行不报告“隐含ROE”单变量解，因为ROE与终值PB必须同向变动；"
+                "固定PB反推ROE会得到误导性的低值。这里改用**当前价隐含终值PB**与"
+                "**基准情景当前IRR**来表达市场预期："
+            )
+            lines.append("")
+            lines.append(
+                f"- 当前价隐含终值PB约 **{_x(base.implied_exit_multiple)}**，"
+                f"基准终值倍数 {_x(base.projection.terminal_multiple)}；"
+                "市场在定价资产质量、资本管制与ROE持续性风险。"
+            )
+            lines.append(
+                f"- 若基准假设成立，当前价对应 IRR **{_current_irr(base)}**，"
+                "高于7% hurdle；这只说明按7%门槛价格低于买入价，"
+                "不等于市场定价错误——市场可能要求更高的股权风险溢价。"
             )
         else:
-            lines.append(
-                "当前价隐含的收入增速超出 -25%–35% 的求解区间；说明价格包含了模型外的极端预期，"
-                "不应为了拟合价格而强行外推增长。"
-            )
-        if base.implied_exit_multiple is not None:
-            lines.append(
-                f"当前价隐含的终值 PE 约 **{_x(base.implied_exit_multiple)}**，"
-                f"基准假设 {_x(bundle.assumptions.base['terminal_pe'])}。"
-            )
-        else:
-            lines.append("当前价隐含的终值倍数超出合理区间，无法用单变量解释。")
-    lines.append("")
+            if base.implied_growth is not None:
+                if driver_active:
+                    growth_key = _DRIVER_GROWTH_KEYS.get(profile)
+                    growth_label = _DRIVER_GROWTH_LABELS.get(profile, "同链驱动")
+                    growth_base = drivers.get(growth_key) if growth_key else None
+                    lines.append(
+                        f"当前价隐含的{growth_label}约 **{_pct(base.implied_growth)}**"
+                        "（同链业务驱动反解），基准驱动值 "
+                        f"{_pct(growth_base) if growth_base is not None else '—'}，"
+                        f"历史实现收入CAGR {_pct(summary['revenue_cagr'])}。"
+                    )
+                else:
+                    lines.append(
+                        f"当前价隐含的7年收入年化增速约 **{_pct(base.implied_growth)}**，"
+                        f"基准假设 {_pct(bundle.assumptions.base['revenue_growth'])}，"
+                        f"历史实现 {_pct(summary['revenue_cagr'])}。"
+                    )
+            else:
+                if driver_active:
+                    growth_key = _DRIVER_GROWTH_KEYS.get(profile)
+                    if growth_key is None:
+                        lines.append(
+                            "未生成隐含增长率：核电收入由机组投产/利用小时/电价驱动，"
+                            "无法用单一增长变量反解，已显式置空（未使用通用收入增长模型）。"
+                        )
+                    else:
+                        growth_label = _DRIVER_GROWTH_LABELS.get(profile, "同链驱动")
+                        lines.append(
+                            f"未生成隐含增长率：同链{growth_label}无法在合理区间反解出当前价"
+                            "（该驱动可能不直接进入利润，或预期超出区间），"
+                            "已显式置空（未使用通用模型）。"
+                        )
+                else:
+                    lines.append(
+                        "当前价隐含的收入增速超出 -25%–35% 的求解区间；说明价格包含了模型外的极端预期，"
+                        "不应为了拟合价格而强行外推增长。"
+                    )
+            if base.implied_exit_multiple is not None:
+                lines.append(
+                    f"当前价隐含的终值 PE 约 **{_x(base.implied_exit_multiple)}**，"
+                    f"基准终值倍数 {_x(base.projection.terminal_multiple)}。"
+                )
+            else:
+                if driver_active and profile in ("nuclear", "nuclear_platform"):
+                    lines.append(
+                        "未生成隐含终值PE：核电终值PE按情景固定，无法反解，已置空。"
+                    )
+                elif driver_active:
+                    lines.append(
+                        "未生成隐含终值倍数：同链反解无法在合理区间内重建，"
+                        "已显式置空（未使用通用模型）。"
+                    )
+                else:
+                    lines.append("当前价隐含的终值倍数超出合理区间，无法用单变量解释。")
+        lines.append("")
 
     lines.append("## 7. 三项最重要的风险与模型失效条件")
     lines.append("")
@@ -2069,42 +2280,51 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append("## 10. 最终回答")
     lines.append("")
-    if base.zone in ("hold", "sell"):
+    if unavailable:
         lines.append(
-            f"**当前价格不满足7% hurdle。** 当前价 {_price(current, company.price_currency)} "
-            f"高于基准7%买入价 {_price(buy_price, company.price_currency)}；"
-            f"按基准情景需下跌 **{(base.distance or 0) * 100:.1f}%** 才进入可买区。"
+            f"**未估值。** 当前价 {_price(current, company.price_currency)} 仅作行情参考；"
+            f"行业模型不可用：{failure_reason}。"
+            "本报告已停止估值，未给出买入价、卖出价或目标价，"
+            "也未用通用模型替代。修复关键经营数据后重新生成报告。"
         )
+        lines.append("")
     else:
+        if base.zone in ("hold", "sell"):
+            lines.append(
+                f"**当前价格不满足7% hurdle。** 当前价 {_price(current, company.price_currency)} "
+                f"高于基准7%买入价 {_price(buy_price, company.price_currency)}；"
+                f"按基准情景需下跌 **{(base.distance or 0) * 100:.1f}%** 才进入可买区。"
+            )
+        else:
+            lines.append(
+                f"**当前价格满足7% hurdle。** 当前价 {_price(current, company.price_currency)} "
+                f"低于基准7%买入价 {_price(buy_price, company.price_currency)}，"
+                f"安全边际约 **{(base.distance or 0) * 100:.1f}%**，无需下跌。"
+            )
+        lines.append("")
         lines.append(
-            f"**当前价格满足7% hurdle。** 当前价 {_price(current, company.price_currency)} "
-            f"低于基准7%买入价 {_price(buy_price, company.price_currency)}，"
-            f"安全边际约 **{(base.distance or 0) * 100:.1f}%**，无需下跌。"
-        )
-    lines.append("")
-    lines.append(
-        md_table(
-            ["情景", "7%买入价", "相对当前价"],
-            [
+            md_table(
+                ["情景", "7%买入价", "相对当前价"],
                 [
-                    bundle.valuations[s].label,
-                    _price(bundle.valuations[s].buy_price_quote, company.price_currency),
-                    _relative_to_buy(current, bundle.valuations[s].buy_price_quote),
-                ]
-                for s in ("low", "base", "high")
-            ],
+                    [
+                        bundle.valuations[s].label,
+                        _price(bundle.valuations[s].buy_price_quote, company.price_currency),
+                        _relative_to_buy(current, bundle.valuations[s].buy_price_quote),
+                    ]
+                    for s in ("low", "base", "high")
+                ],
+            )
         )
-    )
-    lines.append("")
-    lines.append(
-        f"- 5% hurdle 卖出价：{_price(sell_price, company.price_currency)}；"
-        f"当前价{'高于' if current > sell_price else '低于'}卖出价，"
-        f"对应{'减仓/卖出' if current > sell_price else '持有/可买'}区间。"
-    )
-    lines.append(
-        "- 价格应作为区间与纪律使用，误差边界约 ±15%–20%；终值倍数和正常化利润率是最大误差源。"
-    )
-    lines.append("")
+        lines.append("")
+        lines.append(
+            f"- 5% hurdle 卖出价：{_price(sell_price, company.price_currency)}；"
+            f"当前价{'高于' if current > sell_price else '低于'}卖出价，"
+            f"对应{'减仓/卖出' if current > sell_price else '持有/可买'}区间。"
+        )
+        lines.append(
+            "- 价格应作为区间与纪律使用，误差边界约 ±15%–20%；终值倍数和正常化利润率是最大误差源。"
+        )
+        lines.append("")
 
     lines.append("## 附录：公式与口径")
     lines.append("")

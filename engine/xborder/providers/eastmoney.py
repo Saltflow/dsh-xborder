@@ -60,6 +60,22 @@ def _sum(*values: Any) -> float | None:
     return sum(numbers) if numbers else None
 
 
+def _gross_margin_value(revenue: Any, cost_of_sales: Any) -> float | None:
+    """One gross-margin formula for both markets: (revenue - cost) / revenue.
+
+    A-share ``OPERATE_COST`` includes depreciation/amortisation; the HK
+    statement presents ``营运支出`` (operating expenses) *before* DD&A, selling
+    and impairment.  The formula is shared, the statement definition is not,
+    so callers must record which definition produced the number.
+    """
+
+    income = _to_float(revenue)
+    cost = _to_float(cost_of_sales)
+    if income is None or income == 0 or cost is None:
+        return None
+    return (income - cost) / income
+
+
 def _date(row: dict[str, Any], key: str = "REPORT_DATE") -> date | None:
     return parse_date(row.get(key))
 
@@ -271,14 +287,37 @@ class EastmoneyProvider:
             revenue = _first(row.get("TOTALOPERATEREVE"), inc.get("TOTAL_OPERATE_INCOME"))
             eps = _first(row.get("EPSJB"), inc.get("BASIC_EPS"))
             bvps = _first(row.get("BPS"))
+            flags: list[str] = []
             # TOTAL_SHARE in the main-indicator table is the *latest* share
             # count repeated on every historical row, not the period-end
-            # count.  Use balance-sheet share capital (par value CNY 1) first.
-            shares = _first(
-                bal.get("SHARE_CAPITAL"),
-                row.get("TOTAL_SHARE"),
-                (net_income / eps) if net_income is not None and eps else None,
+            # count.  Balance-sheet share capital is the period-end proxy, but
+            # it is sometimes a capital *amount* or another capital line; the
+            # repository reconciles >20% deviations against the current count.
+            share_capital = _first(bal.get("SHARE_CAPITAL"))
+            latest_share_count = _first(row.get("TOTAL_SHARE"))
+            implied_shares = (
+                net_income / eps
+                if net_income is not None and eps not in (None, 0)
+                else None
             )
+            shares = _first(share_capital, latest_share_count, implied_shares)
+            shares_source = (
+                "eastmoney:A-share balance sheet (share capital)"
+                if share_capital
+                else "eastmoney:A-share main indicators (latest total shares)"
+                if latest_share_count
+                else "derived: attributable net income / EPS"
+            )
+            if (
+                share_capital
+                and latest_share_count
+                and abs(share_capital / latest_share_count - 1.0) > 0.20
+            ):
+                flags.append(
+                    f"期末股本字段({share_capital / 1e9:.2f}bn)与最新总股本"
+                    f"({latest_share_count / 1e9:.2f}bn)差异>20%；"
+                    "该字段可能为股本金额或加权口径，不能直接当作股份数"
+                )
             equity = _first(
                 bal.get("TOTAL_PARENT_EQUITY"),
                 (bvps * shares) if bvps and shares else None,
@@ -293,6 +332,35 @@ class EastmoneyProvider:
 
             roe_pct = _first(row.get("ROEJQ"))
             gross_margin_pct = _first(row.get("XSMLL"))
+            operate_cost = _first(inc.get("OPERATE_COST"))
+            gross_margin: float | None = None
+            gross_margin_source = "eastmoney:A-share main indicators (XSMLL)"
+            if operate_cost is not None and revenue:
+                gross_margin = _gross_margin_value(revenue, operate_cost)
+                gross_margin_source = (
+                    "derived: (营业总收入-营业成本)/营业总收入；"
+                    "营业成本含折旧摊销"
+                )
+                if (
+                    gross_margin is not None
+                    and gross_margin_pct is not None
+                    and abs(gross_margin_pct / 100.0 - gross_margin) > 0.005
+                ):
+                    flags.append(
+                        f"F10 XSMLL={gross_margin_pct:.2f}% 与利润表推导毛利率"
+                        f" {gross_margin * 100:.2f}% 差异>0.5pp；采用利润表推导口径"
+                    )
+            elif gross_margin_pct is not None:
+                gross_margin = gross_margin_pct / 100.0
+                flags.append(
+                    "缺少利润表营业成本，毛利率退回 F10 XSMLL；该口径未与报表独立核对"
+                )
+            if company.dual_listing and str(company.dual_listing).upper().endswith(".HK"):
+                flags.append(
+                    "A股毛利率为营业成本口径（含折旧摊销）；港股 F10/报表的营运支出是否含"
+                    "折旧摊销、销售或减值需按公司逐项核对，不可按统一规则推广；"
+                    "本次未完成 A/H 成本项目逐项对账，毛利率尚未完全调节一致，不可直接横比。"
+                )
             debt = _sum(
                 bal.get("SHORT_LOAN"),
                 bal.get("LONG_LOAN"),
@@ -302,15 +370,14 @@ class EastmoneyProvider:
                 bal.get("LEASE_LIAB"),
             )
 
-            flags: list[str] = []
             if dps_note and "derived" in dps_note:
                 flags.append(dps_note)
-            if shares and net_income and eps and eps > 0:
-                implied = net_income / eps
-                if abs(implied / shares - 1) > 0.03:
+            if implied_shares and shares and eps and eps > 0:
+                if abs(implied_shares / shares - 1) > 0.03:
                     flags.append(
-                        f"加权平均股本({implied / 1e9:.2f}bn)与期末总股本({shares / 1e9:.2f}bn)差异>3%；"
-                        "EPS 使用加权口径，市值/PE 使用期末股本"
+                        f"EPS 隐含加权股本({implied_shares / 1e9:.2f}bn)与期末股本字段"
+                        f"({shares / 1e9:.2f}bn)差异>3%；期末股本字段可能为股本金额或"
+                        "加权口径，市值/PE 应使用当前总股本"
                     )
 
             sources = {
@@ -319,7 +386,8 @@ class EastmoneyProvider:
                 "eps": "eastmoney:A-share main indicators",
                 "bvps": "eastmoney:A-share main indicators",
                 "equity": "eastmoney:A-share balance sheet",
-                "shares": "eastmoney:A-share main indicators",
+                "shares": shares_source,
+                "gross_margin": gross_margin_source,
                 "cfo": "eastmoney:A-share cash-flow statement",
                 "capex": "eastmoney:A-share cash-flow statement",
                 "cash": "eastmoney:A-share balance sheet",
@@ -352,9 +420,7 @@ class EastmoneyProvider:
                         if net_income is not None and revenue
                         else None
                     ),
-                    gross_margin=(
-                        gross_margin_pct / 100.0 if gross_margin_pct is not None else None
-                    ),
+                    gross_margin=gross_margin,
                     payout=(dps / eps) if dps is not None and eps else None,
                     filing_date=_date(row, "NOTICE_DATE"),
                     sources=sources,
@@ -520,7 +586,9 @@ class EastmoneyProvider:
                     },
                     flags=[
                         "港股银行/保险无主指标表，使用财务报表推导 EPS/BVPS/DPS；"
-                        "DPS 可能包含上一年度末期股息"
+                        "DPS 可能包含上一年度末期股息",
+                        "无法独立校验股数口径：报表未提供独立股份数字段，"
+                        "股本由归母净利润/EPS 反推，EPS 与股数无法互相验证",
                     ],
                 )
             )
@@ -557,19 +625,51 @@ class EastmoneyProvider:
             balance = self._hk_statement(HK_BALANCE, code, period_end)
             cashflow = self._hk_statement(HK_CASHFLOW, code, period_end)
 
-            revenue = _first(row.get("OPERATE_INCOME"))
+            revenue = _first(row.get("OPERATE_INCOME"), income.get("004001999"))
             net_income_total = _first(row.get("HOLDER_PROFIT"))
             net_income = _first(income.get("004025002"), net_income_total)
             minority = _first(income.get("004025001"))
             eps = _first(row.get("BASIC_EPS"))
             bvps = _first(row.get("BPS"))
-            shares = None
-            if net_income and eps and eps > 0:
-                shares = net_income / eps
-            if shares is None:
-                per_revenue = _first(row.get("PER_OI"))
-                if revenue and per_revenue:
-                    shares = revenue / per_revenue
+            per_revenue = _first(row.get("PER_OI"))
+            eps_implied_shares = (
+                net_income / eps
+                if net_income is not None and eps not in (None, 0)
+                else None
+            )
+            flags: list[str] = []
+            # Prefer a share count that is independent of the EPS equation.
+            # Revenue / per-share revenue (PER_OI) is a genuine cross-check;
+            # net_income / EPS must never be used to "verify" itself.
+            if revenue and per_revenue:
+                shares = revenue / per_revenue
+                shares_source = (
+                    "derived: revenue / F10 per-share revenue (PER_OI), "
+                    "independent of EPS"
+                )
+                shares_check = "revenue_per_share"
+            else:
+                shares = eps_implied_shares
+                shares_source = (
+                    "derived: attributable net income / EPS "
+                    "(no independent share-count field)"
+                )
+                shares_check = "eps_implied"
+                if eps_implied_shares is not None:
+                    flags.append(
+                        "无法独立校验股数口径：F10 缺少每股营业收入等独立股数字段，"
+                        "股本只能由归母净利润/EPS 反推，EPS 与股数无法互相验证"
+                    )
+            if (
+                shares is not None
+                and eps_implied_shares is not None
+                and shares_check == "revenue_per_share"
+                and abs(eps_implied_shares / shares - 1.0) > 0.03
+            ):
+                flags.append(
+                    f"EPS 隐含股本({eps_implied_shares / 1e9:.2f}bn)与营收/每股营收隐含股本"
+                    f"({shares / 1e9:.2f}bn)差异>3%；两者来自独立字段，股数口径需核对"
+                )
 
             equity = _first(balance.get("004030999"))
             if equity is None and bvps and shares:
@@ -591,8 +691,53 @@ class EastmoneyProvider:
             roe_pct = _first(row.get("ROE_AVG"))
             payout_pct = _first(row.get("DIVI_RATIO"))
             gross_margin_pct = _first(row.get("GROSS_PROFIT_RATIO"))
+            operating_expense = _first(income.get("004005001"))
+            gross_profit = _first(income.get("004007999"))
+            depreciation = _first(income.get("004010008"))
+            gross_margin: float | None = None
+            gross_margin_source = "eastmoney:HK main indicators (GROSS_PROFIT_RATIO)"
+            if revenue and operating_expense is not None:
+                gross_margin = _gross_margin_value(revenue, operating_expense)
+                gross_margin_source = (
+                    "derived: (营运收入-营运支出)/营运收入；"
+                    "营运支出是否含折旧摊销/销售/减值需按公司报表逐项核对"
+                )
+                if (
+                    gross_margin is not None
+                    and gross_margin_pct is not None
+                    and abs(gross_margin_pct / 100.0 - gross_margin) > 0.005
+                ):
+                    flags.append(
+                        f"HK 主指标毛利率 {gross_margin_pct:.2f}% 与利润表推导"
+                        f" {gross_margin * 100:.2f}% 差异>0.5pp；采用利润表推导口径"
+                    )
+                if gross_margin is not None and depreciation is not None and revenue:
+                    comparable = gross_margin - depreciation / revenue
+                    flags.append(
+                        "港股毛利率按本期利润表的营运支出口径："
+                        f"{gross_margin * 100:.2f}%；若扣除折旧约 "
+                        f"{comparable * 100:.2f}%（仅解释部分差异，仍未与A股逐项对账）。"
+                        "不同港股公司的列示口径可能不同，不可按统一规则推广或直接横比；"
+                        "A/H 毛利率尚未完全调节一致。"
+                    )
+            elif revenue and gross_profit is not None:
+                gross_margin = gross_profit / revenue
+                gross_margin_source = "derived: 综合损益表毛利/营运收入"
+                if (
+                    gross_margin_pct is not None
+                    and abs(gross_margin_pct / 100.0 - gross_margin) > 0.005
+                ):
+                    flags.append(
+                        f"HK 主指标毛利率 {gross_margin_pct:.2f}% 与综合损益表毛利/营运收入"
+                        f" {gross_margin * 100:.2f}% 差异>0.5pp；采用报表口径"
+                    )
+            elif gross_margin_pct is not None:
+                gross_margin = gross_margin_pct / 100.0
+                flags.append(
+                    "缺少港股综合损益表营运支出，毛利率退回 F10 主指标；"
+                    "该口径未与报表独立核对，不可直接与 A 股毛利率横比"
+                )
 
-            flags: list[str] = []
             if minority is not None and net_income_total:
                 flags.append(
                     f"HK main indicator HOLDER_PROFIT 为总净利润；归母净利润取自利润表"
@@ -611,13 +756,6 @@ class EastmoneyProvider:
                     f"Eastmoney DIVI_RATIO={payout_provider:.1%} 与总现金分红/净利润"
                     f"={payout_derived:.1%} 差异>5pp；优先使用总现金分红口径"
                 )
-            if shares and net_income and eps and eps > 0:
-                implied = net_income / eps
-                if abs(implied / shares - 1) > 0.03:
-                    flags.append(
-                        f"EPS 隐含股本({implied / 1e9:.2f}bn)与营收/每股营收隐含股本"
-                        f"({shares / 1e9:.2f}bn)差异>3%"
-                    )
 
             sources = {
                 "revenue": "eastmoney:HK main indicators",
@@ -625,7 +763,8 @@ class EastmoneyProvider:
                 "eps": "eastmoney:HK main indicators",
                 "bvps": "eastmoney:HK main indicators",
                 "equity": "eastmoney:HK balance sheet (parent equity)",
-                "shares": "derived: attributable net income / EPS",
+                "shares": shares_source,
+                "gross_margin": gross_margin_source,
                 "cfo": "eastmoney:HK cash-flow statement",
                 "capex": "eastmoney:HK cash-flow statement (purchase of fixed assets)",
                 "cash": "eastmoney:HK balance sheet",
@@ -654,9 +793,7 @@ class EastmoneyProvider:
                     dividends_paid=dividends_paid,
                     roe=roe_pct / 100.0 if roe_pct is not None else None,
                     net_margin=(net_income / revenue) if net_income and revenue else None,
-                    gross_margin=(
-                        gross_margin_pct / 100.0 if gross_margin_pct is not None else None
-                    ),
+                    gross_margin=gross_margin,
                     payout=(
                         payout_derived
                         if payout_derived is not None

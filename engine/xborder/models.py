@@ -12,6 +12,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Iterable
 
+# Marker placed on years whose reported share count is internally inconsistent.
+# Such years keep their original value (current shares must not overwrite it);
+# cross-period metrics that depend on shares are suspended instead.
+SHARE_ANOMALY_MARKER = "股本口径异常"
+
 
 @dataclass(frozen=True)
 class Company:

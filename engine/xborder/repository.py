@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import logging
 import math
-from datetime import date
-from pathlib import Path
 from typing import Iterable
 
 from .cache import Cache, DataUnavailable
 from .config import MANUAL_DIR, Settings
-from .models import Company, CompanyHistory, FiscalYear, MarketYear
-from .identity import known_company
+from .models import (
+    SHARE_ANOMALY_MARKER,
+    Company,
+    CompanyHistory,
+    FiscalYear,
+    MarketYear,
+)
 from .providers.eastmoney import EastmoneyProvider
 from .providers.manual import load_manual_csv
 from .providers.sec import SecProvider
 from .providers.stockanalysis import StockAnalysisProvider
 from .providers.yahoo import YahooProvider
-from .universe import COMPANIES, DUAL_LISTINGS, candidates_for, get_company
+from .universe import DUAL_LISTINGS, candidates_for, get_company
 
 logger = logging.getLogger(__name__)
 
@@ -126,9 +129,173 @@ class ResearchRepository:
             adj_close=bar.adj_close,
         )
 
+    @staticmethod
+    def _reconcile_annual_shares(
+        years: list[FiscalYear], current_shares: float | None
+    ) -> list[str]:
+        """Flag implausible historical share counts without overwriting them.
+
+        Eastmoney occasionally returns the balance-sheet share-capital *amount*
+        (or another capital line) where a share count is expected: CNOOC A
+        showed 75.18bn as the FY2025 year-end count against a 47.53bn current
+        total and a 47.50bn EPS-implied count.  A >20% deviation from the
+        current total shares that is *not* corroborated by the EPS-implied
+        count is a field/definition mismatch; the original year-end value is
+        kept and marked as anomalous.  Current shares are *not* proof that the
+        historical field is wrong, so they are never substituted here.
+        Cross-period metrics depending on those share counts are suspended
+        downstream (``SHARE_ANOMALY_MARKER``); the report itself still runs.
+        """
+
+        if not current_shares or current_shares <= 0:
+            return []
+        flags: list[str] = []
+        for year in years:
+            if not year.shares or year.shares <= 0:
+                continue
+            deviation = year.shares / current_shares - 1.0
+            if abs(deviation) <= 0.20:
+                continue
+            eps_implied = (
+                year.net_income / year.eps
+                if year.net_income and year.eps and year.eps > 0
+                else None
+            )
+            corroborated = (
+                eps_implied is not None
+                and eps_implied > 0
+                and abs(year.shares / eps_implied - 1.0) <= 0.20
+            )
+            if corroborated:
+                flags.append(
+                    f"FY{year.year}: 年报期末股本 {year.shares / 1e9:.2f}bn 与当前总股本 "
+                    f"{current_shares / 1e9:.2f}bn 偏差 {deviation * 100:+.1f}%（>20%），"
+                    "但与 EPS 隐含股本一致，视为真实股本变动，未回退；"
+                    "跨期市值/每股比较需注意"
+                )
+                continue
+            marker = (
+                f"FY{year.year}: 年报期末股本 {year.shares / 1e9:.2f}bn 与当前总股本 "
+                f"{current_shares / 1e9:.2f}bn 偏差 {deviation * 100:+.1f}%（>20%），"
+                "且未获 EPS 隐含股本佐证；保留原值，不使用该年股本及受影响的跨期指标"
+                "（资本配置/发行摊薄），需核对期末股本字段口径"
+            )
+            year.flags.append(f"{SHARE_ANOMALY_MARKER}：{marker}")
+            flags.append(marker)
+        return flags
+
+    @staticmethod
+    def _canonical_ah_key(company: Company) -> str | None:
+        """Return the A-share listing to use as the shared operating basis."""
+
+        from .identity import identity_pairs, normalize_listing
+
+        try:
+            key = normalize_listing(company.key)
+        except ValueError:
+            return None
+        for primary, alternate in identity_pairs().items():
+            sides = {normalize_listing(primary), alternate}
+            if key not in sides:
+                continue
+            for side in sides:
+                if side != key and side.endswith((".SS", ".SZ")):
+                    return side
+        return None
+
+    def _load_from_canonical_ah(
+        self,
+        company: Company,
+        canonical_company: Company,
+        canonical_history: CompanyHistory,
+    ) -> CompanyHistory:
+        """Build one listing's history from the shared A-share operating basis.
+
+        The same issuer's A/H reports can disagree on net profit, EPS, share
+        counts and gross margin (provider/GAAP definitions).  Using one
+        canonical operating history keeps the *operating basis* consistent in a
+        comparison; market price, currency and market multiples are still
+        computed separately for the selected listing.
+        """
+
+        from dataclasses import replace
+
+        financial_company = replace(
+            company,
+            financial_currency=canonical_history.company.financial_currency,
+            sector=canonical_history.company.sector,
+            subsector=canonical_history.company.subsector,
+        )
+        years = canonical_history.years
+        chart = self.yahoo.chart(company.yahoo, range_="10y")
+        market: dict[int, MarketYear] = {}
+        for year in years:
+            point = self._market_year(financial_company, year, chart)
+            if point is not None:
+                market[year.year] = point
+        fx_current = self.yahoo.fx_rate(
+            company.price_currency,
+            financial_company.financial_currency,
+            chart.current_date,
+        )
+        current_price_fin = chart.current_price * fx_current if fx_current else None
+        source_notes = dict(canonical_history.source_notes)
+        source_notes["ah_operating_basis"] = (
+            f"A/H 经营基础统一：财务/股本数据取 {canonical_company.key}"
+            f"（{canonical_company.name}）；价格、币种与市场倍数按所选上市地 "
+            f"{company.key} 单独计算"
+        )
+        source_notes["price"] = (
+            f"Yahoo Finance chart: {chart.symbol} (monthly close, adjusted close, "
+            f"dividends); current price date {chart.current_date.isoformat()}"
+        )
+        source_notes["fx"] = (
+            f"Yahoo Finance FX (USD cross); {company.price_currency}->"
+            f"{financial_company.financial_currency} current rate {fx_current:.4f}"
+        )
+        history = CompanyHistory(
+            company=financial_company,
+            years=years,
+            market=market,
+            current_price=chart.current_price,
+            current_price_date=chart.current_date,
+            current_price_fin=current_price_fin,
+            fx_current=fx_current,
+            current_shares=canonical_history.current_shares,
+            ttm_revenue=canonical_history.ttm_revenue,
+            ttm_net_income=canonical_history.ttm_net_income,
+            latest_yoy_revenue=canonical_history.latest_yoy_revenue,
+            latest_yoy_net_income=canonical_history.latest_yoy_net_income,
+            adjusted_close={
+                point.period_end: point.adj_close
+                for point in market.values()
+                if point.adj_close is not None
+            },
+            source_notes=source_notes,
+            flags=[
+                *canonical_history.flags,
+                f"A/H 经营基础统一：财务数据取 A 股 {canonical_company.key}；"
+                f"价格/币种/市场倍数按 {company.key} 单独计算",
+            ],
+        )
+        self._histories[company.key] = history
+        return history
+
     def load_company(self, company: Company) -> CompanyHistory:
         if company.key in self._histories:
             return self._histories[company.key]
+
+        canonical_key = self._canonical_ah_key(company)
+        if canonical_key is not None and canonical_key != company.key:
+            try:
+                canonical_company = get_company(canonical_key)
+            except KeyError:
+                canonical_company = None
+            if canonical_company is not None:
+                canonical_history = self.load_company(canonical_company)
+                return self._load_from_canonical_ah(
+                    company, canonical_company, canonical_history
+                )
 
         primary, fundamentals_notes = self._primary_fundamentals(company)
         years = self._merge_manual(primary, self._manual_rows(company))
@@ -138,17 +305,21 @@ class ResearchRepository:
             raise DataUnavailable(f"no fundamentals for {company.key}")
         years = years[-self.settings.history_years :]
 
+        currency = (company.financial_currency or "").strip().upper()
         chart = self.yahoo.chart(company.yahoo, range_="10y")
         market: dict[int, MarketYear] = {}
-        for year in years:
-            point = self._market_year(company, year, chart)
-            if point is not None:
-                market[year.year] = point
-
-        fx_current = self.yahoo.fx_rate(
-            company.price_currency, company.financial_currency, chart.current_date
-        )
-        current_price_fin = chart.current_price * fx_current
+        fx_current = None
+        current_price_fin = None
+        if currency:
+            for year in years:
+                point = self._market_year(company, year, chart)
+                if point is not None:
+                    market[year.year] = point
+            fx_current = self.yahoo.fx_rate(
+                company.price_currency, currency, chart.current_date
+            )
+            if fx_current:
+                current_price_fin = chart.current_price * fx_current
         current_shares = None
         raw_current_shares = fundamentals_notes.get("current_shares")
         if raw_current_shares:
@@ -184,6 +355,17 @@ class ResearchRepository:
                     latest_yoy_net_income = value
 
         flags: list[str] = []
+        flags.extend(self._reconcile_annual_shares(years, current_shares))
+        anomalous_years = sorted(
+            year.year
+            for year in years
+            if any(SHARE_ANOMALY_MARKER in item for item in year.flags)
+        )
+        if anomalous_years:
+            flags.append(
+                f"股本口径异常年份 {anomalous_years}：已保留年报原始股本，"
+                "相关跨期指标（资本配置/发行摊薄）暂停使用；未用当前股本替换"
+            )
         for year in years:
             for year_flag in year.flags:
                 flags.append(f"FY{year.year}: {year_flag}")
@@ -209,7 +391,7 @@ class ResearchRepository:
                 f"不同；估值按期末/当前汇率折算，汇率变动会影响本币回报"
             )
         for year in years:
-            if year.year not in market:
+            if currency and year.year not in market:
                 flags.append(f"FY{year.year} 缺少年末价格，PE/PB/股息率留空")
             if year.eps is None:
                 flags.append(f"FY{year.year} 缺 EPS")
@@ -224,10 +406,16 @@ class ResearchRepository:
             f"Yahoo Finance chart: {chart.symbol} (monthly close, adjusted close, dividends); "
             f"current price date {chart.current_date.isoformat()}"
         )
-        source_notes["fx"] = (
-            f"Yahoo Finance FX (USD cross); {company.price_currency}->"
-            f"{company.financial_currency} current rate {fx_current:.4f}"
-        )
+        if currency:
+            source_notes["fx"] = (
+                f"Yahoo Finance FX (USD cross); {company.price_currency}->"
+                f"{currency} current rate {fx_current:.4f}"
+            )
+        else:
+            source_notes["fx"] = "财报币种无法识别：未做汇率折算，价格/估值计算暂停"
+            flags.append(
+                "财报币种无法识别：保留资料展示，暂停涉及换汇的价格/估值计算"
+            )
         history = CompanyHistory(
             company=company,
             years=years,
@@ -275,40 +463,156 @@ class ResearchRepository:
             score -= 10.0
         return score
 
+    def _screen_candidates(
+        self,
+        target: Company,
+        candidates: Iterable[Company],
+        target_profile: str | None,
+    ) -> tuple[list[Company], list[str]]:
+        """Single final screening entry for every peer source.
+
+        Static universe rows, ``AutoProvisioner`` discoveries and user-specified
+        peers all pass through the same business-profile filter and issuer
+        de-duplication.  A short bench is reported as-is; unrelated industries
+        are never used to pad the peer table.
+        """
+
+        from .identity import issuer_key
+        from .industry import profile_family, profile_for
+
+        notes: list[str] = []
+        selected: list[Company] = []
+        target_issuer = issuer_key(target)
+        seen_issuers: set[str] = {target_issuer}
+        target_family = profile_family(target_profile) if target_profile else None
+        filtered: list[str] = []
+        unknown: list[str] = []
+        duplicates: list[str] = []
+        for candidate in candidates:
+            if candidate.key in (target.key, target.dual_listing):
+                continue
+            candidate_issuer = issuer_key(candidate)
+            if candidate_issuer in seen_issuers:
+                duplicates.append(candidate.key)
+                continue
+            if target_family is not None:
+                try:
+                    candidate_profile = profile_for(candidate)
+                except (ValueError, KeyError):
+                    candidate_profile = None
+                if candidate_profile is None:
+                    unknown.append(candidate.key)
+                    continue
+                if profile_family(candidate_profile) != target_family:
+                    filtered.append(f"{candidate.name}({candidate_profile})")
+                    continue
+            seen_issuers.add(candidate_issuer)
+            selected.append(candidate)
+        if filtered:
+            notes.append("已排除行业不匹配的候选：" + "、".join(filtered[:10]))
+        if unknown:
+            notes.append("已排除无法确认行业的候选：" + "、".join(unknown[:10]))
+        if duplicates:
+            notes.append("已按发行人（A/H 同一公司）去重：" + "、".join(sorted(duplicates)[:10]))
+        return selected, notes
+
     def select_peers(
         self,
         target: Company,
         explicit: Iterable[str] | None = None,
+        auto_peers: Iterable[Company] | None = None,
     ) -> tuple[list[Company], list[str]]:
-        if explicit:
-            companies = [get_company(key) for key in explicit]
-            notes = ["用户显式指定同行，跳过硬编码的自动筛选。"]
-            return companies, notes
+        from .industry import PROFILE_LABELS, profile_for
+        from .universe import curated_profile_peers
 
-        candidates = candidates_for(target)
-        remaining = list(candidates)
-        selected: list[Company] = []
-        covered = {target.market}
-        notes: list[str] = [
-            f"从 {len(candidates)} 家同行业候选中，按子行业、业务标签、市场规模和"
-            "市场分散度自动选择 3–5 家。"
-        ]
-        while remaining and len(selected) < 5:
-            scored = [
-                (self._peer_score(target, candidate, covered), candidate)
-                for candidate in remaining
-            ]
-            scored.sort(key=lambda item: (-item[0], item[1].key))
-            score, best = scored[0]
-            selected.append(best)
-            remaining.remove(best)
-            covered.add(best.market)
+        def profile_of(company: Company) -> str | None:
+            try:
+                return profile_for(company)
+            except (ValueError, KeyError):
+                return None
+
+        notes: list[str] = []
+        rule_based = False
+        candidates: list[Company] = []
+        if explicit:
+            notes.append("用户显式指定同行；候选仍经过统一业务筛选与发行人去重。")
+            for key in explicit:
+                try:
+                    candidates.append(get_company(key))
+                except KeyError:
+                    notes.append(f"警告：无法解析显式同行 {key!r}，已跳过。")
+        elif auto_peers:
+            candidates = list(auto_peers)
             notes.append(
-                f"选中 {best.name}（{best.market}，{best.subsector}），"
-                f"规则得分 {score:.2f}"
+                f"动态发现 {len(candidates)} 家候选同行；候选进入统一业务筛选与发行人去重。"
             )
-            if len(selected) >= 3 and len(covered) >= 4:
-                break
+        else:
+            rule_based = True
+            candidates = candidates_for(target)
+            notes.append(f"从 {len(candidates)} 家内置同行业候选中筛选。")
+
+        target_profile = profile_of(target)
+        screened, screen_notes = self._screen_candidates(
+            target, candidates, target_profile
+        )
+        notes.extend(screen_notes)
+
+        if not screened and not explicit and not auto_peers:
+            # Identity-only issuers (e.g. CGN 01816.HK) have no same-profile
+            # company in the fixed pool; add curated same-profile companies.
+            curated, curated_notes = curated_profile_peers(
+                target, target_profile or ""
+            )
+            curated_screened, curated_screen_notes = self._screen_candidates(
+                target, curated, target_profile
+            )
+            notes.extend(curated_notes)
+            notes.extend(curated_screen_notes)
+            if curated_screened:
+                notes.append(
+                    "内置同业池无同 profile 可比公司，补充本地行业资料中的同 profile 公司"
+                    f"（{PROFILE_LABELS.get(target_profile or '', target_profile)}）。"
+                )
+                screened = curated_screened
+
+        if not screened:
+            notes.append(
+                "警告：没有通过统一业务筛选的可比公司；本次不做同行比较，"
+                "不以无关行业公司凑数。"
+            )
+            return [], notes
+
+        if rule_based:
+            remaining = list(screened)
+            selected: list[Company] = []
+            covered = {target.market}
+            while remaining and len(selected) < 5:
+                scored = [
+                    (self._peer_score(target, candidate, covered), candidate)
+                    for candidate in remaining
+                ]
+                scored.sort(key=lambda item: (-item[0], item[1].key))
+                score, best = scored[0]
+                selected.append(best)
+                remaining.remove(best)
+                covered.add(best.market)
+                notes.append(
+                    f"选中 {best.name}（{best.market}，{best.subsector}），"
+                    f"规则得分 {score:.2f}"
+                )
+                if len(selected) >= 3 and len(covered) >= 4:
+                    break
+        else:
+            selected = screened[:5]
+            if len(screened) > 5:
+                notes.append(f"候选 {len(screened)} 家，按来源顺序保留前 5 家。")
+            else:
+                notes.append(f"通过统一筛选的同业务候选 {len(screened)} 家。")
+        if len(selected) < 3:
+            notes.append(
+                f"警告：仅 {len(selected)} 家同业务可比公司可纳入，低于 3 家；"
+                "同行比较的统计意义有限。"
+            )
         return selected, notes
 
     def load_bundle(
@@ -321,24 +625,13 @@ class ResearchRepository:
             target_key if isinstance(target_key, Company) else get_company(target_key)
         )
         target = self.load_company(target_company)
-        if auto_peers or known_company(target_company.key) is None:
-            peer_companies = list(auto_peers or [])
-            selection_notes = [
+        peer_companies, selection_notes = self.select_peers(
+            target_company, explicit_peers, auto_peers
+        )
+        if auto_peers:
+            selection_notes.insert(
+                0,
                 f"自动识别行业：{target_company.subsector}（{target_company.sector}）",
-                f"从同行业板块动态发现 {len(peer_companies)} 家候选同行；"
-                "数据不足或重复上市的同行会在加载时剔除。",
-            ]
-            if not peer_companies:
-                selection_notes.append(
-                    "警告：未发现可用的动态同行；本次仅做公司自身分析，"
-                    "同行比较的统计意义有限。"
-                )
-            if explicit_peers:
-                peer_companies = [get_company(key) for key in explicit_peers]
-                selection_notes.append("用户显式指定同行，覆盖动态同行。")
-        else:
-            peer_companies, selection_notes = self.select_peers(
-                target_company, explicit_peers
             )
         peers: list[CompanyHistory] = []
         for company in peer_companies:

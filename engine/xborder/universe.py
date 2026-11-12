@@ -304,11 +304,133 @@ DUAL_LISTINGS: dict[str, dict[str, str]] = {
     },
 }
 
+# Curated peers are built from data/industry_kpis.yaml entries, which already
+# carry an explicit business profile.  They only supply the metadata the
+# repository needs to load fundamentals; valuation still comes from the same
+# providers as any other company.
+_PROFILE_SECTORS = {
+    "bank": "financial",
+    "insurance": "financial",
+    "coal": "energy",
+    "oil_gas": "energy",
+    "coal_power": "energy",
+    "renewables": "energy",
+    "hydro": "energy",
+    "nuclear": "energy",
+    "nuclear_platform": "energy",
+}
 
-def get_company(key: str) -> Company:
+
+def _company_from_curated(key: str, entry: dict) -> Company | None:
+    """Build loadable company metadata from one curated industry entry."""
+
+    from .identity import normalize_listing
+
+    try:
+        normalized = normalize_listing(key)
+    except ValueError:
+        return None
+    profile = str(entry.get("profile") or "generic")
+    label = str(entry.get("label") or normalized)
+    if normalized.endswith(".HK"):
+        market, exchange, price_currency = "HK", "HKEX", "HKD"
+        eastmoney = normalized
+    elif normalized.endswith((".SS", ".SZ")):
+        market = "A"
+        exchange = "SSE" if normalized.endswith(".SS") else "SZSE"
+        price_currency = "CNY"
+        eastmoney = normalized.replace(".SS", ".SH")
+    else:
+        return None
+    return Company(
+        key=normalized,
+        name=label,
+        name_en=label,
+        market=market,
+        exchange=exchange,
+        sector=_PROFILE_SECTORS.get(profile, "generic"),
+        subsector=profile,
+        financial_currency="CNY",
+        price_currency=price_currency,
+        fiscal_year_end="12-31",
+        yahoo=normalized,
+        eastmoney=eastmoney,
+        description=f"本地行业资料中同 profile 公司（{profile}）",
+        business_tags=(profile,),
+    )
+
+
+def curated_profile_peers(target: Company, profile: str) -> tuple[list[Company], list[str]]:
+    """Same-profile peers from the curated industry data, not the fixed pool.
+
+    Used for identity-only issuers (e.g. CGN Power 01816.HK/003816.SZ) whose
+    sector-wide static pool only contains coal/oil companies.  The same issuer's
+    other listing (A/H) and duplicates are excluded; a short bench is reported
+    rather than padded with unrelated industries.
+    """
+
+    from .identity import issuer_key, known_company
+    from .industry import PROFILE_LABELS, curated_profile_entries
+
+    target_issuer = issuer_key(target)
+    peers: list[Company] = []
+    seen: set[str] = set()
+    excluded: list[str] = []
+    for entry in curated_profile_entries(profile):
+        key = str(entry.get("key") or "")
+        if not key:
+            continue
+        candidate = known_company(key)
+        if candidate is None:
+            candidate = _company_from_curated(key, entry)
+        if candidate is None:
+            continue
+        if candidate.key == target.key:
+            continue
+        if issuer_key(candidate) == target_issuer:
+            excluded.append(candidate.key)
+            continue
+        if candidate.key in seen:
+            continue
+        peers.append(candidate)
+        seen.add(candidate.key)
+    notes: list[str] = []
+    if excluded:
+        notes.append(
+            "已排除同一发行人的 A/H 另一上市地或重复公司：" + "、".join(sorted(excluded))
+        )
+    if not peers:
+        notes.append(
+            "本地行业资料中没有其他与目标同一 profile（"
+            f"{PROFILE_LABELS.get(profile, profile)}）的可比公司"
+        )
+    return peers, notes
+
+
+def resolve_company(key: str) -> Company | None:
+    """Unified entry point for tickers known in the universe *or* curated data.
+
+    ``--peers`` used to go through ``get_company`` only, so a curated-only ticker
+    such as 601985.SS raised KeyError even though automatic peer selection could
+    build the same company from ``industry_kpis.yaml``.  Both paths now resolve
+    through this function; the selected listing is preserved.
+    """
+
     from .identity import known_company
 
     company = known_company(key)
+    if company is not None:
+        return company
+    from .industry import curated_company_entry
+
+    entry = curated_company_entry(key)
+    if entry is None:
+        return None
+    return _company_from_curated(entry["key"], entry)
+
+
+def get_company(key: str) -> Company:
+    company = resolve_company(key)
     if company is None:
         raise KeyError(f"company not in universe: {key}")
     return company

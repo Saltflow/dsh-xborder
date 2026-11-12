@@ -3,11 +3,9 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-
 from xborder.drivers import build_driver_model, dcf_path, special_levy_per_bbl
-from xborder.valuation import price_for_hurdle
-from xborder.industry import build_industry_panel
 from xborder.models import Assumptions, Company, CompanyHistory, FiscalYear
+from xborder.valuation import price_for_hurdle
 
 
 def company(key: str, sector: str, subsector: str) -> Company:
@@ -115,10 +113,13 @@ def panel(profile: str) -> dict:
             "transaction": (
                 {
                     "closing_date": "2026-01",
-                    "purchase_shares_bn": 11.99,
-                    "placement_shares_bn": 0.95,
-                    "post_deal_shares_bn": 17.373,
-                    "current_shares_bn": 18.323,
+                    "purchase_listing_date": "2026-01-13",
+                    "placement_listing_date": "2026-06-10",
+                    "purchase_shares_bn": 11.989710207,
+                    "placement_shares_bn": 0.943396226,
+                    "post_deal_shares_bn": 17.373128727,
+                    "post_placement_shares_bn": 18.316524953,
+                    "current_shares_bn": 5.383418520,
                     "commitments_cny_bn": {"2025": 33.75, "2026": 30.0},
                 }
                 if profile == "nuclear"
@@ -219,8 +220,16 @@ def test_all_driver_profiles_build_positive_projections():
     ]
     for key, sector, subsector, profile, financial in cases:
         c = company(key, sector, subsector)
+        selected = panel(profile)
+        if profile == "bank":
+            # This fixture stores the F10 bank fields as percentage points while
+            # real industry panels normalise them to fractions (industry.py), so
+            # divide here to keep the bank case on the real unit basis.
+            for metric in selected["tier2"]["metrics"]:
+                for point in metric["points"]:
+                    point["value"] /= 100.0
         model = build_driver_model(
-            history(c), panel(profile), assumptions(financial), 7
+            history(c), selected, assumptions(financial), 7
         )
         assert model and model["status"] == "ok", (key, model)
         assert model["projections"]["base"].years[0].net_income > 0

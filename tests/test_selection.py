@@ -3,14 +3,16 @@ from xborder.repository import ResearchRepository
 from xborder.universe import COMPANIES
 
 
-def test_energy_peer_selection_covers_a_and_hk():
+def test_energy_peer_selection_keeps_same_profile_only():
     repo = ResearchRepository(settings_for(offline=True))
     peers, notes = repo.select_peers(COMPANIES["601088.SS"])
     keys = {peer.key for peer in peers}
     assert "601088.SS" not in keys
     assert "01088.HK" not in keys
-    assert 3 <= len(peers) <= 5
-    assert {"A", "HK"}.issubset({peer.market for peer in peers})
+    # Coal target: oil names are filtered out by the unified business screen.
+    assert keys == {"601898.SS", "601225.SS"}
+    assert {peer.market for peer in peers} == {"A"}
+    assert any("低于 3 家" in note for note in notes)
 
 
 def test_bank_peer_selection_covers_three_markets():

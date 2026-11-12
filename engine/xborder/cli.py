@@ -228,6 +228,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         offline=args.offline,
         force_refresh=args.refresh,
         verbose=args.verbose,
+        cross_check=getattr(args, "cross_check", False),
         report_dir=Path(args.out).parent if args.out else None,
     )
     _configure_logging(args.verbose)
@@ -260,8 +261,18 @@ def cmd_report(args: argparse.Namespace) -> int:
             encoding="utf-8",
         )
         print(f"json:   {json_path}")
-    base = bundle.valuations["base"]
+    base = bundle.valuations.get("base")
     current = bundle.target.current_price
+    if base is None:
+        reason = ""
+        if isinstance(bundle.driver_model, dict):
+            reason = str(bundle.driver_model.get("reason") or "")
+        print(
+            f"{bundle.target.company.name}: current={current:.2f} "
+            f"未估值（行业模型不可用：{reason or '关键经营数据不足'}；"
+            "已停止估值，未用通用模型替代）"
+        )
+        return 0
     buy = base.buy_price_quote
     if buy is None:
         buy = 0.0
@@ -400,6 +411,11 @@ def build_parser() -> argparse.ArgumentParser:
     report.add_argument("--buy-hurdle", type=float, default=0.07)
     report.add_argument("--sell-hurdle", type=float, default=0.05)
     report.add_argument("--sensitivity-hurdle", type=float, default=0.09)
+    report.add_argument(
+        "--cross-check",
+        action="store_true",
+        help="diagnostic only: also run the generic model for a cross-check",
+    )
     report.add_argument("--offline", action="store_true")
     report.add_argument("--refresh", action="store_true")
     report.add_argument("--verbose", action="store_true")

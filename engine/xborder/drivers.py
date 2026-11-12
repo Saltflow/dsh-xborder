@@ -16,6 +16,7 @@ The first version is intentionally conservative about data quality:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 from statistics import median
 from typing import Any
 
@@ -33,10 +34,22 @@ PROFILE_DRIVER_LABELS = {
 }
 TAX_RATE = 0.25
 NUCLEAR_TERMINAL_PE = {"low": 12.0, "base": 15.0, "high": 18.0}
+# Bank balance-sheet proxy.  拨贷比 is a stock ratio (provision balance /
+# loans), so a change in that stock only becomes a current-period credit-cost
+# flow once it is multiplied by a loan book.  The loan book is not in the Tier2
+# panel; listed Chinese banks run roughly seven times shareholders' equity in
+# loans, so this single, explicit multiple is used instead of an unobservable
+# balance sheet.  It is a proxy and is stated as such in the model warnings.
+BANK_LOANS_TO_EQUITY = 7.0
+# Drivers whose pessimistic scenario is the *higher* parameter value.  Their
+# cross-scenario labels must follow the number, not the scenario nickname.
+INVERSE_CROSS_DRIVERS = {"cost_factor", "provision_ratio", "cor"}
+CROSS_LEVEL_LABEL = {"low": "低", "base": "中", "high": "高"}
+CROSS_INVERSE_LEVEL = {"low": "high", "base": "base", "high": "low"}
 CROSS_DIMENSIONS = {
     "coal": (("price_factor", "售价"), ("cost_factor", "成本"), ("volume_growth", "销量")),
     "oil_gas": (("price_factor", "油价"), ("cost_factor", "成本"), ("volume_growth", "产量")),
-    "insurance": (("cor", "COR"), ("premium_growth", "保费增长"), ("investment_yield", "投资收益率")),
+    "insurance": (("cor", "COR"), ("premium_growth", "保费增长"), ("investment_yield", "权益投资贡献率")),
     "bank": (("nim", "NIM"), ("provision_ratio", "拨贷比"), ("asset_growth", "资产增速")),
     "nuclear": (("utilization_factor", "利用小时"), ("tariff_factor", "电价")),
     "nuclear_platform": (("utilization_factor", "利用小时"), ("tariff_factor", "电价")),
@@ -238,6 +251,104 @@ def _history_summary(
     }
 
 
+def _split_ym(raw: Any) -> tuple[int, int] | None:
+    """Parse a ``YYYY-MM`` month key; return ``None`` when missing or invalid.
+
+    Month keys are validated (month in 1..12) instead of being trusted, because
+    a bad key such as ``2026-00`` used to produce 13 production months.
+    """
+    if raw in (None, ""):
+        return None
+    parts = str(raw).strip().split("-")
+    if len(parts) < 2:
+        return None
+    try:
+        year = int(parts[0])
+        month = int(parts[1])
+    except (TypeError, ValueError):
+        return None
+    if not (1900 <= year <= 2200) or not (1 <= month <= 12):
+        return None
+    return year, month
+
+
+_OPERATING_DATE_MARKERS = ("已商运", "已投产", "已运营", "运行中", "operating", "in service")
+
+
+def _is_operating_date_marker(raw: Any) -> bool:
+    """True when a non-date commercial-date field says the unit is in service.
+
+    Curated nuclear data uses ``commercial_date: 已商运`` for long-running
+    units.  That is a recognised in-service marker, not a malformed date, so an
+    operating unit with such a marker keeps a full-year assumption without a
+    spurious "invalid date" warning.
+    """
+    if raw in (None, "") or _split_ym(raw) is not None:
+        return False
+    text = str(raw).strip().casefold()
+    return any(marker in text for marker in _OPERATING_DATE_MARKERS)
+
+
+def _date_or_month(raw: Any) -> date | None:
+    """Parse a disclosure date (``YYYY-MM-DD``) or month key (``YYYY-MM``)."""
+
+    if raw in (None, ""):
+        return None
+    text = str(raw).strip()
+    if len(text) >= 10:
+        try:
+            return date.fromisoformat(text[:10])
+        except ValueError:
+            pass
+    ym = _split_ym(text)
+    if ym is None:
+        return None
+    return date(ym[0], ym[1], 1)
+
+
+def _year_fraction(year: int, start: date | None) -> float:
+    """Fraction of ``year`` from ``start`` to year end (0..1, day-weighted)."""
+
+    if start is None:
+        return 1.0
+    year_start = date(year, 1, 1)
+    year_end = date(year + 1, 1, 1)
+    if start <= year_start:
+        return 1.0
+    if start >= year_end:
+        return 0.0
+    return (year_end - start).days / (year_end - year_start).days
+
+
+def _shares_for_year(
+    year: int, pre_shares: float, segments: list[tuple[date, float]]
+) -> float:
+    """Day-weighted average share count for ``year``.
+
+    ``segments`` are (start_date, shares_active_from_that_date) pairs, sorted;
+    they let the purchase-issue and placement-issue listings arrive on separate
+    dates instead of being collapsed into one closing month.
+    """
+
+    year_start = date(year, 1, 1)
+    year_end = date(year + 1, 1, 1)
+    boundaries: list[tuple[date, float]] = [(date.min, pre_shares), *segments]
+    total_days = 0
+    weighted = 0.0
+    for index, (start, share_count) in enumerate(boundaries):
+        next_start = (
+            boundaries[index + 1][0] if index + 1 < len(boundaries) else date.max
+        )
+        segment_start = max(start, year_start)
+        segment_end = min(next_start, year_end)
+        if segment_end <= segment_start:
+            continue
+        days = (segment_end - segment_start).days
+        total_days += days
+        weighted += share_count * days
+    return weighted / total_days if total_days else pre_shares
+
+
 def _nuclear_units(panel: dict[str, Any]) -> list[dict[str, Any]]:
     tier2 = panel.get("tier2") or {}
     raw_units = tier2.get("units") or tier2.get("projects") or []
@@ -247,15 +358,26 @@ def _nuclear_units(panel: dict[str, Any]) -> list[dict[str, Any]]:
         tariff = raw.get("tariff_cny_kwh")
         if capacity in (None, 0) or tariff in (None, 0):
             continue
+        raw_ownership = raw.get("ownership_pct")
+        # ``ownership_pct=0`` is a real zero economic interest; it must not be
+        # coerced to 100%.  Only a genuinely missing value defaults to 100%.
+        ownership_pct = (
+            100.0
+            if raw_ownership in (None, "")
+            else float(raw_ownership)
+        )
         units.append(
             {
                 "id": raw.get("id") or raw.get("unit"),
                 "plant": raw.get("plant") or raw.get("project") or "",
                 "unit": raw.get("unit") or raw.get("project") or "",
                 "capacity_mw": float(capacity),
-                "ownership_pct": float(raw.get("ownership_pct") or 100.0),
-                "status": raw.get("status") or "operating",
-                "commercial_date": str(raw.get("commercial_date") or "2019-01"),
+                "ownership_pct": ownership_pct,
+                "status": str(raw.get("status") or "operating").strip().lower(),
+                # Keep the raw value: a missing date must stay missing so the
+                # month helper can decide whether the unit can be assumed to
+                # operate, instead of silently inventing 2019-01.
+                "commercial_date": raw.get("commercial_date"),
                 "tariff_cny_kwh": float(tariff),
                 "utilization_hours": float(raw.get("utilization_hours") or 0.0),
             }
@@ -303,6 +425,29 @@ def _statement_scenarios(history: CompanyHistory) -> dict[str, DriverScenario] |
             "payout": _clip(payout_high, 0.0, 0.9),
         }, {"growth": "7年P80", "margin": "7年P80", "payout": "7年P80"}),
     }
+
+
+def _insurance_implied_yield(
+    history: CompanyHistory, panel: dict[str, Any]
+) -> float | None:
+    """Pre-tax investment yield implied by the latest reported net income.
+
+    Calibration is done entirely on a pre-tax basis: the underwriting result is
+    ``premium × (1 - COR)`` in pre-tax terms, so the investment result must be
+    ``net_income / (1 - tax) - underwriting``.  The previous version subtracted
+    a pre-tax underwriting result from an after-tax net income and then applied
+    tax again, which made a flat base case reproduce only 75% of itself.
+    """
+    cor0 = _latest(panel, "combined_ratio")
+    latest = history.latest
+    revenue0 = latest.revenue
+    net_income0 = latest.net_income
+    equity0 = latest.equity or (latest.bvps or 0.0) * (latest.shares or 0.0)
+    if cor0 is None or revenue0 is None or net_income0 is None or equity0 <= 0:
+        return None
+    underwriting_pre_tax = revenue0 * (1.0 - cor0)
+    investment_pre_tax = net_income0 / (1.0 - TAX_RATE) - underwriting_pre_tax
+    return investment_pre_tax / equity0
 
 
 def _scenario_dict(
@@ -366,27 +511,33 @@ def _scenario_dict(
         cor_points = _points(panel, "combined_ratio")
         if not cor_points:
             return None
-        cor_low, cor_base, cor_high = _level_range(cor_points, 0.85, 1.15)
+        cor0 = float(cor_points[-1]["value"])
+        cor_low, _, cor_high = _level_range(cor_points, 0.85, 1.15)
         premium_changes = _revenue_growth(history)
         premium_low = _clip(_quantile(premium_changes, 0.20), -0.10, 0.15)
-        premium_base = _clip(median(premium_changes), -0.10, 0.15)
         premium_high = _clip(_quantile(premium_changes, 0.80), -0.10, 0.15)
+        implied_yield = _insurance_implied_yield(history, panel)
+        base_yield = implied_yield if implied_yield is not None else 0.04
+        # The base case is calibrated to the latest reported year (current COR,
+        # flat premium, implied pre-tax investment yield) so its first forecast
+        # year reproduces the base net income instead of moving it by a hidden
+        # tax-rate step.  Low/high keep the historical P20/P80 band.
         return {
             "low": DriverScenario("悲观", {
                 "cor": cor_high,
                 "premium_growth": premium_low,
-                "investment_yield": 0.03,
-            }, {"cor": "7年P80（更差）", "premium": "7年P20"}),
+                "investment_yield": base_yield - 0.01,
+            }, {"cor": "7年P80（更差）", "premium": "7年P20", "investment_yield": "权益隐含贡献率-1pp"}),
             "base": DriverScenario("基准", {
-                "cor": cor_base,
-                "premium_growth": premium_base,
-                "investment_yield": 0.04,
-            }, {"cor": "7年中位数", "premium": "7年中位数"}),
+                "cor": cor0,
+                "premium_growth": 0.0,
+                "investment_yield": base_yield,
+            }, {"cor": "最新实际值（校准基期）", "premium": "基期保费持平", "investment_yield": "基期权益隐含贡献率（税前反解）"}),
             "high": DriverScenario("乐观", {
                 "cor": cor_low,
                 "premium_growth": premium_high,
-                "investment_yield": 0.05,
-            }, {"cor": "7年P20（更好）", "premium": "7年P80"}),
+                "investment_yield": base_yield + 0.01,
+            }, {"cor": "7年P20（更好）", "premium": "7年P80", "investment_yield": "权益隐含贡献率+1pp"}),
         }
 
     if profile == "bank":
@@ -500,6 +651,19 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]
     return points
 
 
+def _parameter_level_label(driver_key: str, choice: str) -> str:
+    """Describe a cross-scenario combo by its parameter level, not its nickname.
+
+    ``low``/``high`` name the pessimistic/optimistic scenario.  For drivers
+    where the pessimistic case is the *higher* parameter (cost, COR, provision
+    ratio) the label must read 高 for that combo, otherwise the chart is
+    labelled backwards even though the projection is right.
+    """
+    if driver_key in INVERSE_CROSS_DRIVERS:
+        choice = CROSS_INVERSE_LEVEL[choice]
+    return CROSS_LEVEL_LABEL[choice]
+
+
 def _cross_specs(
     profile: str,
     scenarios: dict[str, DriverScenario],
@@ -511,7 +675,6 @@ def _cross_specs(
         key: {name: float(value.drivers[key]) for name, value in scenarios.items()}
         for key, _ in dimensions
     }
-    level_label = {"low": "低", "base": "中", "high": "高"}
     if len(dimensions) == 3:
         combos = (
             ("high", "base", "base"),
@@ -538,34 +701,78 @@ def _cross_specs(
             for (key, _), choice in zip(dimensions, combo)
         )
         label = " / ".join(
-            f"{text}{level_label[choice]}" for (_, text), choice in zip(dimensions, combo)
+            f"{text}{_parameter_level_label(key, choice)}"
+            for (key, text), choice in zip(dimensions, combo)
         )
         drivers = {
             key: levels[key][choice]
             for (key, _), choice in zip(dimensions, combo)
         }
         calibration = {
-            text: f"交叉：{level_label[choice]}"
-            for (_, text), choice in zip(dimensions, combo)
+            text: f"交叉：{_parameter_level_label(key, choice)}"
+            for (key, text), choice in zip(dimensions, combo)
         }
         specs.append((name, label, drivers, calibration))
     return specs
 
 
 def _nuclear_unit_months(unit: dict[str, Any], year: int) -> int:
-    raw = str(unit.get("commercial_date") or "")
-    if len(raw) < 7 or unit.get("status") == "operating":
-        return 12
-    try:
-        cod_year = int(raw[:4])
-        cod_month = int(raw[5:7])
-    except ValueError:
-        return 12
+    """Count production months for one unit in one year, always within 0..12.
+
+    * a valid commercial date wins over the status field: a future date means
+      the unit is not yet producing even when ``status == "operating"``;
+    * a missing/unreadable date is only assumed to be full-year for units that
+      are already marked operating; construction units are not assumed to be
+      commissioned (the old 12-month default silently created output);
+    * invalid month keys such as ``2026-00`` never produce 13 months.
+    """
+    status = str(unit.get("status") or "operating").strip().lower()
+    parsed = _split_ym(unit.get("commercial_date"))
+    if parsed is None:
+        return 12 if status == "operating" else 0
+    cod_year, cod_month = parsed
     if year < cod_year:
         return 0
     if year == cod_year:
-        return max(0, 13 - cod_month)
+        return max(0, min(12, 13 - cod_month))
     return 12
+
+
+def _nuclear_unit_notes(unit: dict[str, Any], first_forecast_year: int) -> list[str]:
+    """Explain any unit-date or ownership assumption that affects production."""
+    label = unit.get("id") or unit.get("unit") or "?"
+    status = str(unit.get("status") or "operating").strip().lower()
+    raw = unit.get("commercial_date")
+    notes: list[str] = []
+    parsed = _split_ym(raw)
+    recognized_marker = status == "operating" and _is_operating_date_marker(raw)
+    if parsed is None and not recognized_marker:
+        if raw in (None, ""):
+            notes.append(
+                f"核电机组 {label} 缺少 commercial_date；"
+                f"按 status={status} 推断（operating 按全年，其他按 0 个月），需补齐投产日期。"
+            )
+        else:
+            notes.append(
+                f"核电机组 {label} 的 commercial_date={raw!r} 非法（需 YYYY-MM 且月份 1..12）；"
+                f"按 status={status} 推断（operating 按全年，其他按 0 个月）。"
+            )
+    elif parsed is not None:
+        cod_year, _cod_month = parsed
+        if status == "operating" and cod_year > first_forecast_year:
+            notes.append(
+                f"核电机组 {label} 状态为 operating，但 commercial_date={raw} 在未来；"
+                "按投产日期逐月计算，不提前计入全年。"
+            )
+    raw_ownership = unit.get("ownership_pct")
+    if raw_ownership not in (None, ""):
+        ownership_pct = float(raw_ownership)
+        if not (0.0 <= ownership_pct <= 100.0):
+            notes.append(
+                f"核电机组 {label} 的 ownership_pct={ownership_pct:g} 超出 0..100，"
+                "已截断到有效区间。"
+            )
+    return notes
 
 
 def _nuclear_unit_revenue_detail(
@@ -580,7 +787,12 @@ def _nuclear_unit_revenue_detail(
     capacity = float(unit["capacity_mw"])
     hours = float(unit.get("utilization_hours") or 0.0) * utilization_factor
     tariff = float(unit["tariff_cny_kwh"]) * tariff_factor
-    ownership = float(unit.get("ownership_pct") or 100.0) / 100.0
+    raw_ownership = unit.get("ownership_pct")
+    if raw_ownership in (None, ""):
+        ownership = 1.0
+    else:
+        # Zero ownership is a real zero share, not a missing value.
+        ownership = _clip(float(raw_ownership) / 100.0, 0.0, 1.0)
     fraction = months / 12.0
     generation_twh = capacity * hours * fraction / 1e6
     revenue_cny = generation_twh * 1e9 * tariff * ownership
@@ -596,6 +808,103 @@ def _nuclear_unit_revenue(
     return _nuclear_unit_revenue_detail(
         unit, year, utilization_factor, tariff_factor
     )[0]
+
+
+def _platform_share_schedule(
+    transaction: dict[str, Any],
+    fallback_shares: float,
+    warnings: list[str],
+) -> dict[str, Any]:
+    """Resolve the three share tranches and their separate listing dates.
+
+    Disclosure order is: shares before the asset-purchase issuance -> plus
+    purchase shares -> post-purchase count (before placement) -> plus placement
+    shares -> final count.  The old code treated the post-issuance count as the
+    pre-deal count and added both issuances again (``18.323 + 11.99 + 0.95 =
+    31.263bn`` double dilution).  Here the component totals are authoritative and
+    the declared tranche counts are only consistency checks.
+    """
+
+    def _shares(key: str) -> float | None:
+        raw = transaction.get(key)
+        if raw in (None, ""):
+            return None
+        try:
+            return float(raw) * 1e9
+        except (TypeError, ValueError):
+            warnings.append(f"交易桥字段 {key}={raw!r} 无法解析为股本，已忽略。")
+            return None
+
+    current = _shares("current_shares_bn")
+    purchase = _shares("purchase_shares_bn")
+    placement = _shares("placement_shares_bn")
+    declared_purchase = _shares("post_deal_shares_bn")
+    declared_placement = _shares("post_placement_shares_bn")
+    if current is None or current <= 0:
+        warnings.append("交易桥缺少有效 current_shares_bn，股数沿用历史当前股本。")
+        current = fallback_shares
+    if purchase is None:
+        purchase = 0.0
+        warnings.append("交易桥缺少 purchase_shares_bn，按 0 处理并请核对。")
+    if placement is None:
+        placement = 0.0
+        warnings.append("交易桥缺少 placement_shares_bn，按 0 处理并请核对。")
+
+    post_purchase = current + purchase
+    if declared_purchase and declared_purchase > 0:
+        deviation = abs(declared_purchase - post_purchase) / declared_purchase
+        if deviation > 0.005:
+            warnings.append(
+                f"披露购买资产发行后股本 {declared_purchase / 1e9:g} bn 与 "
+                f"当前股本 {current / 1e9:g} + 购买资产发行 {purchase / 1e9:g} = "
+                f"{post_purchase / 1e9:g} bn 相差 {deviation:.1%}；以分项合计为准。"
+            )
+    post_placement = post_purchase + placement
+    if declared_placement and declared_placement > 0:
+        deviation = abs(declared_placement - post_placement) / declared_placement
+        if deviation > 0.005:
+            warnings.append(
+                f"披露配套融资后股本 {declared_placement / 1e9:g} bn 与 "
+                f"购买资产发行后 {post_purchase / 1e9:g} + 配套融资 "
+                f"{placement / 1e9:g} = {post_placement / 1e9:g} bn 相差 "
+                f"{deviation:.1%}；以分项合计为准。"
+            )
+
+    closing_date = _date_or_month(transaction.get("closing_date"))
+    purchase_date = _date_or_month(transaction.get("purchase_listing_date"))
+    placement_date = _date_or_month(transaction.get("placement_listing_date"))
+    if purchase_date is None:
+        purchase_date = closing_date
+        if closing_date is not None:
+            warnings.append(
+                "交易桥缺少购买资产股份上市日，按资产交割日计入股数；"
+                "若披露有独立上市日请补充 purchase_listing_date。"
+            )
+    if placement_date is None:
+        placement_date = purchase_date
+        if purchase_date is not None:
+            warnings.append(
+                "交易桥缺少配套融资股份上市日，按购买资产股份上市日计入股数；"
+                "若披露有独立上市日请补充 placement_listing_date。"
+            )
+    if purchase_date is not None and placement_date is not None and placement_date < purchase_date:
+        warnings.append("配套融资上市日早于购买资产股份上市日，已按日期先后排序。")
+        purchase_date, placement_date = placement_date, purchase_date
+    segments: list[tuple[date, float]] = []
+    if purchase_date is not None:
+        segments.append((purchase_date, post_purchase))
+    if placement_date is not None:
+        segments.append((placement_date, post_placement))
+    segments.sort(key=lambda item: item[0])
+    return {
+        "pre_shares": current,
+        "post_purchase_shares": post_purchase,
+        "post_placement_shares": post_placement,
+        "closing_date": closing_date,
+        "purchase_listing_date": purchase_date,
+        "placement_listing_date": placement_date,
+        "segments": segments,
+    }
 
 
 def _project(
@@ -753,18 +1062,14 @@ def _project(
         if cor0 is None:
             raise ValueError("insurance model needs COR")
         premium0 = revenue0
-        underwriting0 = premium0 * (1.0 - cor0)
-        investment0 = net_income0 - underwriting0
-        investment_yield = (
-            investment0 / equity0 if equity0 and investment0 else 0.04
-        )
+        implied_yield = _insurance_implied_yield(history, panel)
         for index in range(1, forecast_years + 1):
             premium = premium0 * (1.0 + driver_values["premium_growth"]) ** index
             cor = driver_values["cor"]
             underwriting = premium * (1.0 - cor)
-            investment = equity * max(
-                investment_yield, driver_values["investment_yield"]
-            )
+            # Both legs are pre-tax, and the scenario yield is used as entered:
+            # the old max(implied, driver) made downside yield scenarios inert.
+            investment = equity * driver_values["investment_yield"]
             net_income = (underwriting + investment) * (1.0 - TAX_RATE)
             if not bridge:
                 bridge = {
@@ -773,6 +1078,8 @@ def _project(
                     "combined_ratio": cor,
                     "underwriting_profit_cny_mm": underwriting / 1e6,
                     "investment_income_cny_mm": investment / 1e6,
+                    "investment_rate_on_equity": driver_values["investment_yield"],
+                    "investment_base": "equity",
                     "net_income_cny_mm": net_income / 1e6,
                     "payout": payout,
                     "dividend_cny_mm": net_income * payout / 1e6,
@@ -794,29 +1101,65 @@ def _project(
                 )
             )
             equity += net_income * (1.0 - payout)
-        warnings.append("投资资产未逐项建模；投资收益率用当前隐含值与情景值取较高者，属代理。")
+        implied_text = (
+            f"基期税前反解的权益隐含投资贡献率 {implied_yield:.2%}；"
+            if implied_yield is not None
+            else ""
+        )
+        warnings.append(
+            "保险链为简化代理：收入以“保费”为代理（历史总营收，未拆分承保/投资）；"
+            "投资收益=期初股东权益×权益隐含投资贡献率（分母是股东权益，不是投资资产，"
+            "不可直接填入公司披露的投资资产收益率）；不再与隐含值取高，可表达下行情景；"
+            "承保与投资均为税前口径，合计后统一乘(1-25%)所得税；"
+            + implied_text
+            + "默认参数下首年还原基期净利润只能说明校准公式闭合，"
+            "不能证明承保/投资拆分正确；投资资产未逐项建模。"
+        )
 
     elif profile == "bank":
         nim0 = _latest(panel, "net_interest_margin")
         prov0 = _latest(panel, "provision_ratio") or 0.0
-        if nim0 is None:
-            raise ValueError("bank model needs NIM")
-        roe0 = latest.roe or 0.12
+        if nim0 is None or nim0 <= 0:
+            raise ValueError("bank model needs a positive NIM to scale earning assets")
+        if equity0 <= 0:
+            raise ValueError("bank model needs positive equity")
+        loan_proxy0 = equity0 * BANK_LOANS_TO_EQUITY
         for index in range(1, forecast_years + 1):
+            asset_growth = driver_values["asset_growth"]
+            if asset_growth <= -1.0:
+                raise ValueError("bank asset_growth must be greater than -100%")
             nim = driver_values["nim"]
             provision = driver_values["provision_ratio"]
-            # A transparent ROE bridge: NIM and provision changes are the only
-            # drivers; the coefficients are explicit, not hidden margin fudge.
-            roe = roe0 + (nim - nim0) * 2.0 - (provision - prov0) * 1.0
-            roe = _clip(roe, 0.02, 0.35)
-            net_income = equity * roe
+            scale = (1.0 + asset_growth) ** index
+            revenue = revenue0 * (nim / nim0) * scale
+            # The historical net income is already after credit cost and tax.
+            # Scale it with NIM and asset growth as an after-tax baseline,
+            # convert to pre-tax, then subtract an explicit *extra* provision
+            # stress for the provision-ratio excess over its base level.  This
+            # is a labelled proxy, not a full bank operating chain, and the tax
+            # treatment is consistent (pre-tax stress, then tax once).
+            base_after_tax = net_income0 * (nim / nim0) * scale
+            base_pretax = base_after_tax / (1.0 - TAX_RATE)
+            loan_proxy = loan_proxy0 * scale
+            extra_provision_pretax = max(0.0, provision - prov0) * loan_proxy
+            pretax = base_pretax - extra_provision_pretax
+            net_income = pretax * (1.0 - TAX_RATE)
+            roe = net_income / equity if equity > 0 else None
             if not bridge:
                 bridge = {
                     "year": latest.year + index,
                     "nim": nim,
                     "provision_ratio": provision,
+                    "asset_growth": asset_growth,
                     "roe": roe,
                     "equity_cny_mm": equity / 1e6,
+                    "loan_proxy_cny_mm": loan_proxy / 1e6,
+                    "base_net_income_cny_mm": base_after_tax / 1e6,
+                    "base_pretax_profit_cny_mm": base_pretax / 1e6,
+                    "extra_provision_pretax_cny_mm": extra_provision_pretax / 1e6,
+                    "pretax_profit_cny_mm": pretax / 1e6,
+                    "tax_cny_mm": pretax * TAX_RATE / 1e6,
+                    "revenue_cny_mm": revenue / 1e6,
                     "net_income_cny_mm": net_income / 1e6,
                     "payout": payout,
                     "dividend_cny_mm": net_income * payout / 1e6,
@@ -827,7 +1170,7 @@ def _project(
             rows.append(
                 ProjectionYear(
                     year=latest.year + index,
-                    revenue=revenue0 * (1.0 + driver_values["asset_growth"]) ** index,
+                    revenue=revenue,
                     net_income=net_income,
                     eps=net_income / shares,
                     dps=max(0.0, net_income * payout / shares),
@@ -838,7 +1181,13 @@ def _project(
                 )
             )
             equity += net_income * (1.0 - payout)
-        warnings.append("银行资产/贷款余额未直接进入预测；ROE 用 NIM/拨贷比桥接，属代理。")
+        warnings.append(
+            "银行链为简化代理，不是完整银行经营链：以历史净利润（已含信用成本与税）为基线，"
+            "按 NIM 与资产增速缩放，换算为税前；再按 (拨贷比−基期拨贷比)×贷款代理"
+            f"（贷款代理=基期权益×{BANK_LOANS_TO_EQUITY:g}×资产增速累计，不含核销与回收）"
+            "扣减税前'额外拨备压力'，最后统一计税。拨贷比高于基期时会持续计入额外压力，"
+            "仅近似额外拨备冲击，未建贷款/存款/信用成本流量模型；允许亏损。"
+        )
 
     elif profile in ("nuclear", "nuclear_platform"):
         units = _nuclear_units(panel)
@@ -859,38 +1208,47 @@ def _project(
             if commitment_revenue > 0:
                 # Commitments are in CNY 100m (亿元); revenue is CNY.
                 target_margin = first_commit * 1e8 / commitment_revenue
-        closing_year = latest.year
-        closing_month = 1
+        closing_date: date | None = None
+        share_schedule: dict[str, Any] | None = None
         if profile == "nuclear_platform":
-            raw_close = str(transaction.get("closing_date") or "")
-            if len(raw_close) >= 7:
-                try:
-                    closing_year = int(raw_close[:4])
-                    closing_month = int(raw_close[5:7])
-                except ValueError:
-                    pass
+            share_schedule = _platform_share_schedule(transaction, shares, warnings)
+            closing_date = share_schedule["closing_date"]
+            if closing_date is None:
+                warnings.append(
+                    "交易桥缺少资产交割日，预测期内按全年并表处理；请补充 closing_date。"
+                )
+        for unit in units:
+            warnings.extend(_nuclear_unit_notes(unit, latest.year + 1))
         for index in range(1, forecast_years + 1):
             year = latest.year + index
             utilization_factor = driver_values["utilization_factor"]
             tariff_factor = driver_values["tariff_factor"]
-            revenue = 0.0
-            generation_twh = 0.0
+            full_revenue = 0.0
+            full_generation_twh = 0.0
             for unit in units:
                 unit_revenue, unit_generation = _nuclear_unit_revenue_detail(
                     unit, year, utilization_factor, tariff_factor
                 )
-                revenue += unit_revenue
-                generation_twh += unit_generation
-            net_income = revenue * target_margin
-            if profile == "nuclear_platform":
-                if year < closing_year:
-                    net_income = 0.0
-                elif year == closing_year:
-                    net_income *= max(0.0, (13 - closing_month) / 12.0)
-                shares = (
-                    float(transaction.get("current_shares_bn") or 0) * 1e9
-                    or shares
+                full_revenue += unit_revenue
+                full_generation_twh += unit_generation
+            consolidation = (
+                _year_fraction(year, closing_date)
+                if profile == "nuclear_platform"
+                else 1.0
+            )
+            # Revenue/profit follow the asset-closing date; the share count
+            # follows each issuance's own listing date (see share_schedule).
+            revenue = full_revenue * consolidation
+            net_income = full_revenue * target_margin * consolidation
+            generation_twh = full_generation_twh * consolidation
+            if share_schedule is not None:
+                period_shares = _shares_for_year(
+                    year,
+                    share_schedule["pre_shares"],
+                    share_schedule["segments"],
                 )
+            else:
+                period_shares = shares
             if not bridge:
                 bridge = {
                     "year": year,
@@ -909,7 +1267,19 @@ def _project(
                             "purchase_shares_bn": transaction.get("purchase_shares_bn"),
                             "placement_shares_bn": transaction.get("placement_shares_bn"),
                             "post_deal_shares_bn": transaction.get("post_deal_shares_bn"),
+                            "post_placement_shares_bn": transaction.get(
+                                "post_placement_shares_bn"
+                            ),
+                            "current_shares_bn": transaction.get("current_shares_bn"),
                             "closing_date": transaction.get("closing_date"),
+                            "purchase_listing_date": transaction.get(
+                                "purchase_listing_date"
+                            ),
+                            "placement_listing_date": transaction.get(
+                                "placement_listing_date"
+                            ),
+                            "consolidation_fraction": round(consolidation, 4),
+                            "period_shares_bn": period_shares / 1e9,
                         }
                     )
             rows.append(
@@ -917,11 +1287,11 @@ def _project(
                     year=year,
                     revenue=revenue,
                     net_income=net_income,
-                    eps=net_income / shares,
-                    dps=max(0.0, net_income * payout / shares),
-                    bvps=(equity + net_income * (1.0 - payout)) / shares,
+                    eps=net_income / period_shares,
+                    dps=max(0.0, net_income * payout / period_shares),
+                    bvps=(equity + net_income * (1.0 - payout)) / period_shares,
                     fcf=net_income * fcf_conversion,
-                    shares=shares,
+                    shares=period_shares,
                     equity=equity + net_income * (1.0 - payout),
                 )
             )
@@ -932,8 +1302,10 @@ def _project(
         )
         if profile == "nuclear_platform":
             warnings.append(
-                "000958 使用交易后股本与交割月份；交割日、购买资产发行、配套融资"
-                "是 EPS 的关键敏感项。"
+                "000958 股数按披露分段：购买资产发行前股本→购买资产股份上市日"
+                f"（{share_schedule['purchase_listing_date']}）计入购买资产发行股份→"
+                f"配套融资股份上市日（{share_schedule['placement_listing_date']}）计入配套股份；"
+                "资产交割按交割日折算并表收入与利润，三个时点不再绑定同一交割月份。"
             )
             covered = sum(unit["capacity_mw"] for unit in units)
             if covered < 7500:
@@ -1074,12 +1446,11 @@ def build_driver_model(
             "scenarios": {},
         }
     cross: dict[str, dict[str, Any]] = {}
+    cross_skipped: list[str] = []
     for name, label, drivers, calibration in _cross_specs(profile, scenarios):
         driver = DriverScenario(label, drivers, calibration)
-        cross[name] = {
-            "label": label,
-            "drivers": driver.drivers,
-            "projection": _project(
+        try:
+            projection = _project(
                 history,
                 profile,
                 "base",
@@ -1087,7 +1458,16 @@ def build_driver_model(
                 assumptions,
                 forecast_years,
                 panel,
-            ),
+            )
+        except (ValueError, KeyError, ZeroDivisionError) as error:
+            # A failed auxiliary cross scenario must not take the whole report
+            # down; only that scenario is dropped and reported.
+            cross_skipped.append(f"交叉情景「{label}」计算失败，已跳过：{error}")
+            continue
+        cross[name] = {
+            "label": label,
+            "drivers": driver.drivers,
+            "projection": projection,
         }
     metric_lengths = [
         len(metric.get("points") or [])
@@ -1113,6 +1493,7 @@ def build_driver_model(
         "cross": cross,
         "warnings": sorted(
             {warning for item in projections.values() for warning in item.warnings}
+            | set(cross_skipped)
             | (
                 {
                     f"请求 {len(history.years)} 年历史，但 Tier2 关键项只有 {lookback} 年；"

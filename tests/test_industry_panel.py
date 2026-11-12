@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
-
 from xborder.industry import (
     bank_panel,
     build_industry_panel,
@@ -185,8 +184,15 @@ def test_nuclear_panel_is_pre_listing_and_uses_appraisal_anchor():
     assert projects[0]["tariff_basis"] == "approved"
     assert projects[2]["tariff_basis"] == "benchmark_assumed"
     assert projects[0]["load_factor"] == pytest.approx(8301 / 8760)
-    assert panel["tier2"]["transaction"]["purchase_shares_bn"] == 11.99
+    assert panel["tier2"]["transaction"]["purchase_shares_bn"] == pytest.approx(
+        11.989710207
+    )
+    assert panel["tier2"]["transaction"]["current_shares_bn"] == pytest.approx(
+        5.383418520
+    )
     assert panel["tier2"]["transaction"]["closing_date"] == "2026-01"
+    assert panel["tier2"]["transaction"]["purchase_listing_date"] == "2026-01-13"
+    assert panel["tier2"]["transaction"]["placement_listing_date"] == "2026-06-10"
 
 
 def test_nuclear_operators_have_unit_tables():
