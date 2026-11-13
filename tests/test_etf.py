@@ -107,6 +107,7 @@ def test_etf_provider_builds_three_scenarios_from_seven_years(monkeypatch) -> No
         }
     )
     monkeypatch.setattr(provider, "_index_history", lambda index_code: rows)
+    monkeypatch.setattr(provider, "_index_dividend_yield", lambda index_code: 0.04)
 
     metrics = provider.fetch_index_metrics(etf_company())
     assert metrics["index_code"] == "000300"
@@ -130,6 +131,7 @@ def test_etf_provider_rejects_short_history(monkeypatch) -> None:
         for year in (2023, 2024, 2025)
     ]
     monkeypatch.setattr(provider, "_index_history", lambda index_code: rows)
+    monkeypatch.setattr(provider, "_index_dividend_yield", lambda index_code: 0.04)
     with pytest.raises(DataUnavailable, match="完整年度"):
         provider.fetch_index_metrics(etf_company())
 
@@ -162,6 +164,7 @@ def _scenario_metrics() -> dict:
         "pb": 1.0,
         "roe": 0.1,
         "eps_index": 100.0,
+        "dividend_yield": 0.04,
         "as_of": "2026-11-12",
         "source": "synthetic",
         "years": [2019, 2020, 2021, 2022, 2023, 2024, 2025],
@@ -202,16 +205,21 @@ def test_pipeline_etf_builds_three_scenarios_and_report(monkeypatch) -> None:
     assert bundle.valuation_basis == "etf_index"
     assert set(bundle.valuations) == {"low", "base", "high"}
     base = bundle.valuations["base"]
-    expected_target = 3.36 * (1.05**7) * (10.5 / 10.0)
-    assert base.projection.terminal_value == pytest.approx(expected_target)
-    assert base.buy_price_quote == pytest.approx(expected_target / (1.07**7))
-    assert base.sell_price_quote == pytest.approx(expected_target / (1.05**7))
+    d0 = 3.36 * 0.04
+    dividends = [d0 * (1.05**t) for t in range(1, 8)]
+    expected = sum(
+        dividend / (1.07 ** (index + 1))
+        for index, dividend in enumerate(dividends)
+    ) + (dividends[-1] * 1.025 / (0.07 - 0.025)) / (1.07**7)
+    assert base.projection.terminal_value == 0.0
+    assert base.buy_price_quote == pytest.approx(expected)
     markdown = render_report(bundle)
-    assert "ETF 指数估值" in markdown
+    assert "ETF 永续 DCF" in markdown
     assert "三情景" in markdown
     assert "7 年年度历史" in markdown
     assert "估值扩张 vs 利润改善" in markdown
     assert "基准 7% 买入价" in markdown
+    assert "永续 DCF" in markdown
 
 
 def test_pipeline_etf_data_unavailable_is_explicit(monkeypatch) -> None:

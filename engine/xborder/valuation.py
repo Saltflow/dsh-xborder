@@ -4,9 +4,9 @@ The economic identity is deliberately simple:
 
 * Energy / consumer: revenue growth x normalized net margin -> net income;
   payout gives dividends; capex/working capital is captured by a normalized
-  FCF conversion check; terminal value is an exit P/E on year-7 EPS.
+  FCF conversion check; terminal value is a Gordon perpetuity of final DPS.
 * Financial: ROE x opening book value -> net income; retained earnings grow
-  book value; terminal value is an exit P/B on year-7 BVPS.
+  book value; terminal value is the same Gordon perpetuity of final DPS.
 
 Buybacks are modelled as a reduction in share count, which raises per-share
 EPS/BVPS.  They are *not* added again as a cash flow, avoiding double counting.
@@ -23,6 +23,8 @@ from .diagnostics import growth_diagnostics
 from .drivers import build_driver_model
 from .events import EventSet
 from .models import (
+    PERPETUAL_BASIS,
+    PERPETUAL_GROWTH,
     SHARE_ANOMALY_MARKER,
     Assumptions,
     CompanyHistory,
@@ -424,8 +426,9 @@ def project(
                     equity=equity,
                 )
             )
-        terminal_value = rows[-1].bvps * terminal_pb
-        basis = "exit P/B × FY+{} BVPS".format(years)
+        terminal_value = 0.0
+        terminal_multiple = 0.0
+        basis = PERPETUAL_BASIS
     else:
         revenue0 = history.ttm_revenue or latest.revenue
         if not revenue0:
@@ -492,15 +495,16 @@ def project(
                     equity=equity,
                 )
             )
-        terminal_value = rows[-1].eps * terminal_pe
-        basis = "exit P/E × FY+{} EPS".format(years)
+        terminal_value = 0.0
+        terminal_multiple = 0.0
+        basis = PERPETUAL_BASIS
 
     return Projection(
         scenario=scenario,
         label={"low": "悲观", "base": "基准", "high": "乐观"}.get(scenario, scenario),
         years=rows,
         terminal_value=terminal_value,
-        terminal_multiple=drivers.get("terminal_pb", drivers.get("terminal_pe", 0.0)),
+        terminal_multiple=terminal_multiple,
         terminal_basis=basis,
         assumptions={
             **drivers,
@@ -508,16 +512,44 @@ def project(
             "buyback_price_fin": buyback_price,
         },
         warnings=warnings,
+        perpetual_growth=float(
+            drivers.get("perpetual_growth", PERPETUAL_GROWTH)
+        ),
     )
 
 
+def perpetual_terminal_value(projection: Projection, hurdle: float) -> float | None:
+    """Gordon terminal value of the final projected DPS, discounted at hurdle."""
+
+    if not projection.years:
+        return None
+    final_dps = projection.years[-1].dps
+    growth = projection.perpetual_growth
+    if not final_dps or final_dps <= 0 or hurdle <= growth or growth <= -1:
+        return None
+    return final_dps * (1.0 + growth) / (hurdle - growth)
+
+
 def price_for_hurdle(projection: Projection, hurdle: float) -> float:
+    """Two-stage perpetual DDM: explicit DPS + Gordon terminal value.
+
+    The terminal value is rebuilt at each hurdle; there is no exit P/E or P/B
+    target.  If the final DPS is non-positive, the DDM is not applicable and
+    the returned value is zero (the caller reports the valuation as unavailable
+    through the usual failure path).
+    """
+
     if hurdle <= -1:
         raise ValueError("hurdle must be greater than -100%")
-    pv = 0.0
-    for index, year in enumerate(projection.years, start=1):
-        pv += (year.dps or 0.0) / ((1.0 + hurdle) ** index)
-    pv += projection.terminal_value / ((1.0 + hurdle) ** len(projection.years))
+    years = projection.years
+    pv = sum(
+        (year.dps or 0.0) / ((1.0 + hurdle) ** index)
+        for index, year in enumerate(years, start=1)
+    )
+    terminal = perpetual_terminal_value(projection, hurdle)
+    if terminal is None:
+        return 0.0
+    pv += terminal / ((1.0 + hurdle) ** len(years))
     return pv
 
 
@@ -528,7 +560,7 @@ def solve_irr(price: float, projection: Projection) -> float | None:
     def f(rate: float) -> float:
         return price_for_hurdle(projection, rate) - price
 
-    low, high = -0.95, 1.50
+    low, high = max(-0.95, projection.perpetual_growth + 1e-6), 1.50
     f_low, f_high = f(low), f(high)
     if f_low == 0:
         return low
@@ -697,6 +729,10 @@ class ProjectionChain:
     ) -> None:
         self.history = history
         self.assumptions = assumptions
+        for scenario in ("low", "base", "high"):
+            self.assumptions.scenario(scenario).setdefault(
+                "perpetual_growth", PERPETUAL_GROWTH
+            )
         self.settings = settings
         self.driver_model: dict[str, object] = dict(driver_model or {})
         self.industry_panel = industry_panel
@@ -865,29 +901,9 @@ def _implied_metrics(
                     "无法在合理区间反解（该驱动不直接进入利润或超出区间），"
                     "已置空（未使用通用模型）。"
                 )
-        terminal_key = _TERMINAL_ASSUMPTION_KEYS.get(profile)
         implied_multiple: float | None = None
+        notes.append("隐含终值倍数：永续 DCF 无退出 PE/PB，不反解该字段。")
         implied_roe: float | None = None
-        if terminal_key is None:
-            notes.append(
-                "隐含终值倍数：核电终值 PE 按情景固定，未反解隐含倍数，"
-                "已置空（未使用通用模型）。"
-            )
-        elif chain.industry_panel is None:
-            notes.append(
-                "隐含终值倍数：当前调用未提供行业 panel，无法在同一驱动链上反解，"
-                "已置空（未使用通用模型）。"
-            )
-        else:
-            bounds = _TERMINAL_BOUNDS.get(terminal_key, (0.20, 5.0))
-            implied_multiple = _solve_price(
-                current,
-                lambda value: chain.hurdle_price(
-                    hurdle=hurdle, assumptions_overrides={terminal_key: value}
-                ),
-                bounds[0],
-                bounds[1],
-            )
         if profile in ("bank", "insurance"):
             notes.append(
                 "隐含ROE：业务驱动模型由经营驱动（NIM/拨贷比/COR 等）生成 ROE，"
@@ -906,14 +922,7 @@ def _implied_metrics(
             0.30,
         )
         implied_growth = None
-        implied_multiple = _solve_price(
-            current,
-            lambda multiple: chain.hurdle_price(
-                hurdle=hurdle, assumptions_overrides={"terminal_pb": multiple}
-            ),
-            0.20,
-            5.0,
-        )
+        implied_multiple = None
     else:
         implied_growth = _solve_price(
             current,
@@ -924,14 +933,9 @@ def _implied_metrics(
             0.35,
         )
         implied_roe = None
-        implied_multiple = _solve_price(
-            current,
-            lambda multiple: chain.hurdle_price(
-                hurdle=hurdle, assumptions_overrides={"terminal_pe": multiple}
-            ),
-            3.0,
-            50.0,
-        )
+        implied_multiple = None
+    if implied_multiple is None:
+        notes.append("隐含终值倍数：永续 DCF 无退出 PE/PB，不反解该字段。")
     return implied_growth, implied_multiple, implied_roe, notes
 
 
@@ -1029,18 +1033,18 @@ def _generic_heatmap(
     assumptions = chain.assumptions
     settings = chain.settings
     if assumptions.sector == "financial":
-        x_key, y_key = "terminal_pb", "roe"
-        x_label, y_label = "终值PB", "正常化ROE"
-        base_x = assumptions.base["terminal_pb"]
+        x_key, y_key = "perpetual_growth", "roe"
+        x_label, y_label = "永续增长 g", "正常化ROE"
+        base_x = assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
         base_y = assumptions.base["roe"]
-        x_values = [round(base_x + delta, 3) for delta in (-0.30, -0.20, -0.10, 0.0, 0.10, 0.20, 0.30)]
+        x_values = [round(base_x + delta, 4) for delta in (-0.015, -0.010, -0.005, 0.0, 0.005, 0.010, 0.015)]
         y_values = [round(base_y + delta, 4) for delta in (-0.040, -0.0267, -0.0133, 0.0, 0.0133, 0.0267, 0.040)]
     else:
-        x_key, y_key = "terminal_pe", "net_margin"
-        x_label, y_label = "终值PE", "净利率"
-        base_x = assumptions.base["terminal_pe"]
+        x_key, y_key = "perpetual_growth", "net_margin"
+        x_label, y_label = "永续增长 g", "净利率"
+        base_x = assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
         base_y = assumptions.base["net_margin"]
-        x_values = [round(base_x + delta, 2) for delta in (-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0)]
+        x_values = [round(base_x + delta, 4) for delta in (-0.015, -0.010, -0.005, 0.0, 0.005, 0.010, 0.015)]
         y_values = [round(base_y + delta, 4) for delta in (-0.030, -0.020, -0.010, 0.0, 0.010, 0.020, 0.030)]
 
     values: list[list[float]] = []
@@ -1187,20 +1191,22 @@ def _generic_sensitivity_rows(
         tests = [
             ("ROE", "roe", -0.01, "-1pp ROE"),
             ("ROE", "roe", 0.01, "+1pp ROE"),
-            ("终值PB", "terminal_pb", -0.10, "-0.1x PB"),
-            ("终值PB", "terminal_pb", 0.10, "+0.1x PB"),
+            ("永续增长 g", "perpetual_growth", -0.005, "-0.5pp g"),
+            ("永续增长 g", "perpetual_growth", 0.005, "+0.5pp g"),
         ]
     else:
         tests = [
             ("净利率", "net_margin", -0.01, "-1pp margin"),
             ("净利率", "net_margin", 0.01, "+1pp margin"),
-            ("终值PE", "terminal_pe", -1.0, "-1x PE"),
-            ("终值PE", "terminal_pe", 1.0, "+1x PE"),
+            ("永续增长 g", "perpetual_growth", -0.005, "-0.5pp g"),
+            ("永续增长 g", "perpetual_growth", 0.005, "+0.5pp g"),
         ]
     rows: list[dict[str, object]] = []
     for label, key, delta, description in tests:
         price = chain.hurdle_price(
-            assumptions_overrides={key: base[key] + delta}
+            assumptions_overrides={
+                key: float(base.get(key, PERPETUAL_GROWTH)) + delta
+            }
         )
         if price is None:
             continue
@@ -1225,14 +1231,10 @@ def _driver_sensitivity_rows(
         size = int(round(step * 100))
         tests.append((label, key, -step, f"-{size}pp {label}"))
         tests.append((label, key, step, f"+{size}pp {label}"))
-    terminal_key = _TERMINAL_ASSUMPTION_KEYS.get(profile)
-    if terminal_key is not None and terminal_key in chain.assumptions.base:
-        label = "终值PE" if terminal_key == "terminal_pe" else "终值PB"
-        delta = 1.0 if terminal_key == "terminal_pe" else 0.10
-        minus_unit = "-1x PE" if terminal_key == "terminal_pe" else "-0.1x PB"
-        plus_unit = "+1x PE" if terminal_key == "terminal_pe" else "+0.1x PB"
-        tests.append((label, terminal_key, -delta, minus_unit))
-        tests.append((label, terminal_key, delta, plus_unit))
+    terminal_key = "perpetual_growth"
+    if terminal_key in chain.assumptions.base:
+        tests.append(("永续增长 g", terminal_key, -0.005, "-0.5pp g"))
+        tests.append(("永续增长 g", terminal_key, 0.005, "+0.5pp g"))
 
     rows: list[dict[str, object]] = []
     for label, key, delta, description in tests:
@@ -1242,7 +1244,10 @@ def _driver_sensitivity_rows(
             )
         else:
             price = chain.hurdle_price(
-                assumptions_overrides={key: chain.assumptions.base[key] + delta}
+                assumptions_overrides={
+                    key: float(chain.assumptions.base.get(key, PERPETUAL_GROWTH))
+                    + delta
+                }
             )
         if price is None:
             continue

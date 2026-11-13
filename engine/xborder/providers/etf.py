@@ -184,6 +184,55 @@ class EtfProvider:
         _INDEX_ROWS = rows
         return rows
 
+    def _index_dividend_yield(self, index_code: str) -> float | None:
+        """Current index dividend yield from the valuation list (fraction)."""
+
+        target_code = self._funddb_code(index_code)
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) "
+                "AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+            ),
+        }
+        for category in (2, 1, 3, 9, 5, 7):
+            for page in range(1, 11):
+                try:
+                    response = requests.post(
+                        GROUP_LIST_URL,
+                        json={
+                            "category": category,
+                            "types": 2,
+                            "p": page,
+                            "field": "",
+                            "order_by": "",
+                            "type": "h5",
+                            "version": "2.5.9",
+                            "authtoken": "",
+                            "ss": "",
+                            "act_time": int(time.time() * 1000),
+                        },
+                        headers=headers,
+                        timeout=20,
+                    )
+                    data = response.json().get("data") or {}
+                except Exception:  # noqa: BLE001 - best-effort public source
+                    break
+                rows = data.get("list") or []
+                if not rows:
+                    break
+                for row in rows:
+                    if str(row.get("gu_code") or "").strip().upper() != target_code:
+                        continue
+                    raw = str(row.get("gu_xilv") or "").strip().rstrip("%")
+                    try:
+                        value = float(raw) / 100.0
+                    except ValueError:
+                        continue
+                    if 0.0 < value < 0.30:
+                        return value
+        return None
+
     def _funddb_lookup(self, tracking_name: str) -> tuple[str, str]:
         """Resolve non-CSI (SZSE/CNI) indexes through the valuation list."""
 
@@ -489,6 +538,9 @@ class EtfProvider:
             warnings.append(
                 "当前 PE 与 7 年中位 PE 偏离超过 50%；情景价格区间会较宽，需结合盈利质量复核"
             )
+        dividend_yield = self._index_dividend_yield(index_code)
+        if dividend_yield is None:
+            warnings.append("指数当前股息率不可得；ETF 永续 DCF 无法建立现金流，估值留空")
         return {
             "fund_code": code,
             "fund_name": fund_name,
@@ -499,6 +551,7 @@ class EtfProvider:
             "pb": round(current_pb, 2) if current_pb else None,
             "roe": round(current_roe, 4) if current_roe else None,
             "eps_index": round(current_eps, 4) if current_eps else None,
+            "dividend_yield": round(dividend_yield, 6) if dividend_yield else None,
             "as_of": current["date"].isoformat(),
             "source": "韭圈儿 index-data（指数收盘/PE/PB/ROE 日度历史）",
             "years": [item["year"] for item in annual],

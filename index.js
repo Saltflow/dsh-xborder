@@ -524,21 +524,25 @@ function summarize(bundle) {
                 const financial = ['bank', 'insurance'].includes(
                   bundle.driver_model.profile,
                 )
+                const terminalMultiple = number(projection.terminal_multiple)
                 return [
                   key,
                   {
-                    terminalMultiple: projection.terminal_multiple,
+                    terminalMultiple: 0,
                     points: (projection.years || []).map((row) => ({
                       year: row.year,
                       eps: row.eps,
                       bvps: row.bvps,
-                      fairValue: financial
-                        ? number(row.bvps) == null
+                      fairValue:
+                        terminalMultiple == null || terminalMultiple <= 0
                           ? null
-                          : number(row.bvps) * number(projection.terminal_multiple)
-                        : number(row.eps) == null
-                          ? null
-                          : number(row.eps) * number(projection.terminal_multiple),
+                          : financial
+                            ? number(row.bvps) == null
+                              ? null
+                              : number(row.bvps) * terminalMultiple
+                            : number(row.eps) == null
+                              ? null
+                              : number(row.eps) * terminalMultiple,
                     })),
                   },
                 ]

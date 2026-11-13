@@ -1948,11 +1948,10 @@ window.__ModuleLoader__.load({
         revenue_growth: 'assumptionRevenue',
         net_margin: 'assumptionMargin',
         payout: 'assumptionPayout',
-        terminal_pe: 'assumptionPe',
         roe: 'assumptionRoe',
-        terminal_pb: 'assumptionPb',
         fcf_conversion: 'assumptionFcf',
       }
+      if (key === 'perpetual_growth') return '永续增长 g'
       return map[key] ? t(map[key]) : key
     }
 
@@ -2137,7 +2136,11 @@ window.__ModuleLoader__.load({
 
     function Assumptions({ summary, t }) {
       const base = summary.assumptions || {}
-      const entries = Object.entries(base).filter(([, value]) => Number.isFinite(Number(value)))
+      const entries = Object.entries(base).filter(
+        ([key, value]) =>
+          !['terminal_pe', 'terminal_pb'].includes(key) &&
+          Number.isFinite(Number(value)),
+      )
       if (!entries.length) return null
       return h(
         'section',

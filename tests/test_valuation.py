@@ -1,7 +1,7 @@
 from datetime import date
 
 import pytest
-
+from xborder.config import settings_for
 from xborder.models import (
     Assumptions,
     Company,
@@ -9,7 +9,6 @@ from xborder.models import (
     FiscalYear,
     MarketYear,
 )
-from xborder.config import settings_for
 from xborder.valuation import (
     apply_overrides,
     build_heatmap,
@@ -106,9 +105,11 @@ def test_energy_projection_and_hurdle_price():
     projection = project(history, assumptions, "base")
     assert projection.years[0].eps == pytest.approx(2.0)
     assert projection.years[0].dps == pytest.approx(1.0)
-    assert projection.terminal_value == pytest.approx(20.0)
+    assert projection.terminal_value == 0.0
+    assert projection.perpetual_growth == pytest.approx(0.025)
 
-    expected = sum(1.0 / (1.07**t) for t in range(1, 8)) + 20.0 / (1.07**7)
+    terminal = 1.0 * (1.025) / (0.07 - 0.025)
+    expected = sum(1.0 / (1.07**t) for t in range(1, 8)) + terminal / (1.07**7)
     assert price_for_hurdle(projection, 0.07) == pytest.approx(expected, rel=1e-9)
     assert solve_irr(expected, projection) == pytest.approx(0.07, abs=1e-6)
 
@@ -128,7 +129,8 @@ def test_financial_projection_compounds_book_value():
     assert projection.years[0].dps == pytest.approx(0.8)
     assert projection.years[0].bvps == pytest.approx(16.8)
     assert projection.years[-1].bvps == pytest.approx(16.0 * 1.05**7)
-    assert projection.terminal_value == pytest.approx(16.0 * 1.05**7)
+    assert projection.terminal_value == 0.0
+    assert projection.terminal_basis.startswith("永续增长")
 
 
 def test_buyback_accelerates_per_share_metrics():

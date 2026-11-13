@@ -161,9 +161,9 @@ def test_coal_driver_has_ordered_scenarios():
     h = history(c)
     model = build_driver_model(h, panel("coal"), assumptions(), 7)
     assert model and model["status"] == "ok"
-    low = model["projections"]["low"].terminal_value
-    base = model["projections"]["base"].terminal_value
-    high = model["projections"]["high"].terminal_value
+    low = model["projections"]["low"].years[-1].dps
+    base = model["projections"]["base"].years[-1].dps
+    high = model["projections"]["high"].years[-1].dps
     assert low < base < high
     assert -0.10 <= model["scenarios"]["base"]["drivers"]["volume_growth"] <= 0.10
 
@@ -197,7 +197,11 @@ def test_dcf_path_discounts_dividends_and_terminal_value():
     assert path[0]["value"] == pytest.approx(
         price_for_hurdle(projection, 0.07)
     )
-    assert path[-1]["value"] == pytest.approx(projection.terminal_value)
+    assert path[-1]["value"] == pytest.approx(
+        projection.years[-1].dps
+        * (1.0 + projection.perpetual_growth)
+        / (0.07 - projection.perpetual_growth)
+    )
 
 
 def test_oil_cross_scenario_paths_include_price_cost_volume_mix():

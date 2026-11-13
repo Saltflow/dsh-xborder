@@ -93,27 +93,27 @@ def _model_text(bundle: ReportBundle) -> list[str]:
         return [
             "**能源模型**：收入视为“产量/发电量 × 实现价格/电价”的合并结果；"
             "正常化净利率吸收全口径成本；用 (CFO − Capex)/净利润 检验资本开支后的现金转化；"
-            "终值用退出 PE。",
+            "第 7 年后用永续增长 DPS（g=2.5%），无退出 PE。",
             "**不做的部分**：没有把煤炭、电力、铁路、煤化工逐项 SOTP。结构化数据不含分部产量/价格，"
             "强行拆分会产生伪精确；分部信息只在风险与缺失数据中提示。",
         ]
     if sector == "financial":
         return [
             "**金融模型**：以正常化 ROE × BVPS 为核心，留存收益推动 BVPS 增长，"
-            "终值用退出 PB；DDM/GGM 只作为交叉验证，不通过调 Ke/g 拟合当前价。",
+            "第 7 年后用永续增长 DPS（g=2.5%），无退出 PB；不通过调 Ke/g 拟合当前价。",
             "**关键约束**：ROE、派息率、资本充足率和信用成本必须互相一致；"
-            "若 ROE 低于资本成本，PB 应低于 1x，而不是用高终值 PB 掩盖。",
+            "若 ROE 低于资本成本，PB 应低于 1x，而不是用高退出 PB 掩盖。",
         ]
     if sector == "generic":
         return [
             "**通用经营模型**：自动识别行业后，用收入增长 × 正常化净利率估算盈利，"
-            "用 (CFO − Capex)/净利润 检验现金转化，终值用退出 PE。",
+            "用 (CFO − Capex)/净利润 检验现金转化，第 7 年后用永续增长 DPS（g=2.5%），无退出 PE。",
             "**适用边界**：这不是行业定制模型；若公司是强周期资源、银行或高增长品牌，"
             "应优先使用对应行业模型，自动结果只作为初筛。",
         ]
     return [
         "**消费模型**：收入视为“销量 × 单价 × 产品结构”的合并结果；正常化净利率吸收费用率；"
-        "用 (CFO − Capex)/净利润 检验现金转化；终值用退出 PE。",
+        "用 (CFO − Capex)/净利润 检验现金转化；第 7 年后用永续增长 DPS（g=2.5%），无退出 PE。",
         "**区分三件事**：行业增长、市场份额提升、短期景气。模型只把前两者写进收入增速，"
         "短期景气通过悲观/乐观情景表达，不把周期高点当成永久增长。",
     ]
@@ -660,6 +660,7 @@ def _assumption_label(key: str) -> str:
         "terminal_pe": "终值PE",
         "roe": "正常化ROE",
         "terminal_pb": "终值PB",
+        "perpetual_growth": "永续增长 g",
         "buyback": "年回购率",
     }.get(key, key)
 
@@ -674,6 +675,8 @@ def _assumption_table(bundle: ReportBundle) -> str:
     assumptions = bundle.assumptions
     rows = []
     for key in assumptions.base:
+        if key in ("terminal_pe", "terminal_pb"):
+            continue
         rows.append(
             [
                 _assumption_label(key),
@@ -781,118 +784,41 @@ def _hurdle_table(bundle: ReportBundle) -> str:
 
 
 def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
-    assumptions = bundle.assumptions
     base = bundle.valuations["base"]
-    model = bundle.driver_model or {}
-    driver_active = model.get("status") == "ok"
-    profile = str(model.get("profile") or "") if driver_active else ""
-    nuclear_terminal = driver_active and profile in ("nuclear", "nuclear_platform")
-    chain_terminal = base.projection.terminal_multiple
-    implied_display = (
-        "不反解（核电终值PE按情景固定）"
-        if nuclear_terminal
-        else "未生成（同链不可解）"
-        if driver_active and base.implied_exit_multiple is None
-        else "超出区间"
-        if base.implied_exit_multiple is None
-        else ""
+    projection = base.projection
+    growth = projection.perpetual_growth
+    final_dps = projection.years[-1].dps if projection.years else None
+    terminal = (
+        final_dps * (1.0 + growth) / (0.07 - growth)
+        if final_dps and final_dps > 0 and growth < 0.07
+        else None
     )
-    if assumptions.sector == "financial":
-        roe = assumptions.base["roe"]
-        growth = assumptions.fixed.get("normalized_book_growth", 0.045)
-        justified = (roe - growth) / (0.07 - growth)
-        historical = median_or_none(
-            [
-                point.pb
-                for point in bundle.target.market.values()
-                if point.pb is not None and point.pb > 0
-            ]
-        )
-        current_implied = base.implied_exit_multiple
-        table = md_table(
-            ["方法", "终值PB", "含义"],
-            [
-                ["7年历史中位数", _x(historical), "市场过去愿意支付的中枢"],
-                [
-                    "7% Gordon 交叉验证",
-                    _x(justified),
-                    f"ROE {roe * 100:.1f}%、长期增长 {growth * 100:.1f}%、要求回报7%的理论PB",
-                ],
-                [
-                    "当前价隐含",
-                    _x(current_implied) if current_implied is not None else implied_display,
-                    "当前价格倒推的退出PB",
-                ],
-                [
-                    "基准采用",
-                    _x(chain_terminal),
-                    f"主估值链终值口径：{base.projection.terminal_basis}",
-                ],
-            ],
-        )
-        justified_text = f"{justified:.2f}x" if justified is not None else "—"
-        historical_text = f"{historical:.2f}x" if historical is not None else "—"
-        text = (
-            f"若接受7%的要求回报率、{growth * 100:.1f}%的长期BVPS增速和"
-            f"{roe * 100:.1f}%的正常化ROE，Gordon隐含PB约{justified_text}，远高于历史中位数"
-            f"{historical_text}。两者的差距是市场对资产质量、资本管制和ROE持续性的风险折价。"
-            "基准采用历史中位数，属于保守选择；乐观情景的PB仍低于Gordon值，"
-            "因此没有用理论高值强行证明当前价便宜。"
-        )
-        return table, text
-
-    growth = assumptions.base["revenue_growth"]
-    payout = assumptions.base["payout"]
-    justified = payout * (1.0 + growth) / (0.07 - growth) if growth < 0.07 else None
-    historical = median_or_none(
-        [
-            point.pe
-            for point in bundle.target.market.values()
-            if point.pe is not None and point.pe > 0
-        ]
-    )
-    current_implied = base.implied_exit_multiple
     table = md_table(
-        ["方法", "终值PE", "含义"],
+        ["项目", "数值", "含义"],
         [
-            ["7年历史中位数", _x(historical), "市场过去愿意支付的中枢"],
-            ["7% Gordon 交叉验证", _x(justified), "派息率、增长与7%要求回报一致的理论PE"],
+            ["永续增长率 g", _pct(growth), "第 7 年后 DPS 的长期增长假设"],
             [
-                "当前价隐含",
-                _x(current_implied) if current_implied is not None else implied_display,
-                "当前价格倒推的退出PE"
-                if current_implied is not None or not nuclear_terminal
-                else "核电终值PE按情景固定，无法反解",
+                "第 7 年末 DPS",
+                _num(final_dps, 2) if final_dps is not None else "—",
+                "显式预测最后一年的每股分红",
             ],
             [
-                "基准采用",
-                _x(chain_terminal),
-                f"主估值链终值口径：{base.projection.terminal_basis}",
+                "7% 折现的永续价值",
+                _x(terminal) if terminal is not None else "—",
+                "第 7 年后 DPS 的 Gordon 永续价值，按 7% 折现",
+            ],
+            [
+                "当前价隐含 IRR",
+                _pct(base.current_irr) if base.current_irr is not None else "—",
+                "当前价格买入、按同一永续 DCF 反解的年化回报",
             ],
         ],
     )
-    justified_text = f"{justified:.1f}x" if justified is not None else "—"
-    historical_text = f"{historical:.1f}x" if historical is not None else "—"
-    if justified is None:
-        text = (
-            f"长期增长 {growth * 100:.1f}% 已接近或高于7%的要求回报率，Gordon永续增长公式失效，"
-            "不能用一个不成立的公式证明估值。基准采用历史中位数"
-            f"{historical_text}并做行业区间截断，取 {assumptions.base['terminal_pe']:.1f}x，"
-            "属于保守选择；7%门槛下的价值高度依赖增长能否持续。"
-        )
-    else:
-        text = (
-            f"若接受7%的要求回报率、{growth * 100:.1f}%的长期增长和"
-            f"{payout * 100:.0f}%的派息率，Gordon隐含PE约"
-            f"{justified_text}；历史中位数只有{historical_text}。"
-            "历史倍数隐含了更高的风险溢价（周期、政策、资源接续）。基准采用历史中位数，"
-            "因此7%买入价偏保守；乐观情景仍低于Gordon值，说明报告没有用理论高值掩盖风险。"
-        )
-    if nuclear_terminal:
-        text += (
-            f" 核电业务驱动链的终值PE按情景固定（基准 {chain_terminal:.1f}x），"
-            "因此不反解当前价隐含终值PE，该行显式留空，未借用通用模型。"
-        )
+    text = (
+        "本报告不再使用第 7 年退出 PE/PB。价格为显式 7 年 DPS 与第 7 年后"
+        f"按 g={growth * 100:.1f}% 永续增长的 Gordon 终值之和，按 hurdle 折现；"
+        "终值倍数不再是估值输入，也没有“7 年退出目标价”。"
+    )
     return table, text
 
 
@@ -927,20 +853,10 @@ def _implied_table(bundle: ReportBundle) -> str:
     if bundle.target.company.sector == "financial":
         rows.append(
             [
-                "终值 PB",
-                _x(result.implied_exit_multiple)
-                if result.implied_exit_multiple is not None
-                else missing_text,
-                _x(result.projection.terminal_multiple),
-                _x(
-                    median_or_none(
-                        [
-                            point.pb
-                            for point in bundle.target.market.values()
-                            if point.pb is not None and point.pb > 0
-                        ]
-                    )
-                ),
+                "永续增长 g",
+                "—（永续 DCF 不反解）",
+                _pct(result.projection.perpetual_growth),
+                "—",
             ]
         )
         rows.append(
@@ -976,20 +892,10 @@ def _implied_table(bundle: ReportBundle) -> str:
         )
         rows.append(
             [
-                "终值 PE",
-                _x(result.implied_exit_multiple)
-                if result.implied_exit_multiple is not None
-                else missing_text,
-                _x(result.projection.terminal_multiple),
-                _x(
-                    median_or_none(
-                        [
-                            point.pe
-                            for point in bundle.target.market.values()
-                            if point.pe is not None and point.pe > 0
-                        ]
-                    )
-                ),
+                "永续增长 g",
+                "—（永续 DCF 不反解）",
+                _pct(result.projection.perpetual_growth),
+                "—",
             ]
         )
     return md_table(["指标", "当前价隐含", "基准假设", "历史参考"], rows)
@@ -1103,7 +1009,7 @@ def _estimated_items(bundle: ReportBundle) -> list[str]:
     items = [
         "正常化净利率/FCF转化率取最近7个财年去极值均值（7年以上去2高2低，5–6年去1高1低）；"
         "银行ROE取最近3年均值；派息率取最近3年中位数。"
-        "终值 PE/PB 取历史中位数并做行业区间截断，趋势断裂时下调。这是**假设**，不是公司指引。",
+        "第 7 年后 DPS 按 g=2.5% 永续增长；不再使用历史终值 PE/PB。这是**假设**，不是公司指引。",
         "收入增长不使用单一7年CAGR：先看最近2年与最新报告期同比，"
         "若历史CAGR为正但近期为负，基准增长降为0%，不自动假设均值回归；"
         "并购只计入已公告且可量化的部分。",
@@ -1172,7 +1078,7 @@ def _missing_items(bundle: ReportBundle) -> list[str]:
 def _comparability_notes(bundle: ReportBundle) -> list[str]:
     notes = [
         "同行价格只用于比较市场隐含预期，**不作为目标公司合理估值的直接依据**；"
-        "合理估值来自目标公司自身的现金流、ROE 与终值假设。",
+        "合理估值来自目标公司自身的股息现金流与永续增长假设。",
         "不同市场会计口径（中国 CAS、IFRS、US GAAP）、财年结束日、币种和税率不同，"
         "跨市场比较以比率为主，绝对金额仅作规模参考。",
     ]
@@ -1397,7 +1303,7 @@ def _driver_section(bundle: ReportBundle) -> str:
         lines.append("")
         return "\n".join(lines)
     lines.append(
-        "驱动层用 7/10 年历史分布生成悲观/基准/乐观情景；generic PE/PB 只做终值，"
+        "驱动层用 7/10 年历史分布生成悲观/基准/乐观情景；第 7 年后 DPS 永续增长，"
         "不再用净利率 ±1pp 冒充业务情景。"
     )
     lines.append("")
@@ -1481,8 +1387,9 @@ def _driver_section(bundle: ReportBundle) -> str:
             "dividend_cny_mm": "潜在分红 CNY mm",
             "terminal_pe": "终值 PE",
             "terminal_multiple": "终值倍数",
-            "terminal_eps": "终值 EPS（财报币种）",
+            "terminal_eps": "第 7 年 EPS（财报币种）",
             "terminal_value_fin": "终值/股（财报币种）",
+            "perpetual_growth": "永续增长 g",
             "price_cny_t": "综合售价 CNY/t",
             "unit_cost_cny_t": "单位成本 CNY/t",
             "revenue_cny_mm": "收入 CNY mm",
@@ -1708,11 +1615,11 @@ def _render_etf_report(bundle: ReportBundle) -> str:
     valuations = bundle.valuations or {}
     base = valuations.get("base")
     lines = [
-        f"# {company.name}（{company.key}）｜ETF 指数估值",
+        f"# {company.name}（{company.key}）｜ETF 永续 DCF",
         "",
-        "> 估值口径：跟踪指数 7 个完整年度的 PE/PB/ROE 与 EPS 历史。三情景按"
-        "历史最低 2 年、中间 3 年、最高 2 年构建；同时拆分估值扩张（PE 变化）"
-        "与利润改善（EPS 变化）。ETF 不是企业 DCF，也不是基金净值。",
+        "> 估值口径：跟踪指数 7 个完整年度的 PE/PB/ROE 与 EPS 历史决定三情景股息增长；"
+        "显式 7 年股息后按 g=2.5% 永续增长，按 5%/7%/9% 折现。"
+        "没有退出 PE/PB，也没有 7 年退出目标价；ETF 不是企业 DCF，也不是基金净值。",
         "",
     ]
     if base is None or bundle.valuation_basis != "etf_index":
@@ -1755,10 +1662,10 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                 ],
             ),
             "",
-            "> 7%/5%/9% 买入价 = 7 年情景目标价 ÷ (1+hurdle)^7，未计期间分红；"
-            "不是单点 PE 的盈利收益率门槛。",
+            "> 7%/5%/9% 买入价 = 显式 7 年股息 + 第 7 年后永续增长终值的折现值；"
+            "不是单点 PE 的盈利收益率门槛，也不是目标价。",
             "",
-            "## 1. 指数当前估值",
+            "## 1. 指数当前估值与现金流",
             "",
             md_table(
                 ["项目", "数值"],
@@ -1776,13 +1683,24 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                         else "—",
                     ],
                     [
-                        "当前 EPS（指数点位/PE）",
-                        f"{float(metrics.get('eps_index')):.2f}"
-                        if metrics.get("eps_index") is not None
+                        "指数当前股息率",
+                        f"{float(metrics.get('dividend_yield')) * 100:.2f}%"
+                        if metrics.get("dividend_yield") is not None
                         else "—",
+                    ],
+                    [
+                        "D0（每份 ETF 股息代理）",
+                        _price(
+                            float(base.projection.assumptions.get("d0") or 0.0),
+                            company.price_currency,
+                        ),
+                        "= ETF 当前价 × 指数股息率；不是基金已宣告分配",
                     ],
                 ],
             ),
+            "",
+            "> D0 用指数当前股息率 × ETF 当前价代理每份现金分配；"
+            "若基金实际分配政策与指数股息率差异较大，需人工复核。",
             "",
             "## 2. 三情景（历史最低 2 年 / 中间 3 年 / 最高 2 年）",
             "",
@@ -1800,49 +1718,28 @@ def _render_etf_report(bundle: ReportBundle) -> str:
             continue
         assumptions = result.projection.assumptions
         scenario_pb = (metrics.get("scenarios") or {}).get(key, {}).get("pb")
-        scenario_pe = assumptions.get("scenario_pe")
-        implied_roe = (
-            f"{float(scenario_pb) / float(scenario_pe) * 100:.1f}%"
-            if scenario_pb and scenario_pe
-            else "—"
-        )
         scenario_rows.append(
             [
                 scenario_label[key],
-                _x(scenario_pe, 2),
+                _x((metrics.get("scenarios") or {}).get(key, {}).get("pe"), 2),
                 _x(scenario_pb, 2),
-                implied_roe,
                 _pct(assumptions.get("eps_growth")),
-                _pct(assumptions.get("multiple_change")),
-                _pct(assumptions.get("earnings_change")),
-                _price(result.projection.terminal_value, company.price_currency),
                 _price(result.buy_price_quote, company.price_currency),
                 _price(result.sell_price_quote, company.price_currency),
+                _price(result.sensitivity_price_quote, company.price_currency),
             ]
         )
     lines.append(
         md_table(
-            [
-                "情景",
-                "PE",
-                "PB",
-                "情景 ROE (PB/PE)",
-                "EPS 年增长",
-                "估值倍数效应",
-                "盈利累计效应",
-                "7 年目标价",
-                "7% 买入价",
-                "5% 卖出价",
-            ],
+            ["情景", "PE", "PB", "股息年增长", "7% 买入价", "5% 卖出价", "9% 敏感性价"],
             scenario_rows,
         )
     )
     lines.extend(
         [
             "",
-            "> 目标价 = 当前价 × (1+EPS 年增长)^7 × (情景 PE / 当前 PE)。"
-            "“估值倍数效应”只来自 PE 变化，“盈利累计效应”只来自 EPS 增长；两者相乘才是目标价变化，"
-            "不能把 PE 扩张当成利润改善。",
+            "> 三情景只改变股息增长：低 2 年/中 3 年/高 2 年的 EPS 增长作为股息增长代理，"
+            "假设派息率稳定；PE/PB 用于展示历史估值位置，不作为退出倍数。",
             "",
             "## 3. 7 年年度历史与估值/盈利拆分",
             "",
@@ -1933,7 +1830,7 @@ def _render_etf_report(bundle: ReportBundle) -> str:
             "",
             "> 恒等式：价格变化 ≈ (1+PE 变化) × (1+EPS 变化)。"
             "若历史上涨主要来自 PE 扩张，情景中不能把它外推成利润增长；"
-            "本报告把两者分开计算后再合成目标价。",
+            "本报告把两者分开计算后再用于股息增长情景。",
             "",
             "## 4. 边界与风险",
             "",
@@ -2078,7 +1975,7 @@ def render_report(bundle: ReportBundle) -> str:
             ["当前价对应基准 IRR", _current_irr(base)],
             ["判断", status],
             ["距 7% 买入价", gap_text],
-            ["误差边界", "±15%–20%（终值倍数与正常化利润率是主要误差源）"],
+            ["误差边界", "±15%–20%（永续增长率与正常化利润率是主要误差源）"],
         ]
     if not unavailable and company.price_currency != company.financial_currency:
         rows.insert(
@@ -2288,14 +2185,14 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append("## 5. Hurdle 估值：未生成")
         lines.append("")
         lines.append(
-            "未生成 5% / 7% / 9% hurdle 价格、终值倍数交叉检验与关键变量敏感性；"
+            "未生成 5% / 7% / 9% hurdle 价格、永续增长交叉检验与关键变量敏感性；"
             "本报告不输出任何买入价、卖出价或 IRR。"
         )
         lines.append("")
         lines.append("## 6. 当前市价隐含的盈利与增长预期：未生成")
         lines.append("")
         lines.append(
-            "缺少同一驱动链时，反解当前价隐含的增长/终值倍数没有经济含义，"
+            "缺少同一驱动链时，反解当前价隐含的增长/永续增长假设没有经济含义，"
             "因此显式留空，也没有改用通用模型反解。"
         )
         lines.append("")
@@ -2346,8 +2243,9 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(_projection_table(bundle))
         lines.append("")
         lines.append(
-            f"基准情景终值：**{_price(base.projection.terminal_value, company.financial_currency)}**，"
-            f"口径为 {base.projection.terminal_basis}。"
+            f"基准情景第 7 年末 DPS：**{_price(base.projection.years[-1].dps if base.projection.years else None, company.financial_currency)}**，"
+            f"之后按 g={base.projection.perpetual_growth * 100:.1f}% 永续增长；"
+            "不再使用第 7 年退出 PE/PB 目标价。"
         )
         lines.append("")
         if (
@@ -2373,12 +2271,12 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(_hurdle_table(bundle))
         lines.append("")
         lines.append(
-            "价格为对应 hurdle 下、未来股息与终值现金流贴现值；不是目标价，而是“在这个价格买入，"
-            "长期年化回报约等于该 hurdle”的上限。"
+            "价格为对应 hurdle 下、未来股息与第 7 年后永续增长现金流的贴现值；不是目标价，"
+            "而是“在这个价格买入，长期年化回报约等于该 hurdle”的上限。"
         )
         lines.append("")
         terminal_table, terminal_text = _terminal_cross_check(bundle)
-        lines.append("### 5.1 终值倍数的经济交叉检验")
+        lines.append("### 5.1 永续增长与当前价隐含 IRR")
         lines.append("")
         lines.append(terminal_table)
         lines.append("")
@@ -2401,20 +2299,15 @@ def render_report(bundle: ReportBundle) -> str:
         summary = growth_summary(bundle.target)
         if bundle.target.company.sector == "financial":
             lines.append(
-                "银行不报告“隐含ROE”单变量解，因为ROE与终值PB必须同向变动；"
-                "固定PB反推ROE会得到误导性的低值。这里改用**当前价隐含终值PB**与"
-                "**基准情景当前IRR**来表达市场预期："
+                "银行不报告“隐含ROE/PB”单变量解：永续 DCF 固定 "
+                f"g={base.projection.perpetual_growth * 100:.1f}% 与派息现金流，"
+                "不反解退出 PB；市场预期用当前价隐含 IRR 表达："
             )
             lines.append("")
             lines.append(
-                f"- 当前价隐含终值PB约 **{_x(base.implied_exit_multiple)}**，"
-                f"基准终值倍数 {_x(base.projection.terminal_multiple)}；"
-                "市场在定价资产质量、资本管制与ROE持续性风险。"
-            )
-            lines.append(
-                f"- 若基准假设成立，当前价对应 IRR **{_current_irr(base)}**，"
-                "高于7% hurdle；这只说明按7%门槛价格低于买入价，"
-                "不等于市场定价错误——市场可能要求更高的股权风险溢价。"
+                f"- 当前价对应 IRR **{_current_irr(base)}**；"
+                "若基准假设成立，高于 7% hurdle 只说明按门槛价格低于买入价，"
+                "不等于市场定价错误（市场可能要求更高股权风险溢价）。"
             )
         else:
             if base.implied_growth is not None:
@@ -2454,23 +2347,11 @@ def render_report(bundle: ReportBundle) -> str:
                         "当前价隐含的收入增速超出 -25%–35% 的求解区间；说明价格包含了模型外的极端预期，"
                         "不应为了拟合价格而强行外推增长。"
                     )
-            if base.implied_exit_multiple is not None:
-                lines.append(
-                    f"当前价隐含的终值 PE 约 **{_x(base.implied_exit_multiple)}**，"
-                    f"基准终值倍数 {_x(base.projection.terminal_multiple)}。"
-                )
-            else:
-                if driver_active and profile in ("nuclear", "nuclear_platform"):
-                    lines.append(
-                        "未生成隐含终值PE：核电终值PE按情景固定，无法反解，已置空。"
-                    )
-                elif driver_active:
-                    lines.append(
-                        "未生成隐含终值倍数：同链反解无法在合理区间内重建，"
-                        "已显式置空（未使用通用模型）。"
-                    )
-                else:
-                    lines.append("当前价隐含的终值倍数超出合理区间，无法用单变量解释。")
+            lines.append(
+                f"永续增长 g 固定为 **{base.projection.perpetual_growth * 100:.1f}%**；"
+                f"当前价对应 IRR **{_current_irr(base)}**。"
+                "永续 DCF 不反解退出 PE/PB，也不再输出第 7 年退出目标价。"
+            )
         lines.append("")
 
     lines.append("## 7. 三项最重要的风险与模型失效条件")
@@ -2580,7 +2461,7 @@ def render_report(bundle: ReportBundle) -> str:
             f"对应{'减仓/卖出' if current > sell_price else '持有/可买'}区间。"
         )
         lines.append(
-            "- 价格应作为区间与纪律使用，误差边界约 ±15%–20%；终值倍数和正常化利润率是最大误差源。"
+            "- 价格应作为区间与纪律使用，误差边界约 ±15%–20%；永续增长率和正常化利润率是最大误差源。"
         )
         lines.append("")
 
@@ -2588,8 +2469,7 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append("```text")
     lines.append("P_h = Σ_{t=1..7} DPS_t/(1+h)^t + TV_7/(1+h)^7")
-    lines.append("TV_7 = EPS_7 × PE_exit           （能源/消费）")
-    lines.append("TV_7 = BVPS_7 × PB_exit          （金融）")
+    lines.append("TV_7 = DPS_7 × (1+g) / (h - g)      （永续增长，g=2.5%）")
     lines.append("EPS_t = Revenue_t × net_margin / shares_t")
     lines.append("shares_t = shares_0 × (1 - buyback)^t")
     lines.append("BVPS_t = (BVPS_0 + Σ EPS_t × (1-payout)) / (1-buyback)^t  （近似）")

@@ -20,7 +20,14 @@ from datetime import date
 from statistics import median
 from typing import Any
 
-from .models import Assumptions, CompanyHistory, Projection, ProjectionYear
+from .models import (
+    PERPETUAL_BASIS,
+    PERPETUAL_GROWTH,
+    Assumptions,
+    CompanyHistory,
+    Projection,
+    ProjectionYear,
+)
 
 SUPPORTED = {"coal", "oil_gas", "insurance", "bank", "nuclear", "nuclear_platform"}
 PROFILE_DRIVER_LABELS = {
@@ -610,15 +617,9 @@ def _terminal(
     assumptions: Assumptions,
     scenario: str,
 ) -> tuple[float, float, str]:
-    drivers = assumptions.scenario(scenario)
-    if profile in ("bank", "insurance"):
-        multiple = float(drivers.get("terminal_pb", 1.0))
-        return (final.bvps or 0.0) * multiple, multiple, "exit P/B × final BVPS"
-    if profile in ("nuclear", "nuclear_platform"):
-        multiple = NUCLEAR_TERMINAL_PE.get(scenario, 15.0)
-        return (final.eps or 0.0) * multiple, multiple, "exit P/E × final EPS (nuclear)"
-    multiple = float(drivers.get("terminal_pe", 8.0))
-    return (final.eps or 0.0) * multiple, multiple, "exit P/E × final EPS"
+    # Terminal value is rebuilt inside price_for_hurdle as a Gordon perpetuity
+    # of the final projected DPS.  No exit P/E or P/B is used.
+    return 0.0, 0.0, PERPETUAL_BASIS
 
 
 def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]]:
@@ -632,6 +633,11 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]
     count = len(years)
     if count == 0 or rate <= -1:
         return []
+    terminal = 0.0
+    final_dps = years[-1].dps
+    growth = projection.perpetual_growth
+    if final_dps and final_dps > 0 and rate > growth and growth > -1:
+        terminal = final_dps * (1.0 + growth) / (rate - growth)
     start_year = years[0].year - 1
     points: list[dict[str, float | int]] = []
     for horizon in range(0, count + 1):
@@ -640,7 +646,7 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]
             present += (years[index].dps or 0.0) / (
                 (1.0 + rate) ** (index + 1 - horizon)
             )
-        present += projection.terminal_value / ((1.0 + rate) ** (count - horizon))
+        present += terminal / ((1.0 + rate) ** (count - horizon))
         points.append(
             {
                 "horizon": horizon,
@@ -1362,11 +1368,16 @@ def _project(
         profile, rows[-1], assumptions, scenario
     )
     if bridge:
+        bridge = {
+            key: value
+            for key, value in bridge.items()
+            if not str(key).startswith("terminal_")
+        }
         bridge.update(
             {
-                "terminal_eps": rows[-1].eps,
-                "terminal_value_fin": terminal_value,
-                "terminal_multiple": terminal_multiple,
+                "perpetual_growth": float(
+                    assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
+                ),
             }
         )
     return Projection(
@@ -1379,6 +1390,9 @@ def _project(
         assumptions={**driver_values, "payout": payout, "fcf_conversion": fcf_conversion},
         bridge=bridge,
         warnings=warnings,
+        perpetual_growth=float(
+            assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
+        ),
     )
 
 
