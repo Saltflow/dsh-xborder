@@ -1,9 +1,9 @@
-"""A-share ETF support: code detection, index PE/PB aggregation, valuation."""
+"""A-share ETF support: code detection, 7-year history scenarios, valuation."""
 
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from xborder.autoprovider import AutoProvisioner
@@ -77,113 +77,141 @@ def test_autoprovider_builds_etf_company(monkeypatch) -> None:
     assert company.eastmoney == "510880.SH"
 
 
-def test_etf_provider_aggregates_pe_pb(monkeypatch) -> None:
+def test_etf_provider_builds_three_scenarios_from_seven_years(monkeypatch) -> None:
     provider = EtfProvider(Cache(offline=True))
     monkeypatch.setattr(
         provider,
         "fund_profile",
         lambda code: {"FCODE": code, "INDEXCODE": "000300", "INDEXNAME": "沪深300指数"},
     )
-    monkeypatch.setattr(
-        provider,
-        "_index_indicator",
-        lambda index_code: {
+    pe_by_year = {2019: 10.0, 2020: 12.0, 2021: 8.0, 2022: 14.0, 2023: 9.0, 2024: 11.0, 2025: 13.0}
+    rows = []
+    for year, pe in pe_by_year.items():
+        for offset in range(70):
+            rows.append(
+                {
+                    "date": date(year, 1, 1) + timedelta(days=offset),
+                    "close": 1000.0,
+                    "pe": pe,
+                    "pb": 1.0,
+                    "roe": 0.1,
+                }
+            )
+    rows.append(
+        {
+            "date": date(2026, 11, 12),
+            "close": 1000.0,
             "pe": 10.0,
-            "dividend_yield": 0.03,
-            "as_of": date(2026, 11, 11),
-        },
+            "pb": 1.0,
+            "roe": 0.1,
+        }
     )
-    monkeypatch.setattr(
-        provider,
-        "_index_constituents",
-        lambda index_code: [("600000", 60.0), ("000001", 40.0)],
-    )
-    monkeypatch.setattr(
-        provider,
-        "_quotes",
-        lambda codes: {
-            "600000": {"pe": 10.0, "pb": 1.0},
-            "000001": {"pe": 20.0, "pb": 2.0},
-        },
-    )
+    monkeypatch.setattr(provider, "_index_history", lambda index_code: rows)
+
     metrics = provider.fetch_index_metrics(etf_company())
     assert metrics["index_code"] == "000300"
-    assert metrics["pe"] == pytest.approx(10.0)
-    # Harmonic PB: 1 / (0.6/1.0 + 0.4/2.0) = 1.25
-    assert metrics["pb"] == pytest.approx(1.25)
-    assert metrics["pe_coverage"] == pytest.approx(1.0)
-    assert metrics["pb_coverage"] == pytest.approx(1.0)
+    assert metrics["years"] == [2019, 2020, 2021, 2022, 2023, 2024, 2025]
+    assert metrics["bands"]["pe"]["low"] == pytest.approx((8.0 + 9.0) / 2)
+    assert metrics["bands"]["pe"]["mid"] == pytest.approx(11.0)
+    assert metrics["bands"]["pe"]["high"] == pytest.approx((13.0 + 14.0) / 2)
+    assert len(metrics["annual"]) == 7
+    assert metrics["scenarios"]["base"]["pe"] == pytest.approx(11.0)
 
 
-def test_etf_provider_rejects_low_coverage(monkeypatch) -> None:
+def test_etf_provider_rejects_short_history(monkeypatch) -> None:
     provider = EtfProvider(Cache(offline=True))
     monkeypatch.setattr(
         provider,
         "fund_profile",
         lambda code: {"FCODE": code, "INDEXCODE": "000300"},
     )
-    monkeypatch.setattr(
-        provider,
-        "_index_indicator",
-        lambda index_code: {
-            "pe": 10.0,
-            "dividend_yield": None,
-            "as_of": date(2026, 11, 11),
-        },
-    )
-    monkeypatch.setattr(
-        provider,
-        "_index_constituents",
-        lambda index_code: [("600000", 20.0), ("000001", 80.0)],
-    )
-    monkeypatch.setattr(
-        provider,
-        "_quotes",
-        lambda codes: {"600000": {"pe": 10.0, "pb": 1.0}},
-    )
-    with pytest.raises(DataUnavailable, match="覆盖率"):
+    rows = [
+        {"date": date(year, 1, 1), "close": 1000.0, "pe": 10.0, "pb": 1.0, "roe": 0.1}
+        for year in (2023, 2024, 2025)
+    ]
+    monkeypatch.setattr(provider, "_index_history", lambda index_code: rows)
+    with pytest.raises(DataUnavailable, match="完整年度"):
         provider.fetch_index_metrics(etf_company())
 
 
-def test_pipeline_etf_uses_index_pe_and_renders(monkeypatch) -> None:
-    target = etf_history()
-    monkeypatch.setattr(
-        ResearchRepository,
-        "load_bundle",
-        lambda *args, **kwargs: (target, [], ["ETF"]),
-    )
-    metrics = {
+def _scenario_metrics() -> dict:
+    annual = [
+        {
+            "year": year,
+            "close": 1000.0,
+            "pe": pe,
+            "pb": 1.0,
+            "roe": 0.1,
+            "eps": 1000.0 / pe,
+            "price_return": 0.01,
+            "pe_change": 0.01,
+            "eps_change": 0.0,
+        }
+        for year, pe in zip(
+            (2019, 2020, 2021, 2022, 2023, 2024, 2025),
+            (10.0, 11.0, 9.0, 12.0, 10.5, 9.5, 12.5),
+        )
+    ]
+    return {
         "fund_code": "510880",
         "fund_name": "红利ETF华泰柏瑞",
         "fund_type": "指数型-股票",
         "index_code": "000015",
         "index_name": "上证红利指数",
         "pe": 10.0,
-        "pe_source": "中证指数官方指标",
         "pb": 1.0,
-        "pb_source": "成分股 PB 聚合",
-        "dividend_yield": 0.04,
-        "pe_coverage": 1.0,
-        "pb_coverage": 1.0,
-        "constituents": 50,
-        "as_of": "2026-11-11",
+        "roe": 0.1,
+        "eps_index": 100.0,
+        "as_of": "2026-11-12",
+        "source": "synthetic",
+        "years": [2019, 2020, 2021, 2022, 2023, 2024, 2025],
+        "annual": annual,
+        "bands": {
+            "pe": {"low": 9.5, "mid": 10.5, "high": 12.0, "years": []},
+            "pb": {"low": 0.9, "mid": 1.0, "high": 1.1, "years": []},
+            "eps_growth": {"low": -0.05, "mid": 0.05, "high": 0.15},
+        },
+        "scenarios": {
+            "low": {"pe": 9.5, "pb": 0.9, "eps_growth": -0.05},
+            "base": {"pe": 10.5, "pb": 1.0, "eps_growth": 0.05},
+            "high": {"pe": 12.0, "pb": 1.1, "eps_growth": 0.15},
+        },
+        "decomposition": {
+            "periods": 6,
+            "price_cagr": 0.02,
+            "pe_cagr": 0.01,
+            "eps_cagr": 0.009,
+            "valuation_effect": 0.06,
+            "earnings_effect": 0.06,
+        },
         "warnings": [],
     }
+
+
+def test_pipeline_etf_builds_three_scenarios_and_report(monkeypatch) -> None:
+    target = etf_history()
     monkeypatch.setattr(
-        EtfProvider, "fetch_index_metrics", lambda self, company: metrics
+        ResearchRepository,
+        "load_bundle",
+        lambda *args, **kwargs: (target, [], ["ETF"]),
+    )
+    monkeypatch.setattr(
+        EtfProvider, "fetch_index_metrics", lambda self, company: _scenario_metrics()
     )
     bundle = build_bundle(target.company, Settings(offline=True))
     assert bundle.valuation_basis == "etf_index"
-    assert bundle.etf_metrics["index_code"] == "000015"
-    valuation = bundle.valuations["base"]
-    assert valuation.buy_price_quote == pytest.approx(3.36 * 0.1 / 0.07)
-    assert valuation.sell_price_quote == pytest.approx(3.36 * 0.1 / 0.05)
-    assert valuation.zone == "buy"
+    assert set(bundle.valuations) == {"low", "base", "high"}
+    base = bundle.valuations["base"]
+    expected_target = 3.36 * (1.05**7) * (10.5 / 10.0)
+    assert base.projection.terminal_value == pytest.approx(expected_target)
+    assert base.buy_price_quote == pytest.approx(expected_target / (1.07**7))
+    assert base.sell_price_quote == pytest.approx(expected_target / (1.05**7))
     markdown = render_report(bundle)
     assert "ETF 指数估值" in markdown
+    assert "三情景" in markdown
+    assert "7 年年度历史" in markdown
+    assert "估值扩张 vs 利润改善" in markdown
     assert "基准 7% 买入价" in markdown
-    assert "指数 PE" in markdown
-    assert "七年预测" not in markdown
 
 
 def test_pipeline_etf_data_unavailable_is_explicit(monkeypatch) -> None:
@@ -195,7 +223,7 @@ def test_pipeline_etf_data_unavailable_is_explicit(monkeypatch) -> None:
     )
 
     def fail(provider, company):
-        raise DataUnavailable("中证指数列表未找到跟踪标的：创业板指数")
+        raise DataUnavailable("指数只有 3 个完整年度历史")
 
     monkeypatch.setattr(EtfProvider, "fetch_index_metrics", fail)
     bundle = build_bundle(target.company, Settings(offline=True))
@@ -203,4 +231,4 @@ def test_pipeline_etf_data_unavailable_is_explicit(monkeypatch) -> None:
     assert bundle.valuations == {}
     markdown = render_report(bundle)
     assert "未估值" in markdown
-    assert "创业板指数" in markdown
+    assert "完整年度" in markdown

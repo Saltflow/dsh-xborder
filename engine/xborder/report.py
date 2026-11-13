@@ -1705,12 +1705,14 @@ def _failure_reason(bundle: ReportBundle) -> str:
 def _render_etf_report(bundle: ReportBundle) -> str:
     company = bundle.target.company
     metrics = bundle.etf_metrics or {}
-    base = (bundle.valuations or {}).get("base")
+    valuations = bundle.valuations or {}
+    base = valuations.get("base")
     lines = [
         f"# {company.name}（{company.key}）｜ETF 指数估值",
         "",
-        "> 估值口径：跟踪指数成分股 PE/PB 聚合，不是基金净值，也不是企业自由现金流/终值 DCF。"
-        "hurdle 价仅衡量盈利收益率是否达标（PE ≤ 1/hurdle），不含盈利增长，不构成目标价。",
+        "> 估值口径：跟踪指数 7 个完整年度的 PE/PB/ROE 与 EPS 历史。三情景按"
+        "历史最低 2 年、中间 3 年、最高 2 年构建；同时拆分估值扩张（PE 变化）"
+        "与利润改善（EPS 变化）。ETF 不是企业 DCF，也不是基金净值。",
         "",
     ]
     if base is None or bundle.valuation_basis != "etf_index":
@@ -1721,7 +1723,7 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                 "",
                 f"**未估值。** {reason}",
                 "",
-                "不输出买入价/卖出价，也不用企业财务模型或基金净值替代。",
+                "不输出买入价/卖出价，也不用单点当前 PE 或企业财务模型替代。",
                 "",
             ]
         )
@@ -1730,14 +1732,14 @@ def _render_etf_report(bundle: ReportBundle) -> str:
 
     current = base.current_price
     zone_text = {
-        "buy": "满足 7% hurdle（可买区）",
-        "hold": "仅满足 5% hurdle，不满足 7%（持有/等待区）",
-        "sell": "不满足 5% hurdle（高估/卖出区）",
+        "buy": "基准情景满足 7% hurdle（可买区）",
+        "hold": "基准情景仅满足 5% hurdle（持有/等待区）",
+        "sell": "基准情景不满足 5% hurdle（高估/卖出区）",
         "unknown": "—",
     }.get(base.zone, "—")
     lines.extend(
         [
-            "## 0. 价格纪律",
+            "## 0. 价格纪律（基准情景）",
             "",
             md_table(
                 ["项目", "数值"],
@@ -1753,77 +1755,204 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                 ],
             ),
             "",
-            "## 1. ETF 与跟踪指数",
+            "> 7%/5%/9% 买入价 = 7 年情景目标价 ÷ (1+hurdle)^7，未计期间分红；"
+            "不是单点 PE 的盈利收益率门槛。",
+            "",
+            "## 1. 指数当前估值",
             "",
             md_table(
                 ["项目", "数值"],
                 [
-                    ["基金代码", str(metrics.get("fund_code") or company.key.split(".")[0])],
-                    ["基金名称", str(metrics.get("fund_name") or company.name)],
-                    ["基金类型", str(metrics.get("fund_type") or "ETF")],
+                    ["基金代码 / 名称", f"{metrics.get('fund_code')} / {metrics.get('fund_name')}"],
                     ["跟踪指数", str(metrics.get("index_name") or "—")],
                     ["指数代码", str(metrics.get("index_code") or "—")],
                     ["数据日期", str(metrics.get("as_of") or "—")],
-                    ["指数 PE", f"{float(metrics.get('pe')):.2f}"],
+                    ["当前 PE", f"{float(metrics.get('pe')):.2f}"],
+                    ["当前 PB", f"{float(metrics.get('pb')):.2f}" if metrics.get("pb") else "—"],
                     [
-                        "指数 PB",
-                        f"{float(metrics.get('pb')):.2f}"
-                        if metrics.get("pb")
-                        else "—（成分股 PB 覆盖率不足）",
-                    ],
-                    [
-                        "指数股息率",
-                        _pct(metrics.get("dividend_yield"))
-                        if metrics.get("dividend_yield") is not None
+                        "当前 ROE",
+                        f"{float(metrics.get('roe')) * 100:.2f}%"
+                        if metrics.get("roe") is not None
                         else "—",
                     ],
                     [
-                        "成分股数量 / PE 覆盖率",
-                        f"{int(metrics.get('constituents') or 0)} / "
-                        f"{float(metrics.get('pe_coverage') or 0):.1%}",
-                    ],
-                    [
-                        "PB 覆盖率",
-                        f"{float(metrics.get('pb_coverage') or 0):.1%}",
+                        "当前 EPS（指数点位/PE）",
+                        f"{float(metrics.get('eps_index')):.2f}"
+                        if metrics.get("eps_index") is not None
+                        else "—",
                     ],
                 ],
             ),
             "",
-            "## 2. Hurdle 价的计算",
+            "## 2. 三情景（历史最低 2 年 / 中间 3 年 / 最高 2 年）",
             "",
-            "指数盈利收益率 EY = 1 / 指数 PE；hurdle 价 = 当前价 × EY / hurdle。"
-            "该公式等价于要求买入时的指数盈利收益率不低于 hurdle；它不是 7 年现金流折现。",
+        ]
+    )
+    scenario_label = {
+        "low": "悲观（低 PE 2 年）",
+        "base": "基准（中位 PE 3 年）",
+        "high": "乐观（高 PE 2 年）",
+    }
+    scenario_rows: list[list[str]] = []
+    for key in ("low", "base", "high"):
+        result = valuations.get(key)
+        if result is None:
+            continue
+        assumptions = result.projection.assumptions
+        scenario_pb = (metrics.get("scenarios") or {}).get(key, {}).get("pb")
+        scenario_pe = assumptions.get("scenario_pe")
+        implied_roe = (
+            f"{float(scenario_pb) / float(scenario_pe) * 100:.1f}%"
+            if scenario_pb and scenario_pe
+            else "—"
+        )
+        scenario_rows.append(
+            [
+                scenario_label[key],
+                _x(scenario_pe, 2),
+                _x(scenario_pb, 2),
+                implied_roe,
+                _pct(assumptions.get("eps_growth")),
+                _pct(assumptions.get("multiple_change")),
+                _pct(assumptions.get("earnings_change")),
+                _price(result.projection.terminal_value, company.price_currency),
+                _price(result.buy_price_quote, company.price_currency),
+                _price(result.sell_price_quote, company.price_currency),
+            ]
+        )
+    lines.append(
+        md_table(
+            [
+                "情景",
+                "PE",
+                "PB",
+                "情景 ROE (PB/PE)",
+                "EPS 年增长",
+                "估值倍数效应",
+                "盈利累计效应",
+                "7 年目标价",
+                "7% 买入价",
+                "5% 卖出价",
+            ],
+            scenario_rows,
+        )
+    )
+    lines.extend(
+        [
+            "",
+            "> 目标价 = 当前价 × (1+EPS 年增长)^7 × (情景 PE / 当前 PE)。"
+            "“估值倍数效应”只来自 PE 变化，“盈利累计效应”只来自 EPS 增长；两者相乘才是目标价变化，"
+            "不能把 PE 扩张当成利润改善。",
+            "",
+            "## 3. 7 年年度历史与估值/盈利拆分",
+            "",
+        ]
+    )
+    annual_rows = []
+    for item in metrics.get("annual") or []:
+        annual_rows.append(
+            [
+                str(item.get("year")),
+                f"{float(item.get('close')):.1f}",
+                f"{float(item.get('pe')):.2f}",
+                f"{float(item.get('pb')):.2f}" if item.get("pb") else "—",
+                f"{float(item.get('roe')) * 100:.1f}%" if item.get("roe") is not None else "—",
+                f"{float(item.get('eps')):.2f}" if item.get("eps") is not None else "—",
+                _pct(item.get("price_return")),
+                _pct(item.get("pe_change")),
+                _pct(item.get("eps_change")),
+            ]
+        )
+    lines.append(
+        md_table(
+            ["年度", "指数收盘", "PE", "PB", "ROE", "EPS", "价格涨跌", "PE 贡献", "EPS 贡献"],
+            annual_rows,
+        )
+    )
+    lines.extend(["", "### 3.1 历史估值分布", ""])
+    bands = metrics.get("bands") or {}
+    pe_band = bands.get("pe") or {}
+    pb_band = bands.get("pb") or {}
+    growth_band = bands.get("eps_growth") or {}
+    sorted_pe = sorted(
+        (item for item in metrics.get("annual") or [] if item.get("pe")),
+        key=lambda item: item["pe"],
+    )
+    low_years = ", ".join(str(item["year"]) for item in sorted_pe[:2])
+    mid_years = ", ".join(
+        str(year) for year in sorted(item["year"] for item in sorted_pe[2:-2])
+    )
+    high_years = ", ".join(str(item["year"]) for item in sorted_pe[-2:])
+    lines.append(
+        md_table(
+            ["指标", "最低 2 年", "中间 3 年", "最高 2 年"],
+            [
+                [
+                    "PE",
+                    f"{float(pe_band.get('low')):.2f}（{low_years}）",
+                    f"{float(pe_band.get('mid')):.2f}（{mid_years}）",
+                    f"{float(pe_band.get('high')):.2f}（{high_years}）",
+                ],
+                [
+                    "PB",
+                    f"{float(pb_band.get('low')):.2f}" if pb_band.get("low") is not None else "—",
+                    f"{float(pb_band.get('mid')):.2f}" if pb_band.get("mid") is not None else "—",
+                    f"{float(pb_band.get('high')):.2f}" if pb_band.get("high") is not None else "—",
+                ],
+                [
+                    "EPS 年增长",
+                    _pct(growth_band.get("low")),
+                    _pct(growth_band.get("mid")),
+                    _pct(growth_band.get("high")),
+                ],
+            ],
+        )
+    )
+    decomposition = metrics.get("decomposition") or {}
+    lines.extend(
+        [
+            "",
+            "### 3.2 估值扩张 vs 利润改善",
             "",
             md_table(
-                ["Hurdle", "价格", "含义"],
+                ["拆解项", "数值"],
                 [
-                    ["7%", _price(base.buy_price_quote, company.price_currency), "买入门槛"],
-                    ["5%", _price(base.sell_price_quote, company.price_currency), "卖出/高估门槛"],
+                    ["7 年价格 CAGR", _pct(decomposition.get("price_cagr"))],
+                    ["其中：PE CAGR（估值扩张/收缩）", _pct(decomposition.get("pe_cagr"))],
+                    ["其中：EPS CAGR（利润改善/恶化）", _pct(decomposition.get("eps_cagr"))],
                     [
-                        "9%",
-                        _price(base.sensitivity_price_quote, company.price_currency),
-                        "更严格敏感性门槛",
+                        "7 年累计估值效应（PE）",
+                        _pct(decomposition.get("valuation_effect")),
+                    ],
+                    [
+                        "7 年累计盈利效应（EPS）",
+                        _pct(decomposition.get("earnings_effect")),
                     ],
                 ],
             ),
             "",
-            "## 3. 边界与风险",
+            "> 恒等式：价格变化 ≈ (1+PE 变化) × (1+EPS 变化)。"
+            "若历史上涨主要来自 PE 扩张，情景中不能把它外推成利润增长；"
+            "本报告把两者分开计算后再合成目标价。",
+            "",
+            "## 4. 边界与风险",
             "",
         ]
     )
     lines.extend(f"- {risk}" for risk in bundle.risks)
     lines.append("")
-    lines.extend(_etf_sources_section(bundle))
+    lines.extend(_etf_sources_section(bundle, section="5"))
     return "\n".join(lines)
 
 
-def _etf_sources_section(bundle: ReportBundle) -> list[str]:
-    lines = ["## 4. 数据来源与口径说明", ""]
+def _etf_sources_section(bundle: ReportBundle, section: str = "4") -> list[str]:
+    lines = [f"## {section}. 数据来源与口径说明", ""]
     for note in bundle.data_notes:
         lines.append(f"- {note}")
     lines.append("")
     lines.append(
-        "ETF 不使用行业驱动/generic 企业模型，也不输出七年盈利预测、终值倍数或企业隐含增长。"
+        "ETF 不使用企业行业驱动/generic 企业模型；输出 7 年指数历史与三情景，"
+        "但不输出企业七年盈利预测或终值倍数。"
     )
     lines.append("")
     return lines

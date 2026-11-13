@@ -35,7 +35,7 @@ def _build_etf_bundle(
     settings: Settings,
     selection_notes: list[str],
 ) -> ReportBundle:
-    """ETF valuation: tracked-index constituent PE/PB, not company DCF."""
+    """ETF valuation from seven years of index PE/PB and EPS history."""
 
     company = target.company
     metrics: dict[str, object] = {}
@@ -52,7 +52,8 @@ def _build_etf_bundle(
             generated_at=date.today(),
             data_notes=[*target.flags, reason],
             risks=[
-                "ETF 需要跟踪指数成分股 PE/PB 数据；数据缺失时不做任何企业财务替代估值。",
+                "ETF 需要 7 年指数 PE/PB/EPS 历史才能做三情景；数据缺失时不做"
+                "企业财务替代，也不用单点 PE 猜价格。",
             ],
             model_failure=[reason],
             dual_listing=None,
@@ -60,7 +61,12 @@ def _build_etf_bundle(
             heatmap={},
             events={},
             cache_manifest=repo.cache.manifest(),
-            industry={"profile": "etf", "profile_label": "ETF 指数基金", "tier1": {}, "tier2": {}},
+            industry={
+                "profile": "etf",
+                "profile_label": "ETF 指数基金",
+                "tier1": {},
+                "tier2": {},
+            },
             driver_model={
                 "profile": "etf",
                 "profile_label": "ETF 指数基金",
@@ -73,10 +79,94 @@ def _build_etf_bundle(
             valuation_basis="unavailable",
         )
 
-    pe = float(metrics.get("pe") or 0)
     current = float(target.current_price or 0)
-    if pe <= 0 or current <= 0:
-        reason = "ETF 指数 PE 或当前价格缺失，无法计算 hurdle 价"
+    current_pe = float(metrics.get("pe") or 0)
+    scenarios = metrics.get("scenarios") or {}
+    labels = {
+        "low": "悲观（历史最低 2 年）",
+        "base": "基准（历史中间 3 年）",
+        "high": "乐观（历史最高 2 年）",
+    }
+    horizon = 7
+    valuations: dict[str, ValuationResult] = {}
+    scenario_rows: dict[str, dict[str, float | None]] = {}
+    for key in ("low", "base", "high"):
+        scenario = scenarios.get(key) if isinstance(scenarios, dict) else None
+        if not isinstance(scenario, dict):
+            continue
+        pe_scenario = float(scenario.get("pe") or 0)
+        growth = float(scenario.get("eps_growth") or 0)
+        if current <= 0 or current_pe <= 0 or pe_scenario <= 0 or 1.0 + growth <= 0:
+            continue
+        multiple_effect = pe_scenario / current_pe
+        earnings_effect = (1.0 + growth) ** horizon
+        target_price = current * earnings_effect * multiple_effect
+        hurdle_prices = {
+            float(hurdle): target_price / (1.0 + float(hurdle)) ** horizon
+            for hurdle in settings.hurdle_grid
+        }
+        projection = Projection(
+            scenario=key,
+            label=labels[key],
+            years=[],
+            terminal_value=target_price,
+            terminal_multiple=pe_scenario,
+            terminal_basis=(
+                "7 年历史情景目标价 = 当前价 × (1+EPS增长)^7 × "
+                "(情景PE/当前PE)；hurdle 价按对应折现率折现 7 年，未计分红"
+            ),
+            assumptions={
+                "scenario_pe": pe_scenario,
+                "eps_growth": growth,
+                "horizon_years": float(horizon),
+                "multiple_effect": multiple_effect,
+                "earnings_effect": earnings_effect,
+                "multiple_change": multiple_effect - 1.0,
+                "earnings_change": earnings_effect - 1.0,
+            },
+            warnings=[
+                "情景目标价包含估值扩张/收缩与利润增长两部分，不能把 PE 变化当盈利改善",
+            ],
+        )
+        valuation = ValuationResult(
+            scenario=key,
+            label=labels[key],
+            projection=projection,
+            hurdle_prices=hurdle_prices,
+            current_irr=None,
+            current_price=current,
+            current_price_fin=current,
+            implied_growth=None,
+            implied_exit_multiple=None,
+            implied_roe=None,
+            warnings=[
+                "ETF 情景来自 7 个完整年度的指数 PE/PB 分布：最低 2 年、中间 3 年、最高 2 年",
+                "目标价同时含估值倍数变化与 EPS 增长；7/5/9% 买入价为 7 年目标价折现，未计分红",
+            ],
+            price_currency=company.price_currency,
+            financial_currency=company.financial_currency,
+            fx_current=1.0,
+            hurdle_prices_quote=dict(hurdle_prices),
+            buy_price_quote=hurdle_prices[settings.buy_hurdle],
+            sell_price_quote=hurdle_prices[settings.sell_hurdle],
+            sensitivity_price_quote=hurdle_prices[settings.sensitivity_hurdle],
+            zone="unknown",
+            distance=None,
+            distance_kind="unknown",
+        )
+        valuations[key] = valuation
+        scenario_rows[key] = {
+            "pe": pe_scenario,
+            "pb": float(scenario.get("pb")) if scenario.get("pb") else None,
+            "eps_growth": growth,
+            "multiple_effect": multiple_effect,
+            "earnings_effect": earnings_effect,
+            "target_price": target_price,
+        }
+
+    base = valuations.get("base")
+    if base is None or not valuations:
+        reason = "ETF 三情景未能形成基准估值；历史年度或 EPS 增长不足"
         return ReportBundle(
             target=target,
             peers=[],
@@ -85,14 +175,19 @@ def _build_etf_bundle(
             selection_notes=selection_notes,
             generated_at=date.today(),
             data_notes=[*target.flags, reason],
-            risks=["ETF 指数 PE 非正或价格缺失，估值留空，不回退企业模型。"],
+            risks=[reason],
             model_failure=[reason],
             dual_listing=None,
             sensitivity=[],
             heatmap={},
             events={},
             cache_manifest=repo.cache.manifest(),
-            industry={"profile": "etf", "profile_label": "ETF 指数基金", "tier1": {}, "tier2": {}},
+            industry={
+                "profile": "etf",
+                "profile_label": "ETF 指数基金",
+                "tier1": {},
+                "tier2": {},
+            },
             driver_model={
                 "profile": "etf",
                 "profile_label": "ETF 指数基金",
@@ -105,57 +200,18 @@ def _build_etf_bundle(
             valuation_basis="unavailable",
         )
 
-    earnings_yield = 1.0 / pe
-    hurdle_prices = {
-        float(hurdle): current * earnings_yield / float(hurdle)
-        for hurdle in settings.hurdle_grid
-    }
-    buy_price = hurdle_prices[settings.buy_hurdle]
-    sell_price = hurdle_prices[settings.sell_hurdle]
-    sensitivity_price = hurdle_prices[settings.sensitivity_hurdle]
-    zone, distance, distance_kind = classify_price(current, buy_price, sell_price)
-    projection = Projection(
-        scenario="base",
-        label="ETF 指数 PE/PB 聚合",
-        years=[],
-        terminal_value=0.0,
-        terminal_multiple=0.0,
-        terminal_basis="无终值折现：ETF 按指数盈利收益率门槛估值",
-        assumptions={
-            "index_pe": pe,
-            "earnings_yield": earnings_yield,
-            "pb": float(metrics["pb"]) if metrics.get("pb") else 0.0,
-        },
-        warnings=[
-            "ETF 不使用企业现金流/终值模型；hurdle 价由指数 PE 的盈利收益率门槛换算",
-        ],
+    zone, distance, distance_kind = classify_price(
+        current, base.buy_price_quote, base.sell_price_quote
     )
-    valuation = ValuationResult(
-        scenario="base",
-        label="ETF 指数估值",
-        projection=projection,
-        hurdle_prices=hurdle_prices,
-        current_irr=None,
-        current_price=current,
-        current_price_fin=current,
-        implied_growth=None,
-        implied_exit_multiple=None,
-        implied_roe=None,
-        warnings=[
-            "ETF 估值仅为指数成分股 PE/PB 聚合，不是基金净值，也不是企业内在价值",
-            "hurdle 价=当前价×(1/PE)/hurdle，仅衡量盈利收益率是否达标，不含盈利增长/终值",
-        ],
-        price_currency=company.price_currency,
-        financial_currency=company.financial_currency,
-        fx_current=1.0,
-        hurdle_prices_quote=dict(hurdle_prices),
-        buy_price_quote=buy_price,
-        sell_price_quote=sell_price,
-        sensitivity_price_quote=sensitivity_price,
-        zone=zone,
-        distance=distance,
-        distance_kind=distance_kind,
-    )
+    base.zone = zone
+    base.distance = distance
+    base.distance_kind = distance_kind
+
+    bands = metrics.get("bands") or {}
+    pe_band = (bands.get("pe") or {}) if isinstance(bands, dict) else {}
+    pb_band = (bands.get("pb") or {}) if isinstance(bands, dict) else {}
+    growth_band = (bands.get("eps_growth") or {}) if isinstance(bands, dict) else {}
+    decomposition = metrics.get("decomposition") or {}
     data_notes = [*target.flags]
     data_notes.extend(selection_notes)
     for key, value in target.source_notes.items():
@@ -163,17 +219,39 @@ def _build_etf_bundle(
     data_notes.extend(str(item) for item in metrics.get("warnings") or [])
     data_notes.append(
         f"指数 {metrics.get('index_name') or metrics.get('index_code')}："
-        f"PE {pe:.2f}（{metrics.get('pe_source')}），"
-        f"PB {metrics.get('pb') if metrics.get('pb') else '—'}，"
-        f"成分股 PE 覆盖率 {float(metrics.get('pe_coverage') or 0):.1%}，"
+        f"7 个完整年度 {metrics.get('years')}；"
+        f"PE 低2/中3/高2 = {pe_band.get('low'):.2f}/"
+        f"{pe_band.get('mid'):.2f}/{pe_band.get('high'):.2f}；"
+        f"PB 低2/中3/高2 = "
+        + (
+            f"{pb_band.get('low'):.2f}/{pb_band.get('mid'):.2f}/"
+            f"{pb_band.get('high'):.2f}"
+            if pb_band
+            else "历史不足"
+        )
+        + f"；EPS 增长低2/中3/高2 = {growth_band.get('low'):.1%}/"
+        f"{growth_band.get('mid'):.1%}/{growth_band.get('high'):.1%}；"
         f"数据日期 {metrics.get('as_of')}"
     )
+    if decomposition.get("price_cagr") is not None:
+        data_notes.append(
+            "历史拆分（7 年）：价格 CAGR "
+            f"{float(decomposition['price_cagr']):.1%} = PE 贡献 "
+            f"{float(decomposition.get('pe_cagr') or 0):.1%} × EPS 贡献 "
+            f"{float(decomposition.get('eps_cagr') or 0):.1%}；"
+            "估值扩张与利润改善分开呈现"
+        )
     risks = [
-        "ETF 估值口径为跟踪指数成分股 PE/PB 聚合，不是基金净值/企业价值；"
-        "hurdle 价仅为盈利收益率门槛，不含盈利增长与终值。",
-        "指数官方 PE 与成分股 PB 来自不同数据时点；PB 为权重调和聚合，中证未发布时可能留空。",
+        "ETF 三情景来自 7 个完整年度的指数 PE/PB 分布：最低 2 年、中间 3 年、"
+        "最高 2 年；不再用单点当前 PE 代表全部估值。",
+        "情景目标价 = 当前 ETF 价 × (1+EPS 年增长)^7 × (情景 PE / 当前 PE)；"
+        "7%/5%/9% 买入价 = 目标价按对应折现率折现 7 年，未计期间分红。",
+        "历史价格变化拆分为 PE 变化（估值扩张/收缩）与 EPS 变化（利润改善）；"
+        "PE 抬升不等于盈利改善。",
+        "指数 PE/PB/ROE 来自韭圈儿历史数据；PB 用于情景/校验，目标价按 PE 与 "
+        "EPS 增长计算；ETF 不是企业内在价值或基金净值。",
         f"跟踪指数 {metrics.get('index_name') or metrics.get('index_code')}；"
-        "若指数成分/权重调整，估值需随最新权重更新。",
+        "成分/权重或指数编制变化会影响历史可比性，需人工复核。",
     ]
     return ReportBundle(
         target=target,
@@ -181,15 +259,20 @@ def _build_etf_bundle(
         assumptions=Assumptions(
             sector="fund",
             base={
-                "index_pe": pe,
-                "earnings_yield": earnings_yield,
-                "index_pb": float(metrics["pb"]) if metrics.get("pb") else 0.0,
-                "dividend_yield": float(metrics.get("dividend_yield") or 0.0),
+                "current_pe": current_pe,
+                "current_pb": float(metrics.get("pb") or 0.0),
+                "pe_low": float(pe_band.get("low") or 0.0),
+                "pe_mid": float(pe_band.get("mid") or 0.0),
+                "pe_high": float(pe_band.get("high") or 0.0),
+                "eps_growth_low": float(growth_band.get("low") or 0.0),
+                "eps_growth_mid": float(growth_band.get("mid") or 0.0),
+                "eps_growth_high": float(growth_band.get("high") or 0.0),
+                "horizon_years": float(horizon),
             },
             low={},
             high={},
         ),
-        valuations={"base": valuation},
+        valuations=valuations,
         selection_notes=selection_notes,
         generated_at=date.today(),
         data_notes=data_notes,
@@ -200,12 +283,17 @@ def _build_etf_bundle(
         heatmap={},
         events={},
         cache_manifest=repo.cache.manifest(),
-        industry={"profile": "etf", "profile_label": "ETF 指数基金", "tier1": {}, "tier2": {}},
+        industry={
+            "profile": "etf",
+            "profile_label": "ETF 指数基金",
+            "tier1": {},
+            "tier2": {},
+        },
         driver_model={
             "profile": "etf",
             "profile_label": "ETF 指数基金",
             "status": "unavailable",
-            "reason": "ETF 使用跟踪指数成分股 PE/PB 聚合；不适用企业行业驱动模型",
+            "reason": "ETF 使用 7 年指数 PE/PB 与盈利增长三情景；不适用企业行业驱动模型",
             "scenarios": {},
         },
         cross_check={},

@@ -221,11 +221,14 @@ class ResearchRepository:
                     f"Yahoo Finance chart: {chart.symbol}；ETF 行情仅用于价格，"
                     "不进入企业财务模型"
                 ),
-                "valuation": "指数成分股 PE/PB 聚合；指数官方估值文件 + 成分股权重",
+                "valuation": (
+                    "跟踪指数 7 个完整年度的 PE/PB/ROE 与 EPS 历史；"
+                    "三情景按最低 2 年/中间 3 年/最高 2 年构建"
+                ),
             },
             flags=[
-                "ETF：不适用企业财务/行业驱动模型；估值按跟踪指数成分股 PE/PB 聚合，"
-                "不是基金净值或企业价值"
+                "ETF：不适用企业财务/行业驱动模型；估值按跟踪指数 7 年 PE/PB "
+                "与 EPS 历史做三情景，并拆分估值扩张与利润改善；不是基金净值"
             ],
         )
         self._histories[company.key] = history
@@ -557,8 +560,8 @@ class ResearchRepository:
 
         if target.is_etf:
             return [], [
-                "ETF 不做个股同行比较：其估值按跟踪指数成分股 PE/PB 聚合，"
-                "同行股池会把基金与单只股票混为一谈。"
+                "ETF 不做个股同行比较：其估值按跟踪指数 7 年 PE/PB 与 EPS 历史"
+                "做三情景；同行股池会把基金与单只股票混为一谈。"
             ]
 
         def profile_of(company: Company) -> str | None:

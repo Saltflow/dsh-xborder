@@ -7,7 +7,7 @@ name = "xborder-research"
 version = "1.2.1"
 description = "On-demand structured-data research engine"
 requires-python = ">=3.10"
-dependencies = ["requests>=2.28", "PyYAML>=6.0", "beautifulsoup4>=4.12", "lxml>=4.9", "pandas>=2.0", "xlrd>=2.0", "openpyxl>=3.1"]
+dependencies = ["requests>=2.28", "PyYAML>=6.0", "beautifulsoup4>=4.12", "lxml>=4.9", "pandas>=2.0", "openpyxl>=3.1"]
 
 [tool.setuptools.packages.find]
 where = ["engine"]

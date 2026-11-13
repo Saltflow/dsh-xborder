@@ -1,17 +1,19 @@
-"""Look-through PE/PB valuation for A-share ETFs.
+"""Look-through valuation history for A-share ETFs.
 
-ETFs do not have company financial statements.  This provider maps an ETF code
-to its tracked index through the fund profile, reads the index's official
-valuation file (P/E, dividend yield) from CSIndex, then aggregates constituent
-P/B by the published index weights.  The result is explicitly an index-level
-estimate, not an enterprise valuation of the fund vehicle.
+ETFs have no company financial statements.  This provider maps an ETF code to
+its tracked index, then reads seven complete years of index close / PE / PB /
+ROE history from the public Jiucaishuo index-data API.  Valuation scenarios are
+built from the index's own historical distribution (lowest 2 years, middle 3
+years, highest 2 years) and keep earnings growth separate from multiple
+re-rating; a single current PE is never treated as the whole valuation.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import date
-from io import BytesIO
+import time
+from datetime import date, timedelta
+from statistics import mean, median
 from typing import Any
 
 import requests
@@ -24,6 +26,8 @@ logger = logging.getLogger(__name__)
 FUND_BASIC_URL = "https://fundmobapi.eastmoney.com/FundMNewApi/FundMNNBasicInformation"
 FUND_F10_URL = "https://fundf10.eastmoney.com/jbgk_{code}.html"
 INDEX_LIST_URL = "https://www.csindex.com.cn/csindex-home/exportExcel/indexAll/CH"
+INDEX_DATA_URL = "https://pre.jiucaishuo.com/v4/open-ai/index-data"
+GROUP_LIST_URL = "https://govip.jiucaishuo.com/indexvaluation/industry/group-list"
 INDEX_LIST_PAYLOAD = {
     "sorter": {"sortField": "null", "sortOrder": None},
     "pager": {"pageNum": 1, "pageSize": 10},
@@ -40,18 +44,9 @@ INDEX_LIST_PAYLOAD = {
         "undefined": None,
     },
 }
-CSI_INDICATOR_URL = (
-    "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/"
-    "autofile/indicator/{index_code}indicator.xls"
-)
-CSI_WEIGHT_URL = (
-    "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/file/"
-    "autofile/closeweight/{index_code}closeweight.xls"
-)
-QUOTE_URL = "https://push2.eastmoney.com/api/qt/ulist.np/get"
-CSI_HEADERS = {"User-Agent": "Mozilla/5.0 (XBorder ETF valuation)"}
-MIN_COVERAGE = 0.80
 _INDEX_ROWS: list[dict[str, Any]] | None = None
+MIN_HISTORY_YEARS = 7
+MIN_TRADING_DAYS = 60
 
 
 def _find_column(columns: list[str], *needles: str) -> str | None:
@@ -67,17 +62,13 @@ def _to_float(value: Any) -> float | None:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    if number != number or number <= 0:  # NaN or non-positive
+    if number != number or number <= 0 or number >= 1e6:
         return None
     return number
 
 
-def _quote_secid(code: str) -> str:
-    return f"{'1' if code.startswith(('6', '9', '5')) else '0'}.{code}"
-
-
 class EtfProvider:
-    """Resolve an ETF's tracked index and aggregate its PE/PB."""
+    """Resolve an ETF's tracked index and read its valuation history."""
 
     def __init__(self, cache: Cache):
         self.cache = cache
@@ -101,8 +92,6 @@ class EtfProvider:
             data = None
         if isinstance(data, dict) and data.get("FCODE"):
             return data
-        # The fund mobile API is rate-limited aggressively; the F10 profile
-        # page remains public and carries the tracked benchmark name.
         return self._fund_profile_html(code)
 
     def _fund_profile_html(self, code: str) -> dict[str, Any]:
@@ -110,7 +99,10 @@ class EtfProvider:
             raise DataUnavailable(f"基金资料未缓存：{code}（离线模式）")
         response = requests.get(
             FUND_F10_URL.format(code=code),
-            headers={"User-Agent": "Mozilla/5.0", "Referer": "https://fund.eastmoney.com/"},
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Referer": "https://fund.eastmoney.com/",
+            },
             timeout=30,
         )
         if response.status_code != 200 or not response.text:
@@ -141,7 +133,7 @@ class EtfProvider:
     @staticmethod
     def _clean_index_name(name: str) -> str:
         text = str(name or "").strip()
-        for token in ("指数", "全收益", "价格", "（", "）", "(", ")", " ", "-", "—"):
+        for token in ("指数", "全收益", "价格", "指", "（", "）", "(", ")", " ", "-", "—"):
             text = text.replace(token, "")
         return text
 
@@ -159,7 +151,7 @@ class EtfProvider:
             import pandas as pd
         except ImportError as exc:  # pragma: no cover - environment guard
             raise DataUnavailable(
-                "ETF 指数估值需要 pandas/openpyxl；请安装 engine/requirements.txt"
+                "ETF 指数代码映射需要 pandas/openpyxl；请安装 engine/requirements.txt"
             ) from exc
 
         response = requests.post(
@@ -174,6 +166,8 @@ class EtfProvider:
         if response.status_code != 200 or not response.content:
             raise DataUnavailable("中证指数列表不可用")
         try:
+            from io import BytesIO
+
             frame = pd.read_excel(BytesIO(response.content))
         except Exception as exc:  # noqa: BLE001
             raise DataUnavailable("中证指数列表解析失败") from exc
@@ -189,6 +183,68 @@ class EtfProvider:
         self._index_rows = rows
         _INDEX_ROWS = rows
         return rows
+
+    def _funddb_lookup(self, tracking_name: str) -> tuple[str, str]:
+        """Resolve non-CSI (SZSE/CNI) indexes through the valuation list."""
+
+        target = self._clean_index_name(tracking_name)
+        if self.cache.offline:
+            raise DataUnavailable("离线模式无法解析非中证指数代码")
+        headers = {
+            "Content-Type": "application/json",
+            "User-Agent": (
+                "Mozilla/5.0 (iPhone; CPU iPhone OS 16_0 like Mac OS X) "
+                "AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
+            ),
+        }
+        best: tuple[str, str] | None = None
+        for category in (2, 1, 3, 9, 5, 7):
+            for page in range(1, 11):
+                try:
+                    response = requests.post(
+                        GROUP_LIST_URL,
+                        json={
+                            "category": category,
+                            "types": 2,
+                            "p": page,
+                            "field": "",
+                            "order_by": "",
+                            "type": "h5",
+                            "version": "2.5.9",
+                            "authtoken": "",
+                            "ss": "",
+                            "act_time": int(time.time() * 1000),
+                        },
+                        headers=headers,
+                        timeout=20,
+                    )
+                    data = response.json().get("data") or {}
+                except Exception:  # noqa: BLE001 - fallback source is best-effort
+                    break
+                rows = data.get("list") or []
+                if not rows:
+                    break
+                for row in rows:
+                    code = str(row.get("gu_code") or "").strip()
+                    name = str(row.get("gu_name") or "").strip()
+                    if not code or not name:
+                        continue
+                    cleaned = self._clean_index_name(name)
+                    if cleaned == target:
+                        digits = code.split(".")[0]
+                        if digits.isdigit():
+                            return digits.zfill(6), name
+                    if (target in cleaned or cleaned in target) and best is None:
+                        best = (code, name)
+                if best is not None and page >= 1:
+                    # A contains-match is kept only until an exact match is
+                    # found; continue a little for exact names on later pages.
+                    continue
+        if best is not None:
+            digits = best[0].split(".")[0]
+            if digits.isdigit():
+                return digits.zfill(6), best[1]
+        raise DataUnavailable(f"指数估值列表未找到跟踪标的：{tracking_name}")
 
     def _resolve_index_code(self, tracking_name: str) -> tuple[str, str]:
         target = self._clean_index_name(tracking_name)
@@ -209,128 +265,128 @@ class EtfProvider:
         ]
         candidates = [row for row in candidates if row["code"].isdigit()]
         if not candidates:
-            raise DataUnavailable(f"中证指数列表未找到跟踪标的：{tracking_name}")
-        # Prefer an exact stock index; otherwise the shortest matching name is
-        # usually the parent index rather than a total-return sub-index.
+            return self._funddb_lookup(tracking_name)
         stock = [row for row in candidates if row["asset"] == "股票"]
         pool = stock or candidates
         pool.sort(key=lambda row: (len(row["full"]), row["code"]))
         chosen = pool[0]
         return chosen["code"], chosen["full"] or chosen["short"]
 
-    # -- raw index files ----------------------------------------------
-    def _excel(self, url: str):
-        if self.cache.offline:
-            raise DataUnavailable("ETF 指数估值文件未缓存；离线模式不猜测指数 PE/PB")
-        try:
-            import pandas as pd
-        except ImportError as exc:  # pragma: no cover - environment guard
-            raise DataUnavailable(
-                "ETF 指数估值需要 pandas/xlrd/openpyxl；请安装 engine/requirements.txt"
-            ) from exc
-
-        response = requests.get(url, headers=CSI_HEADERS, timeout=45)
-        if response.status_code != 200 or not response.content:
-            raise DataUnavailable(f"指数估值文件不可用：{url}")
-        try:
-            return pd.read_excel(BytesIO(response.content))
-        except Exception as exc:  # noqa: BLE001 - source format may change
-            raise DataUnavailable(f"指数估值文件解析失败：{url}") from exc
-
+    # -- index valuation history --------------------------------------
     @staticmethod
-    def _date_from_cell(value: Any) -> date | None:
-        try:
-            text = str(int(float(value)))
-            return date(int(text[:4]), int(text[4:6]), int(text[6:8]))
-        except (TypeError, ValueError, IndexError):
-            return None
+    def _funddb_code(index_code: str) -> str:
+        code = index_code.upper()
+        if code.startswith("399"):
+            return f"{code}.SZ"
+        if code.startswith(("930", "931", "932", "950")) or code.startswith("H"):
+            return f"{code}.CSI"
+        return f"{code}.SH"
 
-    def _index_indicator(self, index_code: str) -> dict[str, Any]:
-        frame = self._excel(CSI_INDICATOR_URL.format(index_code=index_code))
-        if frame is None or frame.empty:
-            raise DataUnavailable(f"指数 {index_code} 无估值数据")
-        pe2_col = _find_column(list(frame.columns), "P/E2", "市盈率2")
-        pe1_col = _find_column(list(frame.columns), "P/E1", "市盈率1")
-        dy_col = _find_column(list(frame.columns), "D/P2", "股息率2")
-        dated = frame.assign(
-            _date=frame.iloc[:, 0].map(self._date_from_cell)
-        ).dropna(subset=["_date"])
-        if dated.empty:
-            raise DataUnavailable(f"指数 {index_code} 估值日期不可解析")
-        row = dated.sort_values("_date").iloc[-1]
-        pe = _to_float(row.get(pe2_col)) or _to_float(row.get(pe1_col))
-        dividend_yield = _to_float(row.get(dy_col)) if dy_col else None
-        if pe is None:
-            raise DataUnavailable(f"指数 {index_code} 市盈率缺失")
-        return {
-            "pe": pe,
-            "dividend_yield": (dividend_yield / 100.0) if dividend_yield else None,
-            "as_of": row["_date"],
-        }
+    def _index_history(self, index_code: str) -> list[dict[str, Any]]:
+        """Seven years of daily close/PE/PB/ROE from Jiucaishuo."""
 
-    def _index_constituents(self, index_code: str) -> list[tuple[str, float]]:
-        frame = self._excel(CSI_WEIGHT_URL.format(index_code=index_code))
-        if frame is None or frame.empty:
-            raise DataUnavailable(f"指数 {index_code} 无成分权重")
-        code_col = _find_column(
-            list(frame.columns), "成份券代码", "成分券代码", "Constituent Code"
+        if self.cache.offline:
+            raise DataUnavailable("ETF 指数估值历史未缓存；离线模式不猜测历史 PE/PB")
+        today = date.today()
+        start = today - timedelta(days=365 * (MIN_HISTORY_YEARS + 2))
+        response = requests.post(
+            INDEX_DATA_URL,
+            json={
+                "code": self._funddb_code(index_code),
+                "start_time": start.isoformat(),
+                "end_time": today.isoformat(),
+            },
+            headers={
+                "User-Agent": "Mozilla/5.0",
+                "Content-Type": "application/json",
+                "Origin": "https://www.jiucaishuo.com",
+                "Referer": "https://www.jiucaishuo.com/",
+            },
+            timeout=45,
         )
-        weight_col = _find_column(list(frame.columns), "权重", "weight")
-        if code_col is None or weight_col is None:
-            raise DataUnavailable(f"指数 {index_code} 成分权重字段缺失")
-        rows: list[tuple[str, float]] = []
-        for _, row in frame.iterrows():
-            raw_code = str(row.get(code_col) or "").strip().split(".")[0]
-            weight = _to_float(row.get(weight_col))
-            if len(raw_code) == 6 and raw_code.isdigit() and weight is not None:
-                rows.append((raw_code, weight))
+        if response.status_code != 200:
+            raise DataUnavailable(f"指数历史估值接口不可用：{index_code}")
+        payload = response.json()
+        table = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(table, list) or len(table) < 2:
+            raise DataUnavailable(f"指数 {index_code} 无历史估值数据")
+        header = [str(item) for item in table[0]]
+        rows: list[dict[str, Any]] = []
+        for raw in table[1:]:
+            if not isinstance(raw, list) or len(raw) < len(header):
+                continue
+            item = dict(zip(header, raw))
+            try:
+                day = date.fromisoformat(str(item.get("日期")))
+            except ValueError:
+                continue
+            close = _to_float(item.get("收盘价"))
+            pe = _to_float(item.get("pe"))
+            pb = _to_float(item.get("pb"))
+            if close is None or pe is None:
+                continue
+            rows.append(
+                {
+                    "date": day,
+                    "close": close,
+                    "pe": pe,
+                    "pb": pb,
+                    "roe": _to_float(item.get("roe")),
+                }
+            )
+        rows.sort(key=lambda row: row["date"])
         if not rows:
-            raise DataUnavailable(f"指数 {index_code} 成分权重为空")
+            raise DataUnavailable(f"指数 {index_code} 历史 PE 为空（可能为非股票指数）")
         return rows
 
-    # -- constituent quotes -------------------------------------------
-    def _quotes(self, codes: list[str]) -> dict[str, dict[str, float]]:
-        out: dict[str, dict[str, float]] = {}
-        for start in range(0, len(codes), 100):
-            batch = codes[start : start + 100]
-            payload = self.cache.get_json(
-                QUOTE_URL,
-                params={
-                    "secids": ",".join(_quote_secid(code) for code in batch),
-                    "fields": "f12,f14,f9,f23",
-                },
-                headers={"Referer": "https://quote.eastmoney.com/"},
-            ).payload
-            data = payload.get("data") if isinstance(payload, dict) else None
-            rows = data.get("diff") if isinstance(data, dict) else None
-            for row in rows or []:
-                code = str(row.get("f12") or "")
-                pe = row.get("f9")
-                pb = row.get("f23")
-                item: dict[str, float] = {}
-                if isinstance(pe, (int, float)) and pe > 0:
-                    item["pe"] = float(pe) / 100.0
-                if isinstance(pb, (int, float)) and pb > 0:
-                    item["pb"] = float(pb) / 100.0
-                if code and item:
-                    out[code] = item
-        return out
+    @staticmethod
+    def _annual_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Average daily multiples for each complete calendar year."""
+
+        current_year = rows[-1]["date"].year
+        buckets: dict[int, list[dict[str, Any]]] = {}
+        for row in rows:
+            if row["date"].year >= current_year:
+                continue
+            buckets.setdefault(row["date"].year, []).append(row)
+        annual: list[dict[str, Any]] = []
+        for year in sorted(buckets):
+            values = buckets[year]
+            if len(values) < MIN_TRADING_DAYS:
+                continue
+            close = mean(item["close"] for item in values)
+            pe = mean(item["pe"] for item in values)
+            pb_values = [item["pb"] for item in values if item["pb"]]
+            pb = mean(pb_values) if pb_values else None
+            # ROE = PB / PE is internally consistent with the two series; the
+            # upstream ROE column has mixed percentage/fraction units in
+            # several historical files.
+            roe = (pb / pe) if pb and pe else None
+            annual.append(
+                {
+                    "year": year,
+                    "close": close,
+                    "pe": pe,
+                    "pb": pb,
+                    "roe": roe,
+                    "eps": close / pe if pe else None,
+                }
+            )
+        if len(annual) < MIN_HISTORY_YEARS:
+            raise DataUnavailable(
+                f"指数只有 {len(annual)} 个完整年度历史，少于 {MIN_HISTORY_YEARS} 年；"
+                "不做三情景估值"
+            )
+        return annual[-MIN_HISTORY_YEARS:]
 
     @staticmethod
-    def _harmonic(
-        weights: list[tuple[float, float]], total_weight: float
-    ) -> tuple[float | None, float]:
-        covered = sum(weight for weight, _ in weights)
-        if not covered:
-            return None, 0.0
-        # Normalise the covered part so a partial basket is not divided by the
-        # whole index weight; coverage is reported separately.
-        value = 1.0 / (
-            sum(weight / metric for weight, metric in weights) / covered
-        )
-        return value, covered / total_weight
+    def _band(values: list[float]) -> dict[str, Any]:
+        ordered = sorted(values)
+        low = mean(ordered[:2])
+        high = mean(ordered[-2:])
+        middle = median(ordered[2:-2]) if len(ordered) > 4 else median(ordered)
+        return {"low": low, "mid": middle, "high": high}
 
-    # -- public API ----------------------------------------------------
     def fetch_index_metrics(self, company) -> dict[str, Any]:
         code = company.key.split(".")[0]
         profile = self.fund_profile(code)
@@ -352,51 +408,136 @@ class EtfProvider:
         if not index_code:
             raise DataUnavailable(f"{code} 未披露跟踪指数，无法做成分股聚合")
 
-        indicator = self._index_indicator(index_code)
-        constituents = self._index_constituents(index_code)
-        total_weight = sum(weight for _, weight in constituents)
-        quotes = self._quotes([item[0] for item in constituents])
+        rows = self._index_history(index_code)
+        annual = self._annual_history(rows)
+        current = rows[-1]
+        current_pe = current["pe"]
+        current_pb = current["pb"]
+        current_eps = current["close"] / current_pe if current_pe else None
+        current_roe = (current_pb / current_pe) if current_pb and current_pe else None
 
-        pe_items: list[tuple[float, float]] = []
-        pb_items: list[tuple[float, float]] = []
-        for stock_code, weight in constituents:
-            quote = quotes.get(stock_code) or {}
-            if quote.get("pe"):
-                pe_items.append((weight, quote["pe"]))
-            if quote.get("pb"):
-                pb_items.append((weight, quote["pb"]))
+        pe_band = self._band([item["pe"] for item in annual])
+        pb_values = [item["pb"] for item in annual if item["pb"]]
+        pb_band = self._band(pb_values) if len(pb_values) >= MIN_HISTORY_YEARS else None
 
-        pe_aggregate, pe_coverage = self._harmonic(pe_items, total_weight)
-        pb_aggregate, pb_coverage = self._harmonic(pb_items, total_weight)
-        if pe_aggregate is None:
-            raise DataUnavailable(f"{index_name or index_code} 成分股 PE 覆盖率不足")
-        if pe_coverage < MIN_COVERAGE:
-            raise DataUnavailable(
-                f"{index_name or index_code} 成分股 PE 覆盖率 {pe_coverage:.1%}，"
-                f"低于 {MIN_COVERAGE:.0%}，不使用部分样本冒充指数估值"
+        growths: list[float] = []
+        for previous, item in zip(annual, annual[1:]):
+            if previous["eps"] and item["eps"]:
+                growths.append(item["eps"] / previous["eps"] - 1.0)
+        if len(growths) < 4:
+            raise DataUnavailable(f"{index_name or index_code} 的 EPS 历史不足，无法分增长情景")
+        growth_band = self._band(growths)
+
+        # Historical decomposition: price return = PE change x EPS change.
+        first, last = annual[0], annual[-1]
+        periods = len(annual) - 1
+        price_cagr = (
+            (last["close"] / first["close"]) ** (1.0 / periods) - 1.0
+            if first["close"] > 0 and last["close"] > 0
+            else None
+        )
+        pe_cagr = (
+            (last["pe"] / first["pe"]) ** (1.0 / periods) - 1.0
+            if first["pe"] > 0 and last["pe"] > 0
+            else None
+        )
+        eps_cagr = (
+            (last["eps"] / first["eps"]) ** (1.0 / periods) - 1.0
+            if first["eps"] and last["eps"] and first["eps"] > 0 and last["eps"] > 0
+            else None
+        )
+
+        annual_out: list[dict[str, Any]] = []
+        for index, item in enumerate(annual):
+            if index == 0:
+                annual_out.append(
+                    {
+                        **item,
+                        "price_return": None,
+                        "pe_change": None,
+                        "eps_change": None,
+                    }
+                )
+                continue
+            previous = annual[index - 1]
+            price_return = (
+                item["close"] / previous["close"] - 1.0
+                if previous["close"] > 0
+                else None
+            )
+            pe_change = (
+                item["pe"] / previous["pe"] - 1.0 if previous["pe"] > 0 else None
+            )
+            eps_change = (
+                item["eps"] / previous["eps"] - 1.0
+                if previous["eps"] and previous["eps"] > 0
+                else None
+            )
+            annual_out.append(
+                {
+                    **item,
+                    "price_return": price_return,
+                    "pe_change": pe_change,
+                    "eps_change": eps_change,
+                }
             )
 
         warnings: list[str] = []
-        if pb_aggregate is None or pb_coverage < MIN_COVERAGE:
+        if pb_band is None:
+            warnings.append("历史 PB 完整年度不足，PB 情景留空；PE/盈利情景仍可用")
+        if abs(pe_band["mid"] - current_pe) / current_pe > 0.5:
             warnings.append(
-                f"成分股 PB 覆盖率 {pb_coverage:.1%}，低于 {MIN_COVERAGE:.0%}，"
-                "PB 留空；PE 仍使用中证官方指数指标"
+                "当前 PE 与 7 年中位 PE 偏离超过 50%；情景价格区间会较宽，需结合盈利质量复核"
             )
-            pb_aggregate = None
         return {
             "fund_code": code,
             "fund_name": fund_name,
             "fund_type": str(profile.get("FTYPE") or ""),
             "index_code": index_code,
             "index_name": index_name,
-            "pe": round(indicator["pe"], 2),
-            "pe_source": "中证指数官方指标（计算用股本 P/E2）",
-            "pb": round(pb_aggregate, 2) if pb_aggregate else None,
-            "pb_source": "指数权重 × 成分股 PB 调和聚合",
-            "dividend_yield": indicator.get("dividend_yield"),
-            "pe_coverage": round(pe_coverage, 4),
-            "pb_coverage": round(pb_coverage, 4),
-            "constituents": len(constituents),
-            "as_of": indicator["as_of"].isoformat(),
+            "pe": round(current_pe, 2),
+            "pb": round(current_pb, 2) if current_pb else None,
+            "roe": round(current_roe, 4) if current_roe else None,
+            "eps_index": round(current_eps, 4) if current_eps else None,
+            "as_of": current["date"].isoformat(),
+            "source": "韭圈儿 index-data（指数收盘/PE/PB/ROE 日度历史）",
+            "years": [item["year"] for item in annual],
+            "annual": annual_out,
+            "bands": {
+                "pe": {**pe_band, "years": [item["year"] for item in annual]},
+                "pb": {**pb_band, "years": [item["year"] for item in annual]}
+                if pb_band
+                else None,
+                "eps_growth": growth_band,
+            },
+            "scenarios": {
+                "low": {
+                    "pe": pe_band["low"],
+                    "pb": pb_band["low"] if pb_band else None,
+                    "eps_growth": growth_band["low"],
+                },
+                "base": {
+                    "pe": pe_band["mid"],
+                    "pb": pb_band["mid"] if pb_band else None,
+                    "eps_growth": growth_band["mid"],
+                },
+                "high": {
+                    "pe": pe_band["high"],
+                    "pb": pb_band["high"] if pb_band else None,
+                    "eps_growth": growth_band["high"],
+                },
+            },
+            "decomposition": {
+                "periods": periods,
+                "price_cagr": price_cagr,
+                "pe_cagr": pe_cagr,
+                "eps_cagr": eps_cagr,
+                "valuation_effect": (
+                    (1.0 + pe_cagr) ** periods - 1.0 if pe_cagr is not None else None
+                ),
+                "earnings_effect": (
+                    (1.0 + eps_cagr) ** periods - 1.0 if eps_cagr is not None else None
+                ),
+            },
             "warnings": warnings,
         }

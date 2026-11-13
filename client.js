@@ -2893,25 +2893,43 @@ window.__ModuleLoader__.load({
     function EtfPanel({ summary }) {
       const metrics = summary?.etf
       if (summary?.valuationBasis !== 'etf_index' || !metrics) return null
+      const percent = (value) =>
+        value == null ? '—' : `${(Number(value) * 100).toFixed(1)}%`
+      const bands = metrics.bands || {}
+      const peBand = bands.pe || {}
+      const pbBand = bands.pb || {}
+      const growthBand = bands.eps_growth || {}
+      const scenarios = metrics.scenarios || {}
       const rows = [
         ['跟踪指数', metrics.index_name || metrics.index_code || '—'],
         ['指数代码', metrics.index_code || '—'],
-        ['指数 PE', metrics.pe == null ? '—' : Number(metrics.pe).toFixed(2)],
-        ['指数 PB', metrics.pb == null ? '—' : Number(metrics.pb).toFixed(2)],
+        ['当前 PE / PB', `${metrics.pe == null ? '—' : Number(metrics.pe).toFixed(2)} / ${metrics.pb == null ? '—' : Number(metrics.pb).toFixed(2)}`],
+        ['当前 ROE', percent(metrics.roe)],
         [
-          '指数股息率',
-          metrics.dividend_yield == null
-            ? '—'
-            : `${(Number(metrics.dividend_yield) * 100).toFixed(2)}%`,
+          '7 年 PE（低2 / 中3 / 高2）',
+          `${peBand.low == null ? '—' : Number(peBand.low).toFixed(2)} / ${peBand.mid == null ? '—' : Number(peBand.mid).toFixed(2)} / ${peBand.high == null ? '—' : Number(peBand.high).toFixed(2)}`,
         ],
         [
-          '成分股 PE 覆盖率',
-          metrics.pe_coverage == null
-            ? '—'
-            : `${(Number(metrics.pe_coverage) * 100).toFixed(1)}%`,
+          '7 年 PB（低2 / 中3 / 高2）',
+          `${pbBand.low == null ? '—' : Number(pbBand.low).toFixed(2)} / ${pbBand.mid == null ? '—' : Number(pbBand.mid).toFixed(2)} / ${pbBand.high == null ? '—' : Number(pbBand.high).toFixed(2)}`,
+        ],
+        [
+          'EPS 年增长（低2 / 中3 / 高2）',
+          `${percent(growthBand.low)} / ${percent(growthBand.mid)} / ${percent(growthBand.high)}`,
         ],
         ['数据日期', metrics.as_of || '—'],
       ]
+      const scenarioRows = ['low', 'base', 'high']
+        .map((key) => {
+          const scenario = scenarios[key]
+          if (!scenario) return null
+          return [
+            key === 'low' ? '悲观' : key === 'high' ? '乐观' : '基准',
+            scenario.pe == null ? '—' : Number(scenario.pe).toFixed(2),
+            percent(scenario.eps_growth),
+          ]
+        })
+        .filter(Boolean)
       return h(
         'section',
         { className: 'xb-section' },
@@ -2919,7 +2937,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'xb-industry-head' },
           h('strong', null, 'ETF 指数估值'),
-          h('span', null, '成分股 PE/PB 聚合，不是基金净值/企业价值'),
+          h('span', null, '7 年历史三情景；拆分估值扩张与利润改善'),
         ),
         h(
           'table',
@@ -2937,6 +2955,36 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
+        scenarioRows.length
+          ? h(
+              'table',
+              { className: 'xb-table xb-table-compact' },
+              h(
+                'thead',
+                null,
+                h(
+                  'tr',
+                  null,
+                  h('th', null, '情景'),
+                  h('th', null, '情景 PE'),
+                  h('th', null, 'EPS 年增长'),
+                ),
+              ),
+              h(
+                'tbody',
+                null,
+                scenarioRows.map(([label, pe, growth]) =>
+                  h(
+                    'tr',
+                    { key: label },
+                    h('td', null, label),
+                    h('td', null, pe),
+                    h('td', null, growth),
+                  ),
+                ),
+              ),
+            )
+          : null,
       )
     }
 
