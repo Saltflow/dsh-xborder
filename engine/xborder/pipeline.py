@@ -84,8 +84,10 @@ def _build_etf_bundle(
     current = float(target.current_price or 0)
     current_pe = float(metrics.get("pe") or 0)
     eps0 = current / current_pe if current_pe > 0 else 0.0
+    payout = float(metrics.get("payout") or 1.0)
+    cf0 = eps0 * payout
     scenarios = metrics.get("scenarios") or {}
-    if current <= 0 or current_pe <= 0 or eps0 <= 0:
+    if current <= 0 or current_pe <= 0 or eps0 <= 0 or cf0 <= 0:
         reason = "ETF 指数 PE 或当前价格缺失，无法建立利润永续现金流"
         return ReportBundle(
             target=target,
@@ -136,7 +138,7 @@ def _build_etf_bundle(
         if growth <= -1 or terminal_growth <= -1:
             continue
         earnings = [
-            eps0 * ((1.0 + growth) ** year) for year in range(1, horizon + 1)
+            cf0 * ((1.0 + growth) ** year) for year in range(1, horizon + 1)
         ]
         hurdle_prices: dict[float, float] = {}
         for hurdle in settings.hurdle_grid:
@@ -164,6 +166,8 @@ def _build_etf_bundle(
             terminal_basis=PERPETUAL_BASIS,
             assumptions={
                 "eps0": eps0,
+                "payout": payout,
+                "cf0": cf0,
                 "eps_growth": growth,
                 "terminal_growth": terminal_growth,
                 "roe": float(scenario.get("roe") or 0.0),
@@ -187,9 +191,9 @@ def _build_etf_bundle(
             implied_exit_multiple=None,
             implied_roe=None,
             warnings=[
-                "ETF 使用指数利润（EPS）作为永续现金流，假设利润可分配；"
-                "不是基金已宣告分配，也不是企业自由现金流",
-                "三情景 EPS 增长直接作为利润增长；不使用股息率/派息率代理",
+                "ETF 使用可分配利润 = 指数 EPS × 派息率作为永续现金流；"
+                "避免把全部利润和留存增长同时计入（双重计算）",
+                "三情景利润增长取 min(ROE×留存率, 历史EPS增长)；低情景终值1%体现ROE下行/估值压缩",
             ],
             price_currency=company.price_currency,
             financial_currency=company.financial_currency,
@@ -302,6 +306,8 @@ def _build_etf_bundle(
                 "current_pe": float(metrics.get("pe") or 0.0),
                 "current_pb": float(metrics.get("pb") or 0.0),
                 "eps0": eps0,
+                "payout": payout,
+                "cf0": cf0,
                 "pe_low": float(pe_band.get("low") or 0.0),
                 "pe_mid": float(pe_band.get("mid") or 0.0),
                 "pe_high": float(pe_band.get("high") or 0.0),

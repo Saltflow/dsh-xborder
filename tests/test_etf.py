@@ -170,6 +170,7 @@ def _scenario_metrics() -> dict:
         "roe": 0.1,
         "eps_index": 100.0,
         "dividend_yield": 0.04,
+        "payout": 0.4,
         "as_of": "2026-11-12",
         "source": "synthetic",
         "years": [2019, 2020, 2021, 2022, 2023, 2024, 2025],
@@ -211,7 +212,8 @@ def test_pipeline_etf_builds_three_scenarios_and_report(monkeypatch) -> None:
     assert set(bundle.valuations) == {"low", "base", "high"}
     base = bundle.valuations["base"]
     eps0 = 3.36 / 10.0
-    earnings = [eps0 * (1.05**t) for t in range(1, 8)]
+    cf0 = eps0 * 0.4
+    earnings = [cf0 * (1.05**t) for t in range(1, 8)]
     expected = sum(
         earning / (1.07 ** (index + 1))
         for index, earning in enumerate(earnings)

@@ -1739,11 +1739,24 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                         ),
                         "= ETF 当前价 / 指数 PE；不是基金已宣告分配",
                     ],
+                    [
+                        "派息率（估算）",
+                        _pct(float(base.projection.assumptions.get("payout") or 0.0)),
+                        "由指数股息率 × 当前 PE 估算",
+                    ],
+                    [
+                        "可分配利润/份",
+                        _price(
+                            float(base.projection.assumptions.get("cf0") or 0.0),
+                            company.price_currency,
+                        ),
+                        "= EPS0 × 派息率；用于永续 DCF，避免留存利润双重计算",
+                    ],
                 ],
             ),
             "",
-            "> EPS0 用 ETF 当前价 / 指数 PE 代理每份指数利润；"
-            "假设利润可分配，不套用股息率/派息率。",
+            "> 现金流 = 可分配利润 = EPS0 × 估算派息率；利润增长取 "
+            "min(ROE × 留存率, 历史 EPS 增长)，避免留存利润双重计算。",
             "",
             "## 2. 三情景（历史 ROE 最低 2 年 / 中间 3 年 / 最高 2 年）",
             "",
@@ -1783,9 +1796,9 @@ def _render_etf_report(bundle: ReportBundle) -> str:
     lines.extend(
         [
             "",
-            "> 三情景用历史 ROE 低2/中3/高2 × 留存率生成可持续利润增长；"
-            "低情景终值增长 1%，显式模拟 ROE 下行/估值缓慢压缩；中/高情景终值增长 2.5%。"
-            "PE/PB 仅展示历史位置，不作为退出倍数。",
+            "> 三情景用历史 ROE 低2/中3/高2 与留存率给出理论增长，再取 "
+            "min(理论增长, 历史 EPS 增长)；低情景终值增长 1%，显式模拟 ROE 下行/"
+            "估值缓慢压缩；中/高情景终值增长 2.5%。PE/PB 仅展示历史位置，不作为退出倍数。",
             "",
             "## 3. 7 年年度历史与估值/盈利拆分",
             "",

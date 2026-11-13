@@ -557,10 +557,14 @@ class EtfProvider:
                 key: max(-0.50, min(0.50, roe_band[key] * retention))
                 for key in ("low", "mid", "high")
             }
+            # Cap theoretical sustainable growth by observed EPS growth.
+            # ROE x retention alone can overstate mature-index growth and,
+            # when paired with 100% earnings as cash flow, double-counts
+            # retained earnings.
             scenario_growth = {
-                "low": sustainable_growth["low"],
-                "base": sustainable_growth["mid"],
-                "high": sustainable_growth["high"],
+                "low": min(sustainable_growth["low"], growth_band["low"]),
+                "base": min(sustainable_growth["mid"], growth_band["mid"]),
+                "high": min(sustainable_growth["high"], growth_band["high"]),
             }
             scenario_roe = {
                 "low": roe_band["low"],
@@ -578,8 +582,8 @@ class EtfProvider:
         terminal_growth = {"low": 0.01, "base": 0.025, "high": 0.025}
         if scenario_roe["low"] is not None:
             warnings.append(
-                "低情景用历史最低2年ROE + 终值增长1%，显式表达ROE下行/估值缓慢压缩；"
-                "中/高情景终值增长2.5%"
+                "利润增长取 min(ROE×留存率, 历史EPS增长)，避免把留存利润既当增长又当"
+                "可分配现金流；低情景终值增长1%表达ROE下行/估值缓慢压缩"
             )
         return {
             "fund_code": code,
