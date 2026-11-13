@@ -499,6 +499,38 @@ def project(
         terminal_multiple = 0.0
         basis = PERPETUAL_BASIS
 
+    financial = history.company.sector == "financial"
+    cash_flow_basis = "dps"
+    net_debt = 0.0
+    if not financial:
+        debt = history.latest.debt
+        cash = history.latest.cash or 0.0
+        if debt is None:
+            warnings.append(
+                "有息负债不可得，无法把 FCFF 企业价值调整为股权价值；改用 DPS 永续"
+            )
+        else:
+            cash_flow_basis = "fcff"
+            net_debt = max(0.0, float(debt) - float(cash))
+        if cash_flow_basis == "fcff":
+            final_fcf = rows[-1].fcf
+            growth = float(drivers.get("perpetual_growth", PERPETUAL_GROWTH))
+            pv_fcff = sum(
+                (row.fcf or 0.0) / (1.07**index)
+                for index, row in enumerate(rows, start=1)
+            )
+            terminal_fcff = (
+                final_fcf * (1.0 + growth) / (0.07 - growth)
+                if final_fcf and final_fcf > 0 and 0.07 > growth
+                else 0.0
+            )
+            equity_value = pv_fcff + terminal_fcff / (1.07 ** len(rows)) - net_debt
+            if equity_value <= 0:
+                cash_flow_basis = "dps"
+                net_debt = 0.0
+                warnings.append(
+                    "FCFF 扣净债务后的股权价值为负，改用 DPS 永续；需人工复核净债务与资本开支"
+                )
     return Projection(
         scenario=scenario,
         label={"low": "悲观", "base": "基准", "high": "乐观"}.get(scenario, scenario),
@@ -515,33 +547,49 @@ def project(
         perpetual_growth=float(
             drivers.get("perpetual_growth", PERPETUAL_GROWTH)
         ),
+        cash_flow_basis=cash_flow_basis,
+        net_debt=net_debt,
     )
 
 
 def perpetual_terminal_value(projection: Projection, hurdle: float) -> float | None:
-    """Gordon terminal value of the final projected DPS, discounted at hurdle."""
+    """Gordon terminal value of the final projected cash flow."""
 
     if not projection.years:
         return None
-    final_dps = projection.years[-1].dps
+    final = projection.years[-1]
+    cash = final.fcf if projection.cash_flow_basis == "fcff" else final.dps
     growth = projection.perpetual_growth
-    if not final_dps or final_dps <= 0 or hurdle <= growth or growth <= -1:
+    if not cash or cash <= 0 or hurdle <= growth or growth <= -1:
         return None
-    return final_dps * (1.0 + growth) / (hurdle - growth)
+    return cash * (1.0 + growth) / (hurdle - growth)
 
 
 def price_for_hurdle(projection: Projection, hurdle: float) -> float:
-    """Two-stage perpetual DDM: explicit DPS + Gordon terminal value.
+    """Two-stage perpetual DCF on FCFF or DPS.
 
-    The terminal value is rebuilt at each hurdle; there is no exit P/E or P/B
-    target.  If the final DPS is non-positive, the DDM is not applicable and
-    the returned value is zero (the caller reports the valuation as unavailable
-    through the usual failure path).
+    FCFF mode values the enterprise, deducts net debt and divides by final
+    shares.  DPS mode values equity directly.  There is no exit P/E or P/B.
     """
 
     if hurdle <= -1:
         raise ValueError("hurdle must be greater than -100%")
     years = projection.years
+    if not years:
+        return 0.0
+    if projection.cash_flow_basis == "fcff":
+        pv = sum(
+            (year.fcf or 0.0) / ((1.0 + hurdle) ** index)
+            for index, year in enumerate(years, start=1)
+        )
+        terminal = perpetual_terminal_value(projection, hurdle)
+        if terminal is None:
+            return 0.0
+        pv += terminal / ((1.0 + hurdle) ** len(years))
+        equity = pv - projection.net_debt
+        shares = years[-1].shares
+        return max(0.0, equity / shares) if shares else 0.0
+
     pv = sum(
         (year.dps or 0.0) / ((1.0 + hurdle) ** index)
         for index, year in enumerate(years, start=1)

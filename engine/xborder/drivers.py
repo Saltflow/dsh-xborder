@@ -634,19 +634,26 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]
     if count == 0 or rate <= -1:
         return []
     terminal = 0.0
-    final_dps = years[-1].dps
+    final = years[-1]
+    cash_final = final.fcf if projection.cash_flow_basis == "fcff" else final.dps
     growth = projection.perpetual_growth
-    if final_dps and final_dps > 0 and rate > growth and growth > -1:
-        terminal = final_dps * (1.0 + growth) / (rate - growth)
+    if cash_final and cash_final > 0 and rate > growth and growth > -1:
+        terminal = cash_final * (1.0 + growth) / (rate - growth)
     start_year = years[0].year - 1
     points: list[dict[str, float | int]] = []
     for horizon in range(0, count + 1):
         present = 0.0
         for index in range(horizon, count):
-            present += (years[index].dps or 0.0) / (
-                (1.0 + rate) ** (index + 1 - horizon)
+            cash = (
+                years[index].fcf
+                if projection.cash_flow_basis == "fcff"
+                else years[index].dps
             )
+            present += (cash or 0.0) / ((1.0 + rate) ** (index + 1 - horizon))
         present += terminal / ((1.0 + rate) ** (count - horizon))
+        if projection.cash_flow_basis == "fcff":
+            shares = years[-1].shares
+            present = (present - projection.net_debt) / shares if shares else 0.0
         points.append(
             {
                 "horizon": horizon,
@@ -1380,6 +1387,44 @@ def _project(
                 ),
             }
         )
+    financial = profile in ("bank", "insurance")
+    cash_flow_basis = "dps"
+    net_debt = 0.0
+    if not financial:
+        debt = history.latest.debt
+        cash = history.latest.cash or 0.0
+        if debt is None:
+            warnings.append(
+                "有息负债不可得，无法把 FCFF 企业价值调整为股权价值；改用 DPS 永续"
+            )
+        else:
+            cash_flow_basis = "fcff"
+            net_debt = max(0.0, float(debt) - float(cash))
+        if profile in ("nuclear", "nuclear_platform"):
+            warnings.append(
+                "核电项目资本开支使报告 FCFF 常为负；模型使用正常化 FCF 转化率，"
+                "若扣净债务后股权价值为负则改用 DPS 永续，机组投产节奏仍需人工复核"
+            )
+        if cash_flow_basis == "fcff":
+            final_fcf = rows[-1].fcf
+            growth = float(assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH))
+            pv_fcff = sum(
+                (row.fcf or 0.0) / (1.07**index)
+                for index, row in enumerate(rows, start=1)
+            )
+            terminal_fcff = (
+                final_fcf * (1.0 + growth) / (0.07 - growth)
+                if final_fcf and final_fcf > 0 and 0.07 > growth
+                else 0.0
+            )
+            equity_value = pv_fcff + terminal_fcff / (1.07 ** len(rows)) - net_debt
+            if equity_value <= 0:
+                cash_flow_basis = "dps"
+                net_debt = 0.0
+                warnings.append(
+                    "FCFF 扣净债务后的股权价值为负（常见于核电项目资本开支/净债务异常），"
+                    "改用 DPS 永续；需人工复核项目资本开支与净债务口径"
+                )
     return Projection(
         scenario=scenario,
         label=driver.label,
@@ -1393,6 +1438,8 @@ def _project(
         perpetual_growth=float(
             assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
         ),
+        cash_flow_basis=cash_flow_basis,
+        net_debt=net_debt,
     )
 
 

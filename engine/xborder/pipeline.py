@@ -82,11 +82,11 @@ def _build_etf_bundle(
         )
 
     current = float(target.current_price or 0)
-    dividend_yield = float(metrics.get("dividend_yield") or 0)
-    d0 = current * dividend_yield
+    current_pe = float(metrics.get("pe") or 0)
+    eps0 = current / current_pe if current_pe > 0 else 0.0
     scenarios = metrics.get("scenarios") or {}
-    if current <= 0 or dividend_yield <= 0 or d0 <= 0:
-        reason = "ETF 当前股息率缺失或为零，无法建立永续现金流"
+    if current <= 0 or current_pe <= 0 or eps0 <= 0:
+        reason = "ETF 指数 PE 或当前价格缺失，无法建立利润永续现金流"
         return ReportBundle(
             target=target,
             peers=[],
@@ -134,8 +134,8 @@ def _build_etf_bundle(
         growth = float(scenario.get("eps_growth") or 0)
         if growth <= -1:
             continue
-        dividends = [
-            d0 * ((1.0 + growth) ** year) for year in range(1, horizon + 1)
+        earnings = [
+            eps0 * ((1.0 + growth) ** year) for year in range(1, horizon + 1)
         ]
         hurdle_prices: dict[float, float] = {}
         for hurdle in settings.hurdle_grid:
@@ -143,11 +143,11 @@ def _build_etf_bundle(
             if rate <= PERPETUAL_GROWTH:
                 continue
             pv = sum(
-                dividend / ((1.0 + rate) ** (index + 1))
-                for index, dividend in enumerate(dividends)
+                earning / ((1.0 + rate) ** (index + 1))
+                for index, earning in enumerate(earnings)
             )
             terminal = (
-                dividends[-1] * (1.0 + PERPETUAL_GROWTH)
+                earnings[-1] * (1.0 + PERPETUAL_GROWTH)
                 / (rate - PERPETUAL_GROWTH)
             )
             pv += terminal / ((1.0 + rate) ** horizon)
@@ -162,8 +162,7 @@ def _build_etf_bundle(
             terminal_multiple=0.0,
             terminal_basis=PERPETUAL_BASIS,
             assumptions={
-                "d0": d0,
-                "dividend_yield": dividend_yield,
+                "eps0": eps0,
                 "eps_growth": growth,
                 "horizon_years": float(horizon),
             },
@@ -185,9 +184,9 @@ def _build_etf_bundle(
             implied_exit_multiple=None,
             implied_roe=None,
             warnings=[
-                "ETF 股息现金流采用指数当前股息率 × ETF 当前价作为 D0 代理；"
+                "ETF 使用指数利润（EPS）作为永续现金流，假设利润可分配；"
                 "不是基金已宣告分配，也不是企业自由现金流",
-                "情景 EPS 增长作为股息增长代理（假设派息率稳定）",
+                "三情景 EPS 增长直接作为利润增长；不使用股息率/派息率代理",
             ],
             price_currency=company.price_currency,
             financial_currency=company.financial_currency,
@@ -260,7 +259,7 @@ def _build_etf_bundle(
         f"{pe_band.get('mid'):.2f}/{pe_band.get('high'):.2f}；"
         f"EPS 增长低2/中3/高2 = {growth_band.get('low'):.1%}/"
         f"{growth_band.get('mid'):.1%}/{growth_band.get('high'):.1%}；"
-        f"当前指数股息率 {dividend_yield:.2%}；数据日期 {metrics.get('as_of')}"
+        f"当前指数 EPS {eps0:.4f}/份；数据日期 {metrics.get('as_of')}"
     )
     if decomposition.get("price_cagr") is not None:
         data_notes.append(
@@ -275,8 +274,8 @@ def _build_etf_bundle(
         "最高 2 年；不再用单点当前 PE 代表全部估值。",
         "ETF 采用永续 DCF：显式 7 年股息增长后按 g=2.5% 永续增长，"
         "按 5%/7%/9% 折现；没有退出 PE/PB，也没有 7 年退出目标价。",
-        "股息现金流用指数当前股息率 × ETF 当前价作为 D0 代理；"
-        "情景 EPS 增长作为股息增长代理，假设派息率稳定。",
+        "ETF 用指数利润 EPS0 = ETF 当前价 / 指数 PE 作为永续现金流；"
+        "三情景 EPS 增长直接作为利润增长，假设利润可分配。",
         "历史价格变化拆分为 PE 变化（估值扩张/收缩）与 EPS 变化（利润改善）；"
         "PE 抬升不等于盈利改善。",
         "ETF 不是企业内在价值或基金净值；指数股息率与历史估值来自第三方数据，"
@@ -290,8 +289,7 @@ def _build_etf_bundle(
             base={
                 "current_pe": float(metrics.get("pe") or 0.0),
                 "current_pb": float(metrics.get("pb") or 0.0),
-                "dividend_yield": dividend_yield,
-                "d0": d0,
+                "eps0": eps0,
                 "pe_low": float(pe_band.get("low") or 0.0),
                 "pe_mid": float(pe_band.get("mid") or 0.0),
                 "pe_high": float(pe_band.get("high") or 0.0),

@@ -93,27 +93,27 @@ def _model_text(bundle: ReportBundle) -> list[str]:
         return [
             "**能源模型**：收入视为“产量/发电量 × 实现价格/电价”的合并结果；"
             "正常化净利率吸收全口径成本；用 (CFO − Capex)/净利润 检验资本开支后的现金转化；"
-            "第 7 年后用永续增长 DPS（g=2.5%），无退出 PE。",
+            "第 7 年后用 FCFF 永续增长（g=2.5%），无退出 PE。",
             "**不做的部分**：没有把煤炭、电力、铁路、煤化工逐项 SOTP。结构化数据不含分部产量/价格，"
             "强行拆分会产生伪精确；分部信息只在风险与缺失数据中提示。",
         ]
     if sector == "financial":
         return [
             "**金融模型**：以正常化 ROE × BVPS 为核心，留存收益推动 BVPS 增长，"
-            "第 7 年后用永续增长 DPS（g=2.5%），无退出 PB；不通过调 Ke/g 拟合当前价。",
+            "第 7 年后用 DPS 永续增长（g=2.5%，金融业 FCFF 不适用）；不通过调 Ke/g 拟合当前价。",
             "**关键约束**：ROE、派息率、资本充足率和信用成本必须互相一致；"
             "若 ROE 低于资本成本，PB 应低于 1x，而不是用高退出 PB 掩盖。",
         ]
     if sector == "generic":
         return [
             "**通用经营模型**：自动识别行业后，用收入增长 × 正常化净利率估算盈利，"
-            "用 (CFO − Capex)/净利润 检验现金转化，第 7 年后用永续增长 DPS（g=2.5%），无退出 PE。",
+            "用 (CFO − Capex)/净利润 检验现金转化，第 7 年后用 FCFF 永续增长（g=2.5%），无退出 PE。",
             "**适用边界**：这不是行业定制模型；若公司是强周期资源、银行或高增长品牌，"
             "应优先使用对应行业模型，自动结果只作为初筛。",
         ]
     return [
         "**消费模型**：收入视为“销量 × 单价 × 产品结构”的合并结果；正常化净利率吸收费用率；"
-        "用 (CFO − Capex)/净利润 检验现金转化；第 7 年后用永续增长 DPS（g=2.5%），无退出 PE。",
+        "用 (CFO − Capex)/净利润 检验现金转化；第 7 年后用 FCFF 永续增长（g=2.5%），无退出 PE。",
         "**区分三件事**：行业增长、市场份额提升、短期景气。模型只把前两者写进收入增速，"
         "短期景气通过悲观/乐观情景表达，不把周期高点当成永久增长。",
     ]
@@ -787,7 +787,55 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
     base = bundle.valuations["base"]
     projection = base.projection
     growth = projection.perpetual_growth
-    final_dps = projection.years[-1].dps if projection.years else None
+    final = projection.years[-1] if projection.years else None
+    if projection.cash_flow_basis == "fcff":
+        final_cf = final.fcf if final else None
+        terminal = (
+            final_cf * (1.0 + growth) / (0.07 - growth)
+            if final_cf and final_cf > 0 and growth < 0.07
+            else None
+        )
+        table = md_table(
+            ["项目", "数值", "含义"],
+            [
+                ["现金流口径", "FCFF", "企业自由现金流；扣净债务后为股权价值"],
+                ["永续增长率 g", _pct(growth), "第 7 年后 FCFF 的长期增长假设"],
+                [
+                    "第 7 年末 FCFF",
+                    _money(final_cf, bundle.target.company.financial_currency)
+                    if final_cf is not None
+                    else "—",
+                    "显式预测最后一年的企业自由现金流",
+                ],
+                [
+                    "净债务",
+                    _money(projection.net_debt, bundle.target.company.financial_currency)
+                    if projection.net_debt
+                    else "—",
+                    "有息负债 - 现金；从企业价值中扣除",
+                ],
+                [
+                    "7% 折现的永续终值",
+                    _money(terminal, bundle.target.company.financial_currency)
+                    if terminal is not None
+                    else "—",
+                    "FCFF 的 Gordon 永续价值，按 7% 折现",
+                ],
+                [
+                    "当前价隐含 IRR",
+                    _pct(base.current_irr) if base.current_irr is not None else "—",
+                    "当前价格买入、按同一 FCFF 永续 DCF 反解的年化回报",
+                ],
+            ],
+        )
+        text = (
+            "本报告不再使用第 7 年退出 PE/PB。FCFF 永续 DCF 先算企业价值"
+            "（显式 7 年 FCFF + 第 7 年后 Gordon 终值），再扣净债务得到股权价值并除以股本；"
+            "终值倍数不再是估值输入，也没有“7 年退出目标价”。"
+        )
+        return table, text
+
+    final_dps = final.dps if final else None
     terminal = (
         final_dps * (1.0 + growth) / (0.07 - growth)
         if final_dps and final_dps > 0 and growth < 0.07
@@ -796,6 +844,7 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
     table = md_table(
         ["项目", "数值", "含义"],
         [
+            ["现金流口径", "DPS", "金融业/净债务数据不足时使用股东股息"],
             ["永续增长率 g", _pct(growth), "第 7 年后 DPS 的长期增长假设"],
             [
                 "第 7 年末 DPS",
@@ -1303,7 +1352,7 @@ def _driver_section(bundle: ReportBundle) -> str:
         lines.append("")
         return "\n".join(lines)
     lines.append(
-        "驱动层用 7/10 年历史分布生成悲观/基准/乐观情景；第 7 年后 DPS 永续增长，"
+        "驱动层用 7/10 年历史分布生成悲观/基准/乐观情景；第 7 年后 FCFF/DPS 永续增长，"
         "不再用净利率 ±1pp 冒充业务情景。"
     )
     lines.append("")
@@ -1617,8 +1666,8 @@ def _render_etf_report(bundle: ReportBundle) -> str:
     lines = [
         f"# {company.name}（{company.key}）｜ETF 永续 DCF",
         "",
-        "> 估值口径：跟踪指数 7 个完整年度的 PE/PB/ROE 与 EPS 历史决定三情景股息增长；"
-        "显式 7 年股息后按 g=2.5% 永续增长，按 5%/7%/9% 折现。"
+        "> 估值口径：跟踪指数 7 个完整年度的 PE/PB/ROE 与 EPS 历史决定三情景利润增长；"
+        "显式 7 年利润后按 g=2.5% 永续增长，按 5%/7%/9% 折现。"
         "没有退出 PE/PB，也没有 7 年退出目标价；ETF 不是企业 DCF，也不是基金净值。",
         "",
     ]
@@ -1662,7 +1711,7 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                 ],
             ),
             "",
-            "> 7%/5%/9% 买入价 = 显式 7 年股息 + 第 7 年后永续增长终值的折现值；"
+            "> 7%/5%/9% 买入价 = 显式 7 年指数利润 + 第 7 年后永续增长终值的折现值；"
             "不是单点 PE 的盈利收益率门槛，也不是目标价。",
             "",
             "## 1. 指数当前估值与现金流",
@@ -1683,24 +1732,18 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                         else "—",
                     ],
                     [
-                        "指数当前股息率",
-                        f"{float(metrics.get('dividend_yield')) * 100:.2f}%"
-                        if metrics.get("dividend_yield") is not None
-                        else "—",
-                    ],
-                    [
-                        "D0（每份 ETF 股息代理）",
+                        "EPS0（每份 ETF 利润代理）",
                         _price(
-                            float(base.projection.assumptions.get("d0") or 0.0),
+                            float(base.projection.assumptions.get("eps0") or 0.0),
                             company.price_currency,
                         ),
-                        "= ETF 当前价 × 指数股息率；不是基金已宣告分配",
+                        "= ETF 当前价 / 指数 PE；不是基金已宣告分配",
                     ],
                 ],
             ),
             "",
-            "> D0 用指数当前股息率 × ETF 当前价代理每份现金分配；"
-            "若基金实际分配政策与指数股息率差异较大，需人工复核。",
+            "> EPS0 用 ETF 当前价 / 指数 PE 代理每份指数利润；"
+            "假设利润可分配，不套用股息率/派息率。",
             "",
             "## 2. 三情景（历史最低 2 年 / 中间 3 年 / 最高 2 年）",
             "",
@@ -1731,15 +1774,15 @@ def _render_etf_report(bundle: ReportBundle) -> str:
         )
     lines.append(
         md_table(
-            ["情景", "PE", "PB", "股息年增长", "7% 买入价", "5% 卖出价", "9% 敏感性价"],
+            ["情景", "PE", "PB", "利润年增长", "7% 买入价", "5% 卖出价", "9% 敏感性价"],
             scenario_rows,
         )
     )
     lines.extend(
         [
             "",
-            "> 三情景只改变股息增长：低 2 年/中 3 年/高 2 年的 EPS 增长作为股息增长代理，"
-            "假设派息率稳定；PE/PB 用于展示历史估值位置，不作为退出倍数。",
+            "> 三情景只改变利润增长：低 2 年/中 3 年/高 2 年的 EPS 增长直接作为利润增长；"
+            "PE/PB 用于展示历史估值位置，不作为退出倍数。",
             "",
             "## 3. 7 年年度历史与估值/盈利拆分",
             "",
@@ -1830,7 +1873,7 @@ def _render_etf_report(bundle: ReportBundle) -> str:
             "",
             "> 恒等式：价格变化 ≈ (1+PE 变化) × (1+EPS 变化)。"
             "若历史上涨主要来自 PE 扩张，情景中不能把它外推成利润增长；"
-            "本报告把两者分开计算后再用于股息增长情景。",
+            "本报告把两者分开计算后再用于利润增长情景。",
             "",
             "## 4. 边界与风险",
             "",
@@ -2468,8 +2511,10 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("## 附录：公式与口径")
     lines.append("")
     lines.append("```text")
-    lines.append("P_h = Σ_{t=1..7} DPS_t/(1+h)^t + TV_7/(1+h)^7")
-    lines.append("TV_7 = DPS_7 × (1+g) / (h - g)      （永续增长，g=2.5%）")
+    lines.append("非金融：EV_h = Σ_{t=1..7} FCFF_t/(1+h)^t + TV_7/(1+h)^7")
+    lines.append("        股权价值 = EV_h - 净债务；每股 = 股权价值 / 期末股本")
+    lines.append("金融/净债务不可得：P_h = Σ_{t=1..7} DPS_t/(1+h)^t + TV_7/(1+h)^7")
+    lines.append("TV_7 = 最终年现金流 × (1+g) / (h - g)   # 永续增长，g=2.5%")
     lines.append("EPS_t = Revenue_t × net_margin / shares_t")
     lines.append("shares_t = shares_0 × (1 - buyback)^t")
     lines.append("BVPS_t = (BVPS_0 + Σ EPS_t × (1-payout)) / (1-buyback)^t  （近似）")

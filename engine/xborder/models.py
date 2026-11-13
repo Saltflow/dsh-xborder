@@ -353,6 +353,10 @@ class Projection:
     bridge: dict[str, object] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     perpetual_growth: float = PERPETUAL_GROWTH
+    # "fcff" for non-financial companies (enterprise cash flow, net debt
+    # deducted), "dps" for financials / data-limited companies.
+    cash_flow_basis: str = "dps"
+    net_debt: float = 0.0
 
 
 @dataclass

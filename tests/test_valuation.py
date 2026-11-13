@@ -114,6 +114,30 @@ def test_energy_projection_and_hurdle_price():
     assert solve_irr(expected, projection) == pytest.approx(0.07, abs=1e-6)
 
 
+def test_energy_fcff_uses_net_debt_and_enterprise_cash_flow():
+    history = _history("energy")
+    history.latest.debt = 100.0
+    history.latest.cash = 20.0
+    assumptions = Assumptions(
+        sector="energy",
+        base={
+            "revenue_growth": 0.0,
+            "net_margin": 0.20,
+            "fcf_conversion": 1.0,
+            "payout": 0.50,
+            "terminal_pe": 10.0,
+        },
+        low={},
+        high={},
+        fixed={"buyback": 0.0, "forecast_years": 7.0},
+    )
+    projection = project(history, assumptions, "base")
+    assert projection.cash_flow_basis == "fcff"
+    assert projection.net_debt == pytest.approx(80.0)
+    assert projection.years[0].fcf is not None
+    assert price_for_hurdle(projection, 0.07) > 0
+
+
 def test_financial_projection_compounds_book_value():
     history = _history("financial")
     assumptions = Assumptions(

@@ -263,6 +263,18 @@ def test_unsupported_industry_uses_explicit_statement_proxy():
     assert any("业务 KPI" in warning for warning in model["warnings"])
 
 
+def test_nuclear_negative_fcff_equity_falls_back_to_dps():
+    c = company("601985.SS", "energy", "核电")
+    h = history(c)
+    h.latest.debt = 1e12
+    h.latest.cash = 0.0
+    model = build_driver_model(h, panel("nuclear"), assumptions(), 7)
+    assert model and model["status"] == "ok"
+    projection = model["projections"]["base"]
+    assert projection.cash_flow_basis == "dps"
+    assert any("改用 DPS" in warning for warning in projection.warnings)
+
+
 def test_nuclear_prelisting_uses_unit_schedule_and_transaction_bridge():
     c = company("000958.SZ", "energy", "核电")
     selected_panel = panel("nuclear")
