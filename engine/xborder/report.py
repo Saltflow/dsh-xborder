@@ -657,17 +657,13 @@ def _assumption_label(key: str) -> str:
         "net_margin": "净利率",
         "fcf_conversion": "FCF转化率",
         "payout": "派息率",
-        "terminal_pe": "终值PE",
         "roe": "正常化ROE",
-        "terminal_pb": "终值PB",
         "perpetual_growth": "永续增长 g",
         "buyback": "年回购率",
     }.get(key, key)
 
 
 def _assumption_value(key: str, value: float) -> str:
-    if key in ("terminal_pe", "terminal_pb"):
-        return _x(value)
     return _pct(value)
 
 
@@ -675,7 +671,7 @@ def _assumption_table(bundle: ReportBundle) -> str:
     assumptions = bundle.assumptions
     rows = []
     for key in assumptions.base:
-        if key in ("terminal_pe", "terminal_pb"):
+        if key.startswith("terminal_"):
             continue
         rows.append(
             [
@@ -1058,7 +1054,7 @@ def _estimated_items(bundle: ReportBundle) -> list[str]:
     items = [
         "正常化净利率/FCF转化率取最近7个财年去极值均值（7年以上去2高2低，5–6年去1高1低）；"
         "银行ROE取最近3年均值；派息率取最近3年中位数。"
-        "第 7 年后 DPS 按 g=2.5% 永续增长；不再使用历史终值 PE/PB。这是**假设**，不是公司指引。",
+        "第 7 年后按现金流口径（FCFF 或 DPS）以 g=2.5% 永续增长；无退出 PE/PB。这是**假设**，不是公司指引。",
         "收入增长不使用单一7年CAGR：先看最近2年与最新报告期同比，"
         "若历史CAGR为正但近期为负，基准增长降为0%，不自动假设均值回归；"
         "并购只计入已公告且可量化的部分。",
@@ -1433,11 +1429,7 @@ def _driver_section(bundle: ReportBundle) -> str:
             "usd_cny": "USD/CNY",
             "net_income_cny_mm": "净利润 CNY mm",
             "payout": "派息率",
-            "dividend_cny_mm": "潜在分红 CNY mm",
-            "terminal_pe": "终值 PE",
-            "terminal_multiple": "终值倍数",
-            "terminal_eps": "第 7 年 EPS（财报币种）",
-            "terminal_value_fin": "终值/股（财报币种）",
+            "fcff_cny_mm": "FCFF CNY mm",
             "perpetual_growth": "永续增长 g",
             "price_cny_t": "综合售价 CNY/t",
             "unit_cost_cny_t": "单位成本 CNY/t",
@@ -1460,7 +1452,6 @@ def _driver_section(bundle: ReportBundle) -> str:
             "placement_shares_bn": "配套融资 bn 股",
             "post_deal_shares_bn": "交易后股本 bn 股",
             "closing_date": "交割日",
-            "terminal_pb": "终值 PB",
         }
         keys = []
         for bridge in bridges.values():

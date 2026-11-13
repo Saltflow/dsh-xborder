@@ -45,9 +45,9 @@ window.__ModuleLoader__.load({
         driverCross: '驱动 / generic 7% 买入价',
         driverStep: '盈利链环节',
         driverBeamTitle: '情景价值轨迹（现价 → 未来）',
-        driverBeamNote: '按各情景终值 PE/PB 折算的每股价值；阴影为悲观—乐观区间，不是价格预测',
+        driverBeamNote: '按各情景永续 DCF 折算的每股价值；阴影为悲观—乐观区间，不是价格预测',
         driverDcfTitle: '逐期折现 DCF beam',
-        driverDcfNote: 'DPS + 终值按折现率逐期折现；灰线为历史股价，右侧为情景外推',
+        driverDcfNote: 'FCFF/DPS + 永续终值按折现率逐期折现；灰线为历史股价，右侧为情景外推',
         dcfAtHurdle: '7% DCF',
         dcfAtCurrent: '现价隐含',
         dcfValueAxis: '每股 DCF 价值',
@@ -174,7 +174,7 @@ window.__ModuleLoader__.load({
         bear: '悲观',
         bull: '乐观',
         chartBvpsTitle: 'BVPS 与每股股息：历史 + 预测',
-        chartBvpsQuestion: '7年总回报如何由 BVPS 增长、分红和终值 PB 构成？',
+        chartBvpsQuestion: '7年总回报如何由 BVPS 增长、分红和永续增长构成？',
         chartBvpsNote: 'BVPS/DPS 均为每股口径；实线历史、虚线预测；预测路径随情景切换。',
         base: '基准',
         tsrBvps: 'BVPS增长',
@@ -229,7 +229,7 @@ window.__ModuleLoader__.load({
         valuationUnavailableReason: '原因：{reason}',
         driverUnavailable: '业务驱动模型不可用',
         paramsTitle: '参数与论证',
-        paramsTerminal: '终值口径',
+        paramsTerminal: '现金流口径',
         paramsWarnings: '模型警告',
         paramsPeers: '同行指标',
         peerTableName: '公司',
@@ -263,7 +263,7 @@ window.__ModuleLoader__.load({
         driverBeamTitle: 'Scenario value beam (today → future)',
         driverBeamNote: 'Per-share value at each scenario terminal PE/PB; band is bear–bull, not a price forecast',
         driverDcfTitle: 'DCF beam by forecast year',
-        driverDcfNote: 'DPS + terminal value discounted period by period; grey line is historical price, right side is scenario extrapolation',
+        driverDcfNote: 'FCFF/DPS + perpetual terminal value discounted period by period; grey line is historical price, right side is scenario extrapolation',
         dcfAtHurdle: '7% DCF',
         dcfAtCurrent: 'Current-implied',
         dcfValueAxis: 'DCF value / share',
@@ -390,7 +390,7 @@ window.__ModuleLoader__.load({
         bear: 'Bear',
         bull: 'Bull',
         chartBvpsTitle: 'BVPS and DPS: history + forecast',
-        chartBvpsQuestion: 'How do BVPS growth, dividends and terminal PB build the seven-year return?',
+        chartBvpsQuestion: 'How do BVPS growth, dividends and perpetual growth build the seven-year return?',
         chartBvpsNote: 'Per-share values; solid history, dashed forecasts; the forecast path follows the selected scenario.',
         base: 'Base',
         tsrBvps: 'BVPS growth',
@@ -445,7 +445,7 @@ window.__ModuleLoader__.load({
         valuationUnavailableReason: 'Reason: {reason}',
         driverUnavailable: 'Business-driver model unavailable',
         paramsTitle: 'Assumptions and rationale',
-        paramsTerminal: 'Terminal basis',
+        paramsTerminal: 'Cash-flow basis',
         paramsWarnings: 'Model warnings',
         paramsPeers: 'Peer metrics',
         peerTableName: 'Company',
@@ -1957,7 +1957,6 @@ window.__ModuleLoader__.load({
 
     function assumptionValue(key, value) {
       if (!Number.isFinite(value)) return '—'
-      if (key === 'terminal_pe' || key === 'terminal_pb') return multiple(value)
       return pct(value)
     }
 
@@ -2138,7 +2137,6 @@ window.__ModuleLoader__.load({
       const base = summary.assumptions || {}
       const entries = Object.entries(base).filter(
         ([key, value]) =>
-          !['terminal_pe', 'terminal_pb'].includes(key) &&
           Number.isFinite(Number(value)),
       )
       if (!entries.length) return null
@@ -3007,12 +3005,7 @@ window.__ModuleLoader__.load({
         gross_profit_cny_mm: '毛利 CNY mm',
         usd_cny: 'USD/CNY',
         net_income_cny_mm: '净利润 CNY mm',
-        dividend_cny_mm: '潜在分红 CNY mm',
-        terminal_pe: '终值 PE',
-        terminal_pb: '终值 PB',
-        terminal_multiple: '终值倍数',
-        terminal_eps: '终值 EPS',
-        terminal_value_fin: '终值/股',
+        fcff_cny_mm: 'FCFF CNY mm',
         price_cny_t: '综合售价',
         unit_cost_cny_t: '单位成本',
         revenue_cny_mm: '收入 CNY mm',

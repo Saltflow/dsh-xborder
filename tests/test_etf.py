@@ -218,7 +218,6 @@ def test_pipeline_etf_builds_three_scenarios_and_report(monkeypatch) -> None:
         earning / (1.07 ** (index + 1))
         for index, earning in enumerate(earnings)
     ) + (earnings[-1] * 1.025 / (0.07 - 0.025)) / (1.07**7)
-    assert base.projection.terminal_value == 0.0
     assert base.buy_price_quote == pytest.approx(expected)
     markdown = render_report(bundle)
     assert "ETF 永续 DCF" in markdown

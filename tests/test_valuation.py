@@ -105,13 +105,24 @@ def test_energy_projection_and_hurdle_price():
     projection = project(history, assumptions, "base")
     assert projection.years[0].eps == pytest.approx(2.0)
     assert projection.years[0].dps == pytest.approx(1.0)
-    assert projection.terminal_value == 0.0
     assert projection.perpetual_growth == pytest.approx(0.025)
 
     terminal = 1.0 * (1.025) / (0.07 - 0.025)
     expected = sum(1.0 / (1.07**t) for t in range(1, 8)) + terminal / (1.07**7)
     assert price_for_hurdle(projection, 0.07) == pytest.approx(expected, rel=1e-9)
     assert solve_irr(expected, projection) == pytest.approx(0.07, abs=1e-6)
+
+
+def test_terminal_multiple_override_is_rejected():
+    assumptions = Assumptions(
+        sector="energy",
+        base={"revenue_growth": 0.0, "net_margin": 0.2, "fcf_conversion": 1.0, "payout": 0.5},
+        low={},
+        high={},
+        fixed={"buyback": 0.0, "forecast_years": 7.0},
+    )
+    with pytest.raises(ValueError, match="unknown assumption"):
+        apply_overrides(assumptions, {"terminal_pe": 10.0})
 
 
 def test_energy_fcff_uses_net_debt_and_enterprise_cash_flow():
@@ -153,8 +164,6 @@ def test_financial_projection_compounds_book_value():
     assert projection.years[0].dps == pytest.approx(0.8)
     assert projection.years[0].bvps == pytest.approx(16.8)
     assert projection.years[-1].bvps == pytest.approx(16.0 * 1.05**7)
-    assert projection.terminal_value == 0.0
-    assert projection.terminal_basis.startswith("永续增长")
 
 
 def test_buyback_accelerates_per_share_metrics():

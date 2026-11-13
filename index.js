@@ -524,7 +524,6 @@ function summarize(bundle) {
                 const financial = ['bank', 'insurance'].includes(
                   bundle.driver_model.profile,
                 )
-                const terminalMultiple = number(projection.terminal_multiple)
                 return [
                   key,
                   {
@@ -533,16 +532,7 @@ function summarize(bundle) {
                       year: row.year,
                       eps: row.eps,
                       bvps: row.bvps,
-                      fairValue:
-                        terminalMultiple == null || terminalMultiple <= 0
-                          ? null
-                          : financial
-                            ? number(row.bvps) == null
-                              ? null
-                              : number(row.bvps) * terminalMultiple
-                            : number(row.eps) == null
-                              ? null
-                              : number(row.eps) * terminalMultiple,
+                      fairValue: null,
                     })),
                   },
                 ]
@@ -565,10 +555,13 @@ function summarize(bundle) {
     },
     implied: {
       growth: number(base.implied_growth),
-      exitMultiple: number(base.implied_exit_multiple),
       roe: number(base.implied_roe),
     },
-    terminalBasis: base.terminal_basis ?? null,
+    terminalBasis:
+      base.cash_flow_basis === 'fcff'
+        ? `FCFF 永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`
+        : `DPS 永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`,
+    cashFlowBasis: base.cash_flow_basis ?? null,
     warnings: base.warnings ?? [],
   }
 }

@@ -20,7 +20,6 @@ SHARE_ANOMALY_MARKER = "股本口径异常"
 # Equity valuation uses a two-stage perpetual DDM: explicit 7-year DPS growth
 # followed by a Gordon terminal value.  No exit P/E or P/B is an input.
 PERPETUAL_GROWTH = 0.025
-PERPETUAL_BASIS = "永续增长 DPS 贴现（g=2.5%，无退出 PE/PB）"
 
 
 @dataclass(frozen=True)
@@ -346,9 +345,6 @@ class Projection:
     scenario: str
     label: str
     years: list[ProjectionYear]
-    terminal_value: float
-    terminal_multiple: float
-    terminal_basis: str
     assumptions: dict[str, float]
     bridge: dict[str, object] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)

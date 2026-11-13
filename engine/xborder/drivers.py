@@ -20,8 +20,8 @@ from datetime import date
 from statistics import median
 from typing import Any
 
+from .cashflow import resolve_cash_flow, should_fallback_to_dps
 from .models import (
-    PERPETUAL_BASIS,
     PERPETUAL_GROWTH,
     Assumptions,
     CompanyHistory,
@@ -40,7 +40,6 @@ PROFILE_DRIVER_LABELS = {
     "statement": "财务驱动代理（无行业 KPI）",
 }
 TAX_RATE = 0.25
-NUCLEAR_TERMINAL_PE = {"low": 12.0, "base": 15.0, "high": 18.0}
 # Bank balance-sheet proxy.  拨贷比 is a stock ratio (provision balance /
 # loans), so a change in that stock only becomes a current-period credit-cost
 # flow once it is multiplied by a loan book.  The loan book is not in the Tier2
@@ -60,7 +59,7 @@ CROSS_DIMENSIONS = {
     "bank": (("nim", "NIM"), ("provision_ratio", "拨贷比"), ("asset_growth", "资产增速")),
     "nuclear": (("utilization_factor", "利用小时"), ("tariff_factor", "电价")),
     "nuclear_platform": (("utilization_factor", "利用小时"), ("tariff_factor", "电价")),
-    "statement": (("revenue_growth", "收入增速"), ("net_margin", "净利率"), ("payout", "派息率")),
+    "statement": (("revenue_growth", "收入增速"), ("net_margin", "净利率"), ("fcf_conversion", "FCFF转化率")),
 }
 # CNOOC reports in CNY while oil prices are USD.  Keep this explicit instead
 # of hiding a currency conversion inside a margin ratio.
@@ -404,6 +403,11 @@ def _statement_scenarios(history: CompanyHistory) -> dict[str, DriverScenario] |
         for year in history.years
         if year.dps is not None and year.eps not in (None, 0)
     ]
+    conversions = [
+        float(value)
+        for value in history.series("fcf_conversion")
+        if value is not None
+    ] or [0.75]
     if not margins or not growth:
         return None
     margin_low = _quantile(margins, 0.20)
@@ -415,22 +419,28 @@ def _statement_scenarios(history: CompanyHistory) -> dict[str, DriverScenario] |
     payout_low = _quantile(payouts, 0.20) if payouts else 0.3
     payout_base = median(payouts) if payouts else 0.4
     payout_high = _quantile(payouts, 0.80) if payouts else 0.5
+    conv_low = _quantile(conversions, 0.20)
+    conv_base = median(conversions)
+    conv_high = _quantile(conversions, 0.80)
     return {
         "low": DriverScenario("悲观", {
             "revenue_growth": growth_low,
             "net_margin": margin_low,
             "payout": _clip(payout_low, 0.0, 0.9),
-        }, {"growth": "7年P20", "margin": "7年P20", "payout": "7年P20"}),
+            "fcf_conversion": _clip(conv_low, 0.10, 2.0),
+        }, {"growth": "7年P20", "margin": "7年P20", "payout": "7年P20", "conversion": "7年P20"}),
         "base": DriverScenario("基准", {
             "revenue_growth": growth_base,
             "net_margin": margin_base,
             "payout": _clip(payout_base, 0.0, 0.9),
-        }, {"growth": "7年中位数", "margin": "7年中位数", "payout": "7年中位数"}),
+            "fcf_conversion": _clip(conv_base, 0.10, 2.0),
+        }, {"growth": "7年中位数", "margin": "7年中位数", "payout": "7年中位数", "conversion": "7年中位数"}),
         "high": DriverScenario("乐观", {
             "revenue_growth": growth_high,
             "net_margin": margin_high,
             "payout": _clip(payout_high, 0.0, 0.9),
-        }, {"growth": "7年P80", "margin": "7年P80", "payout": "7年P80"}),
+            "fcf_conversion": _clip(conv_high, 0.10, 2.0),
+        }, {"growth": "7年P80", "margin": "7年P80", "payout": "7年P80", "conversion": "7年P80"}),
     }
 
 
@@ -611,23 +621,11 @@ def _scenario_dict(
     return None
 
 
-def _terminal(
-    profile: str,
-    final: ProjectionYear,
-    assumptions: Assumptions,
-    scenario: str,
-) -> tuple[float, float, str]:
-    # Terminal value is rebuilt inside price_for_hurdle as a Gordon perpetuity
-    # of the final projected DPS.  No exit P/E or P/B is used.
-    return 0.0, 0.0, PERPETUAL_BASIS
-
-
 def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]]:
-    """Equity DCF value path: PV of remaining dividends + terminal value.
+    """Equity DCF value path: PV of remaining cash flows + Gordon terminal.
 
-    At horizon 0 this is the 7% hurdle price; at the final horizon it is the
-    terminal exit value.  The path is a true discounted cash-flow beam, not
-    EPS × PE path.
+    At horizon 0 this is the hurdle price; at the final horizon it is the
+    perpetual terminal value (not an exit P/E or P/B).
     """
     years = projection.years
     count = len(years)
@@ -981,10 +979,7 @@ def _project(
                     "revenue_cny_mm": revenue / 1e6,
                     "net_income_cny_mm": net_income / 1e6,
                     "payout": payout,
-                    "dividend_cny_mm": net_income * payout / 1e6,
-                    "terminal_pe": float(
-                        assumptions.scenario(scenario).get("terminal_pe", 0)
-                    ),
+                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
                 }
             rows.append(
                 ProjectionYear(
@@ -1046,8 +1041,7 @@ def _project(
                     "usd_cny": USD_CNY,
                     "net_income_cny_mm": net_income_cny_mm,
                     "payout": payout,
-                    "dividend_cny_mm": net_income_cny_mm * payout,
-                    "terminal_pe": float(assumptions.scenario(scenario).get("terminal_pe", 0)),
+                    "fcff_cny_mm": net_income_cny_mm * fcf_conversion,
                 }
             rows.append(
                 ProjectionYear(
@@ -1095,10 +1089,7 @@ def _project(
                     "investment_base": "equity",
                     "net_income_cny_mm": net_income / 1e6,
                     "payout": payout,
-                    "dividend_cny_mm": net_income * payout / 1e6,
-                    "terminal_pb": float(
-                        assumptions.scenario(scenario).get("terminal_pb", 0)
-                    ),
+                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
                 }
             rows.append(
                 ProjectionYear(
@@ -1175,10 +1166,7 @@ def _project(
                     "revenue_cny_mm": revenue / 1e6,
                     "net_income_cny_mm": net_income / 1e6,
                     "payout": payout,
-                    "dividend_cny_mm": net_income * payout / 1e6,
-                    "terminal_pb": float(
-                        assumptions.scenario(scenario).get("terminal_pb", 0)
-                    ),
+                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
                 }
             rows.append(
                 ProjectionYear(
@@ -1271,8 +1259,7 @@ def _project(
                     "net_margin": target_margin,
                     "net_income_cny_mm": net_income / 1e6,
                     "payout": payout,
-                    "dividend_cny_mm": net_income * payout / 1e6,
-                    "terminal_pe": NUCLEAR_TERMINAL_PE.get(scenario, 15.0),
+                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
                 }
                 if profile == "nuclear_platform":
                     bridge.update(
@@ -1332,6 +1319,9 @@ def _project(
         if net_margin0 <= 0:
             raise ValueError("statement driver needs positive net margin")
         payout = float(driver_values.get("payout", payout))
+        fcf_conversion = float(
+            driver_values.get("fcf_conversion", fcf_conversion)
+        )
         for index in range(1, forecast_years + 1):
             revenue = revenue0 * (1.0 + driver_values["revenue_growth"]) ** index
             net_margin = driver_values["net_margin"]
@@ -1344,10 +1334,7 @@ def _project(
                     "net_margin": net_margin,
                     "net_income_cny_mm": net_income / 1e6,
                     "payout": payout,
-                    "dividend_cny_mm": net_income * payout / 1e6,
-                    "terminal_pe": float(
-                        assumptions.scenario(scenario).get("terminal_pe", 0)
-                    ),
+                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
                 }
             rows.append(
                 ProjectionYear(
@@ -1371,9 +1358,6 @@ def _project(
 
     if not rows:
         raise ValueError("driver model produced no rows")
-    terminal_value, terminal_multiple, terminal_basis = _terminal(
-        profile, rows[-1], assumptions, scenario
-    )
     if bridge:
         bridge = {
             key: value
@@ -1387,51 +1371,30 @@ def _project(
                 ),
             }
         )
-    financial = profile in ("bank", "insurance")
-    cash_flow_basis = "dps"
-    net_debt = 0.0
-    if not financial:
-        debt = history.latest.debt
-        cash = history.latest.cash or 0.0
-        if debt is None:
+    cash_flow_basis, net_debt, basis_warnings = resolve_cash_flow(history, profile)
+    warnings.extend(basis_warnings)
+    if profile in ("nuclear", "nuclear_platform") and cash_flow_basis == "fcff":
+        warnings.append(
+            "核电项目资本开支使报告 FCFF 常为负；模型使用正常化 FCF 转化率，"
+            "若扣净债务后股权价值为负则改用 DPS 永续，机组投产节奏仍需人工复核"
+        )
+    if cash_flow_basis == "fcff":
+        growth = float(assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH))
+        if should_fallback_to_dps(
+            cash_flows=[row.fcf or 0.0 for row in rows],
+            growth=growth,
+            net_debt=net_debt,
+        ):
+            cash_flow_basis = "dps"
+            net_debt = 0.0
             warnings.append(
-                "有息负债不可得，无法把 FCFF 企业价值调整为股权价值；改用 DPS 永续"
+                "FCFF 扣净债务后的股权价值为负（常见于核电项目资本开支/净债务异常），"
+                "改用 DPS 永续；需人工复核项目资本开支与净债务口径"
             )
-        else:
-            cash_flow_basis = "fcff"
-            net_debt = max(0.0, float(debt) - float(cash))
-        if profile in ("nuclear", "nuclear_platform"):
-            warnings.append(
-                "核电项目资本开支使报告 FCFF 常为负；模型使用正常化 FCF 转化率，"
-                "若扣净债务后股权价值为负则改用 DPS 永续，机组投产节奏仍需人工复核"
-            )
-        if cash_flow_basis == "fcff":
-            final_fcf = rows[-1].fcf
-            growth = float(assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH))
-            pv_fcff = sum(
-                (row.fcf or 0.0) / (1.07**index)
-                for index, row in enumerate(rows, start=1)
-            )
-            terminal_fcff = (
-                final_fcf * (1.0 + growth) / (0.07 - growth)
-                if final_fcf and final_fcf > 0 and 0.07 > growth
-                else 0.0
-            )
-            equity_value = pv_fcff + terminal_fcff / (1.07 ** len(rows)) - net_debt
-            if equity_value <= 0:
-                cash_flow_basis = "dps"
-                net_debt = 0.0
-                warnings.append(
-                    "FCFF 扣净债务后的股权价值为负（常见于核电项目资本开支/净债务异常），"
-                    "改用 DPS 永续；需人工复核项目资本开支与净债务口径"
-                )
     return Projection(
         scenario=scenario,
         label=driver.label,
         years=rows,
-        terminal_value=terminal_value,
-        terminal_multiple=terminal_multiple,
-        terminal_basis=terminal_basis,
         assumptions={**driver_values, "payout": payout, "fcf_conversion": fcf_conversion},
         bridge=bridge,
         warnings=warnings,

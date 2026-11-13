@@ -10,7 +10,6 @@ from .drivers import build_driver_model, dcf_path
 from .events import load_events
 from .industry import build_industry_panel
 from .models import (
-    PERPETUAL_BASIS,
     PERPETUAL_GROWTH,
     Assumptions,
     Company,
@@ -161,9 +160,6 @@ def _build_etf_bundle(
             scenario=key,
             label=labels[key],
             years=[],
-            terminal_value=0.0,
-            terminal_multiple=0.0,
-            terminal_basis=PERPETUAL_BASIS,
             assumptions={
                 "eps0": eps0,
                 "payout": payout,
@@ -562,14 +558,6 @@ def build_bundle(
                     if scenario in (driver_model.get("projections") or {})
                     and valuations[scenario].current_irr is not None
                     and valuations[scenario].current_irr > -1
-                },
-                "cross": {
-                    key: {
-                        "label": item.get("label"),
-                        "drivers": item.get("drivers"),
-                        "points": dcf_path(item["projection"], settings.buy_hurdle),
-                    }
-                    for key, item in (driver_model.get("cross") or {}).items()
                 },
             }
             sens = sensitivity(

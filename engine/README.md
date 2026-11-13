@@ -76,7 +76,7 @@ python -m xborder report 601088 \
   --out reports/601088.md
 
 # 调整关键假设（会同步平移悲观/乐观情景）
-python -m xborder report 601088 --set terminal_pe=10 --set payout=0.70
+python -m xborder report 601088 --set perpetual_growth=0.02 --set payout=0.70
 ```
 
 ## 输出

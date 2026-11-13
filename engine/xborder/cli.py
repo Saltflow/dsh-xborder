@@ -113,9 +113,9 @@ def _driver_payload(model: dict | None) -> dict:
         "projections": {
             key: {
                 "label": projection.label,
-                "terminal_value": projection.terminal_value,
-                "terminal_multiple": projection.terminal_multiple,
-                "terminal_basis": projection.terminal_basis,
+                "perpetual_growth": projection.perpetual_growth,
+                "cash_flow_basis": projection.cash_flow_basis,
+                "net_debt": projection.net_debt,
                 "assumptions": projection.assumptions,
                 "bridge": projection.bridge,
                 "warnings": projection.warnings,
@@ -174,10 +174,10 @@ def _bundle_json(bundle: ReportBundle) -> dict:
                 "current_price_fin": result.current_price_fin,
                 "current_irr": result.current_irr,
                 "implied_growth": result.implied_growth,
-                "implied_exit_multiple": result.implied_exit_multiple,
                 "implied_roe": result.implied_roe,
-                "terminal_value": result.projection.terminal_value,
-                "terminal_basis": result.projection.terminal_basis,
+                "perpetual_growth": result.projection.perpetual_growth,
+                "cash_flow_basis": result.projection.cash_flow_basis,
+                "net_debt": result.projection.net_debt,
                 "assumptions": result.projection.assumptions,
                 "warnings": result.warnings,
                 "years": [
@@ -404,7 +404,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--set",
         action="append",
         metavar="KEY=VALUE",
-        help="override a base assumption, e.g. --set terminal_pe=10 --set payout=0.7",
+        help="override a base assumption, e.g. --set perpetual_growth=0.02 --set payout=0.7",
     )
     report.add_argument(
         "--driver",

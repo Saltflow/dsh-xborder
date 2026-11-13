@@ -263,6 +263,25 @@ def test_unsupported_industry_uses_explicit_statement_proxy():
     assert any("业务 KPI" in warning for warning in model["warnings"])
 
 
+def test_no_terminal_multiple_in_bridge_or_override():
+    c = company("601088.SS", "energy", "coal")
+    model = build_driver_model(history(c), panel("coal"), assumptions(), 7)
+    assert model and model["status"] == "ok"
+    bridge = model["projections"]["base"].bridge
+    assert not any(str(key).startswith("terminal_") for key in bridge)
+    assert "fcff_cny_mm" in bridge
+    assert "dividend_cny_mm" not in bridge
+
+
+def test_statement_cross_uses_fcff_conversion_not_payout():
+    c = company("600519.SS", "consumer", "白酒")
+    model = build_driver_model(history(c), {"profile": "statement", "tier2": {"metrics": []}}, assumptions(), 7)
+    assert model and model["status"] == "ok"
+    labels = " / ".join(item["label"] for item in model["cross"].values())
+    assert "FCFF转化率" in labels
+    assert "派息率" not in labels
+
+
 def test_nuclear_negative_fcff_equity_falls_back_to_dps():
     c = company("601985.SS", "energy", "核电")
     h = history(c)

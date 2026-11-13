@@ -18,12 +18,12 @@ from copy import deepcopy
 from statistics import median
 from typing import Callable
 
+from .cashflow import resolve_cash_flow, should_fallback_to_dps
 from .config import Settings
 from .diagnostics import growth_diagnostics
 from .drivers import build_driver_model
 from .events import EventSet
 from .models import (
-    PERPETUAL_BASIS,
     PERPETUAL_GROWTH,
     SHARE_ANOMALY_MARKER,
     Assumptions,
@@ -51,15 +51,6 @@ def _share_change(history: CompanyHistory) -> float:
     if not changes:
         return 0.0
     return median(changes)
-
-
-def _market_median(history: CompanyHistory, field: str) -> float | None:
-    values = [
-        getattr(point, field)
-        for point in history.market.values()
-        if getattr(point, field) is not None and getattr(point, field) > 0
-    ]
-    return median_or_none(values)
 
 
 def derive_assumptions(
@@ -134,51 +125,24 @@ def derive_assumptions(
             0.15,
             0.90,
         )
-        market_pe = _market_median(history, "pe")
-        if company.sector == "energy":
-            terminal_pe = clip(market_pe or 8.0, 6.0, 14.0)
-            margin_delta, pe_delta = 0.02, 2.0
-        elif company.sector == "consumer":
-            terminal_pe = clip(market_pe or 20.0, 12.0, 26.0)
-            margin_delta, pe_delta = 0.02, 3.0
-        else:
-            terminal_pe = clip(market_pe or 12.0, 6.0, 20.0)
-            margin_delta, pe_delta = 0.015, 1.5
-        if diagnostics.get("trend_break"):
-            # Do not carry a high-growth multiple into a no-growth base.
-            terminal_pe = max(5.0, terminal_pe - pe_delta * 0.75)
-        # A terminal multiple must be consistent with the growth anchor.  This
-        # is a coarse guardrail, not a precise fair-multiple model.
-        if growth < 0.05:
-            ceiling = (
-                7.0 + growth * 100
-                if company.sector == "energy"
-                else 18.0 + growth * 100
-                if company.sector == "consumer"
-                else 12.0 + growth * 100
-            )
-            terminal_pe = min(terminal_pe, max(5.0, ceiling))
-
+        margin_delta = 0.02 if company.sector in ("energy", "consumer") else 0.015
         base = {
             "revenue_growth": growth,
             "net_margin": margin,
             "fcf_conversion": conversion,
             "payout": payout,
-            "terminal_pe": terminal_pe,
         }
         low = {
             "revenue_growth": low_growth,
             "net_margin": max(0.005, margin - margin_delta),
             "fcf_conversion": max(0.2, conversion - 0.10),
             "payout": max(0.10, payout - 0.10),
-            "terminal_pe": max(4.0, terminal_pe - pe_delta),
         }
         high = {
             "revenue_growth": high_growth,
             "net_margin": margin + margin_delta,
             "fcf_conversion": conversion + 0.10,
             "payout": min(0.95, payout + 0.10),
-            "terminal_pe": terminal_pe + pe_delta,
         }
         rationale = {
             "revenue_growth": (
@@ -196,13 +160,6 @@ def derive_assumptions(
                 "用于检验分红可持续性"
             ),
             "payout": f"最近3年派息率中位数 {payout * 100:.0f}%（反映当前资本分配政策）",
-            "terminal_pe": (
-                f"7年历史PE中位数 {market_pe:.1f}x，"
-                f"{'趋势断裂/低增长约束后取' if diagnostics.get('trend_break') or growth < 0.05 else '截断后取'} "
-                f"{terminal_pe:.1f}x"
-                if market_pe is not None
-                else f"历史PE不足，按行业区间与增长一致性取 {terminal_pe:.1f}x"
-            ),
         }
         return Assumptions(
             sector=company.sector,
@@ -234,41 +191,18 @@ def derive_assumptions(
         median_or_none(payout_series[-3:]) or 0.40, 0.15, 0.85
     )
     payout = historical_payout
-    market_pb = _market_median(history, "pb")
-    sustainable_growth = roe * (1.0 - payout)
-    justified_pb = (
-        (roe - sustainable_growth) / (0.07 - sustainable_growth)
-        if sustainable_growth < 0.07
-        else None
-    )
-    terminal_pb = clip(
-        market_pb if market_pb is not None else (justified_pb or 1.0),
-        0.40,
-        2.60,
-    )
-    base = {"roe": roe, "payout": payout, "terminal_pb": terminal_pb}
+    base = {"roe": roe, "payout": payout}
     low = {
         "roe": max(0.02, roe - 0.04),
         "payout": max(0.10, payout - 0.10),
-        "terminal_pb": max(0.30, terminal_pb - 0.30),
     }
     high = {
         "roe": min(0.24, roe + 0.02),
         "payout": min(0.90, payout + 0.10),
-        "terminal_pb": terminal_pb + 0.20,
     }
     rationale = {
         "roe": f"最近3年ROE均值 {roe * 100:.1f}%，作为正常化ROE（比7年中位数更贴近当前监管/利率环境）",
         "payout": f"最近3年派息率中位数 {payout * 100:.0f}%，保留公司当前资本分配政策",
-        "terminal_pb": (
-            f"7年PB中位数 {market_pb:.2f}x；" if market_pb is not None else "历史PB不足；"
-        )
-        + (
-            f"Gordon隐含PB {justified_pb:.2f}x；"
-            if justified_pb is not None
-            else "长期增速≥7%，Gordon PB不适用；"
-        )
-        + f"取 {terminal_pb:.2f}x 作为周期中枢",
     }
     return Assumptions(
         sector="financial",
@@ -301,9 +235,6 @@ _OVERRIDE_BOUNDS = {
     "net_margin": (0.01, 0.60),
     "fcf_conversion": (0.10, 2.00),
     "payout": (0.05, 0.95),
-    "terminal_pe": (3.0, 50.0),
-    "roe": (0.00, 0.30),
-    "terminal_pb": (0.20, 5.00),
     "buyback": (-0.05, 0.10),
 }
 
@@ -368,13 +299,10 @@ def project(
         equity = bvps0 * shares0
         roe = drivers["roe"]
         payout = drivers["payout"]
-        terminal_pb = drivers["terminal_pb"]
         if roe <= 0.02:
             warnings.append("正常化ROE低于2%，银行盈利能力假设偏弱")
         if payout > 0.9:
             warnings.append("派息率高于90%，资本留存可能不足")
-        if terminal_pb > 2.5:
-            warnings.append("终值PB高于2.5x，对长期ROE与风险溢价要求很高")
         book_growth = roe * (1.0 - payout)
         if book_growth > 0.07:
             warnings.append(
@@ -426,9 +354,6 @@ def project(
                     equity=equity,
                 )
             )
-        terminal_value = 0.0
-        terminal_multiple = 0.0
-        basis = PERPETUAL_BASIS
     else:
         revenue0 = history.ttm_revenue or latest.revenue
         if not revenue0:
@@ -437,7 +362,6 @@ def project(
         margin = drivers["net_margin"]
         conversion = drivers["fcf_conversion"]
         payout = drivers["payout"]
-        terminal_pe = drivers["terminal_pe"]
         if margin <= 0:
             warnings.append("正常化净利率为负，模型不适用")
         if payout > conversion:
@@ -445,8 +369,6 @@ def project(
                 f"派息率 {payout * 100:.0f}% 高于正常化FCF转化率 {conversion * 100:.0f}%；"
                 "分红可能依赖存量现金或负债"
             )
-        if terminal_pe <= 4:
-            warnings.append("终值PE低于4x，已接近清算/极度悲观假设")
 
         equity = latest.equity or (latest.bvps * shares0 if latest.bvps else 0.0)
         cash = latest.cash or 0.0
@@ -495,49 +417,27 @@ def project(
                     equity=equity,
                 )
             )
-        terminal_value = 0.0
-        terminal_multiple = 0.0
-        basis = PERPETUAL_BASIS
-
     financial = history.company.sector == "financial"
-    cash_flow_basis = "dps"
-    net_debt = 0.0
-    if not financial:
-        debt = history.latest.debt
-        cash = history.latest.cash or 0.0
-        if debt is None:
+    cash_flow_basis, net_debt, basis_warnings = resolve_cash_flow(
+        history, "bank" if financial else "statement"
+    )
+    warnings.extend(basis_warnings)
+    if cash_flow_basis == "fcff":
+        growth_for_basis = float(drivers.get("perpetual_growth", PERPETUAL_GROWTH))
+        if should_fallback_to_dps(
+            cash_flows=[row.fcf or 0.0 for row in rows],
+            growth=growth_for_basis,
+            net_debt=net_debt,
+        ):
+            cash_flow_basis = "dps"
+            net_debt = 0.0
             warnings.append(
-                "有息负债不可得，无法把 FCFF 企业价值调整为股权价值；改用 DPS 永续"
+                "FCFF 扣净债务后的股权价值为负，改用 DPS 永续；需人工复核净债务与资本开支"
             )
-        else:
-            cash_flow_basis = "fcff"
-            net_debt = max(0.0, float(debt) - float(cash))
-        if cash_flow_basis == "fcff":
-            final_fcf = rows[-1].fcf
-            growth = float(drivers.get("perpetual_growth", PERPETUAL_GROWTH))
-            pv_fcff = sum(
-                (row.fcf or 0.0) / (1.07**index)
-                for index, row in enumerate(rows, start=1)
-            )
-            terminal_fcff = (
-                final_fcf * (1.0 + growth) / (0.07 - growth)
-                if final_fcf and final_fcf > 0 and 0.07 > growth
-                else 0.0
-            )
-            equity_value = pv_fcff + terminal_fcff / (1.07 ** len(rows)) - net_debt
-            if equity_value <= 0:
-                cash_flow_basis = "dps"
-                net_debt = 0.0
-                warnings.append(
-                    "FCFF 扣净债务后的股权价值为负，改用 DPS 永续；需人工复核净债务与资本开支"
-                )
     return Projection(
         scenario=scenario,
         label={"low": "悲观", "base": "基准", "high": "乐观"}.get(scenario, scenario),
         years=rows,
-        terminal_value=terminal_value,
-        terminal_multiple=terminal_multiple,
-        terminal_basis=basis,
         assumptions={
             **drivers,
             "buyback": buyback,
@@ -697,24 +597,6 @@ _GROWTH_DRIVER_LABELS: dict[str, str] = {
     "oil_gas": "产量增速",
     "bank": "资产增速",
     "insurance": "保费增速",
-}
-
-# drivers._terminal reads the generic assumptions dict for these profiles, so
-# an assumptions override moves the same chain's terminal value without
-# changing the drivers.py API.
-_TERMINAL_ASSUMPTION_KEYS: dict[str, str | None] = {
-    "statement": "terminal_pe",
-    "coal": "terminal_pe",
-    "oil_gas": "terminal_pe",
-    "bank": "terminal_pb",
-    "insurance": "terminal_pb",
-    "nuclear": None,
-    "nuclear_platform": None,
-}
-
-_TERMINAL_BOUNDS: dict[str, tuple[float, float]] = {
-    "terminal_pe": (3.0, 50.0),
-    "terminal_pb": (0.20, 5.0),
 }
 
 # x key, y key, x step, y step for the driver-chain heatmap / sensitivity.
