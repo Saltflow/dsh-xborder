@@ -254,11 +254,70 @@ def _build_etf_bundle(
     pe_band = (bands.get("pe") or {}) if isinstance(bands, dict) else {}
     growth_band = (bands.get("eps_growth") or {}) if isinstance(bands, dict) else {}
     decomposition = metrics.get("decomposition") or {}
+
+    # Total return (distributions reinvested) from the ETF adjusted close.
+    # PE/PB/EPS stay on the price index; only the historical return series is
+    # total-return.  A dividend does not change future earnings, but it does
+    # change the price-only return series.
+    adjusted = target.adjusted_close or {}
+    split_events = []
+    for item in metrics.get("splits") or []:
+        try:
+            split_events.append((date.fromisoformat(str(item["date"])), float(item["ratio"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+
+    def _split_adjusted(day, value: float) -> float:
+        adjusted_value = value
+        for split_date, ratio in split_events:
+            if day < split_date and ratio > 0:
+                adjusted_value /= ratio
+        return adjusted_value
+
+    def _year_end(year: int) -> float | None:
+        values = [
+            _split_adjusted(day, value)
+            for day, value in adjusted.items()
+            if day.year == year
+        ]
+        return values[-1] if values else None
+
+    annual_metrics = metrics.get("annual") or []
+    previous_tr = None
+    for item in annual_metrics:
+        year = int(item.get("year") or 0)
+        current_tr = _year_end(year)
+        if previous_tr and current_tr:
+            item["total_return"] = current_tr / previous_tr - 1.0
+        else:
+            item["total_return"] = None
+        previous_tr = current_tr
+    first_tr = _year_end(int(annual_metrics[0]["year"])) if annual_metrics else None
+    last_tr = _year_end(int(annual_metrics[-1]["year"])) if annual_metrics else None
+    if first_tr and last_tr and len(annual_metrics) > 1:
+        metrics["total_return_cagr"] = (last_tr / first_tr) ** (
+            1.0 / (len(annual_metrics) - 1)
+        ) - 1.0
+    else:
+        metrics["total_return_cagr"] = None
+    metrics["annual"] = annual_metrics
+    metrics["return_basis"] = "ETF adjusted close（分红再投资 + 份额拆分复权）"
+    if split_events:
+        metrics["split_note"] = "；".join(
+            f"{day.isoformat()} 1:{ratio:g}" for day, ratio in split_events
+        )
+
     data_notes = [*target.flags]
     data_notes.extend(selection_notes)
     for key, value in target.source_notes.items():
         data_notes.append(f"{key}: {value}")
     data_notes.extend(str(item) for item in metrics.get("warnings") or [])
+    if metrics.get("split_note"):
+        data_notes.append(
+            "ETF 份额拆分复权："
+            + str(metrics.get("split_note"))
+            + "；历史全收益按拆分比例调整，当前价/PE 不受影响"
+        )
     data_notes.append(
         f"指数 {metrics.get('index_name') or metrics.get('index_code')}："
         f"7 个完整年度 {metrics.get('years')}；"

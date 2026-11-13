@@ -184,6 +184,57 @@ class EtfProvider:
         _INDEX_ROWS = rows
         return rows
 
+    def _fund_splits(self, code: str) -> list[dict[str, Any]]:
+        """Fund share splits from the F10 split/dividend page."""
+
+        if self.cache.offline:
+            return []
+        try:
+            from io import StringIO
+
+            import pandas as pd
+
+            response = requests.get(
+                f"https://fundf10.eastmoney.com/fhsp_{code}.html",
+                headers={
+                    "User-Agent": "Mozilla/5.0",
+                    "Referer": "https://fund.eastmoney.com/",
+                },
+                timeout=30,
+            )
+            if response.status_code != 200:
+                return []
+            response.encoding = "utf-8"
+            tables = pd.read_html(StringIO(response.text))
+        except Exception:  # noqa: BLE001 - optional split metadata
+            return []
+        for table in tables:
+            columns = [str(column) for column in table.columns]
+            date_col = next(
+                (column for column in columns if "拆分折算日" in column), None
+            )
+            ratio_col = next(
+                (column for column in columns if "比例" in column), None
+            )
+            if date_col is None or ratio_col is None:
+                continue
+            splits: list[dict[str, Any]] = []
+            for _, row in table.iterrows():
+                raw_date = str(row.get(date_col) or "").strip()
+                raw_ratio = str(row.get(ratio_col) or "").strip()
+                if not raw_date or "暂无" in raw_date:
+                    continue
+                ratio = None
+                if ":" in raw_ratio:
+                    try:
+                        ratio = float(raw_ratio.split(":")[-1])
+                    except ValueError:
+                        ratio = None
+                if ratio and ratio > 0:
+                    splits.append({"date": raw_date, "ratio": ratio})
+            return splits
+        return []
+
     def _index_dividend_yield(self, index_code: str) -> float | None:
         """Current index dividend yield from the valuation list (fraction)."""
 
@@ -543,6 +594,11 @@ class EtfProvider:
                 "当前 PE 与 7 年中位 PE 偏离超过 50%；情景价格区间会较宽，需结合盈利质量复核"
             )
         dividend_yield = self._index_dividend_yield(index_code)
+        splits = self._fund_splits(code)
+        if splits:
+            warnings.append(
+                "基金发生过份额拆分：历史回报已按拆分比例复权；当前价/PE 不受影响"
+            )
         if dividend_yield is None:
             warnings.append("指数当前股息率不可得；股息率仅用于估算派息率/ROE 可持续增长")
 
@@ -596,6 +652,7 @@ class EtfProvider:
             "roe": round(current_roe, 4) if current_roe else None,
             "eps_index": round(current_eps, 4) if current_eps else None,
             "dividend_yield": round(dividend_yield, 6) if dividend_yield else None,
+            "splits": splits,
             "as_of": current["date"].isoformat(),
             "source": "韭圈儿 index-data（指数收盘/PE/PB/ROE 日度历史）",
             "years": [item["year"] for item in annual],

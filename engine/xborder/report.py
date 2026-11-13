@@ -1815,13 +1815,25 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                 f"{float(item.get('roe')) * 100:.1f}%" if item.get("roe") is not None else "—",
                 f"{float(item.get('eps')):.2f}" if item.get("eps") is not None else "—",
                 _pct(item.get("price_return")),
+                _pct(item.get("total_return")),
                 _pct(item.get("pe_change")),
                 _pct(item.get("eps_change")),
             ]
         )
     lines.append(
         md_table(
-            ["年度", "指数收盘", "PE", "PB", "ROE", "EPS", "价格涨跌", "PE 贡献", "EPS 贡献"],
+            [
+                "年度",
+                "指数收盘",
+                "PE",
+                "PB",
+                "ROE",
+                "EPS",
+                "价格涨跌",
+                "全收益",
+                "PE 贡献",
+                "EPS 贡献",
+            ],
             annual_rows,
         )
     )
@@ -1874,6 +1886,10 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                 ["拆解项", "数值"],
                 [
                     ["7 年价格 CAGR", _pct(decomposition.get("price_cagr"))],
+                    [
+                        "7 年全收益 CAGR（ETF adjusted close）",
+                        _pct(metrics.get("total_return_cagr")),
+                    ],
                     ["其中：PE CAGR（估值扩张/收缩）", _pct(decomposition.get("pe_cagr"))],
                     ["其中：EPS CAGR（利润改善/恶化）", _pct(decomposition.get("eps_cagr"))],
                     [
@@ -1888,6 +1904,9 @@ def _render_etf_report(bundle: ReportBundle) -> str:
             ),
             "",
             "> 恒等式：价格变化 ≈ (1+PE 变化) × (1+EPS 变化)。"
+            "PE/PB/EPS/ROE 使用价格指数；全收益列使用 ETF adjusted close"
+            "（分红再投资；基金份额拆分已按比例复权），避免把除息/拆分的价格跳变"
+            "误读为估值或利润恶化。"
             "若历史上涨主要来自 PE 扩张，情景中不能把它外推成利润增长；"
             "本报告把两者分开计算后再用于利润增长情景。",
             "",

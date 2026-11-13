@@ -216,14 +216,19 @@ class ResearchRepository:
             current_price_fin=chart.current_price,
             fx_current=1.0,
             current_shares=None,
+            adjusted_close={
+                bar.date: bar.adj_close
+                for bar in chart.bars
+                if bar.adj_close is not None
+            },
             source_notes={
                 "price": (
-                    f"Yahoo Finance chart: {chart.symbol}；ETF 行情仅用于价格，"
-                    "不进入企业财务模型"
+                    f"Yahoo Finance chart: {chart.symbol}；adjusted close 用于"
+                    "历史全收益，当前价用于估值"
                 ),
                 "valuation": (
                     "跟踪指数 7 个完整年度的 PE/PB/ROE 与 EPS 历史；"
-                    "三情景按最低 2 年/中间 3 年/最高 2 年构建"
+                    "PE/PB/EPS 用价格指数，历史回报用 ETF adjusted close（含分红再投资）"
                 ),
             },
             flags=[
