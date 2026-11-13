@@ -117,6 +117,11 @@ def test_etf_provider_builds_three_scenarios_from_seven_years(monkeypatch) -> No
     assert metrics["bands"]["pe"]["high"] == pytest.approx((13.0 + 14.0) / 2)
     assert len(metrics["annual"]) == 7
     assert metrics["scenarios"]["base"]["pe"] == pytest.approx(11.0)
+    assert metrics["scenarios"]["low"]["roe"] == pytest.approx(
+        metrics["bands"]["roe"]["low"]
+    )
+    assert metrics["scenarios"]["low"]["terminal_growth"] == pytest.approx(0.01)
+    assert metrics["scenarios"]["base"]["terminal_growth"] == pytest.approx(0.025)
 
 
 def test_etf_provider_rejects_short_history(monkeypatch) -> None:

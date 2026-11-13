@@ -468,6 +468,10 @@ class EtfProvider:
         pe_band = self._band([item["pe"] for item in annual])
         pb_values = [item["pb"] for item in annual if item["pb"]]
         pb_band = self._band(pb_values) if len(pb_values) >= MIN_HISTORY_YEARS else None
+        roe_values = [item["roe"] for item in annual if item["roe"]]
+        roe_band = (
+            self._band(roe_values) if len(roe_values) >= MIN_HISTORY_YEARS else None
+        )
 
         growths: list[float] = []
         for previous, item in zip(annual, annual[1:]):
@@ -540,7 +544,43 @@ class EtfProvider:
             )
         dividend_yield = self._index_dividend_yield(index_code)
         if dividend_yield is None:
-            warnings.append("指数当前股息率不可得；ETF 永续 DCF 无法建立现金流，估值留空")
+            warnings.append("指数当前股息率不可得；股息率仅用于估算派息率/ROE 可持续增长")
+
+        payout = None
+        sustainable_growth = None
+        if dividend_yield and current_pe:
+            payout = max(0.0, min(0.95, dividend_yield * current_pe))
+            sustainable_growth = None
+        if roe_band is not None and payout is not None:
+            retention = 1.0 - payout
+            sustainable_growth = {
+                key: max(-0.50, min(0.50, roe_band[key] * retention))
+                for key in ("low", "mid", "high")
+            }
+            scenario_growth = {
+                "low": sustainable_growth["low"],
+                "base": sustainable_growth["mid"],
+                "high": sustainable_growth["high"],
+            }
+            scenario_roe = {
+                "low": roe_band["low"],
+                "base": roe_band["mid"],
+                "high": roe_band["high"],
+            }
+        else:
+            scenario_growth = {
+                "low": growth_band["low"],
+                "base": growth_band["mid"],
+                "high": growth_band["high"],
+            }
+            scenario_roe = {"low": None, "base": None, "high": None}
+            warnings.append("ROE 或派息率不足，利润增长退回历史 EPS 增长情景")
+        terminal_growth = {"low": 0.01, "base": 0.025, "high": 0.025}
+        if scenario_roe["low"] is not None:
+            warnings.append(
+                "低情景用历史最低2年ROE + 终值增长1%，显式表达ROE下行/估值缓慢压缩；"
+                "中/高情景终值增长2.5%"
+            )
         return {
             "fund_code": code,
             "fund_name": fund_name,
@@ -562,24 +602,33 @@ class EtfProvider:
                 if pb_band
                 else None,
                 "eps_growth": growth_band,
+                "roe": roe_band,
+                "sustainable_growth": sustainable_growth,
             },
             "scenarios": {
                 "low": {
                     "pe": pe_band["low"],
                     "pb": pb_band["low"] if pb_band else None,
-                    "eps_growth": growth_band["low"],
+                    "eps_growth": scenario_growth["low"],
+                    "roe": scenario_roe["low"],
+                    "terminal_growth": terminal_growth["low"],
                 },
                 "base": {
                     "pe": pe_band["mid"],
                     "pb": pb_band["mid"] if pb_band else None,
-                    "eps_growth": growth_band["mid"],
+                    "eps_growth": scenario_growth["base"],
+                    "roe": scenario_roe["base"],
+                    "terminal_growth": terminal_growth["base"],
                 },
                 "high": {
                     "pe": pe_band["high"],
                     "pb": pb_band["high"] if pb_band else None,
-                    "eps_growth": growth_band["high"],
+                    "eps_growth": scenario_growth["high"],
+                    "roe": scenario_roe["high"],
+                    "terminal_growth": terminal_growth["high"],
                 },
             },
+            "payout": round(payout, 4) if payout is not None else None,
             "decomposition": {
                 "periods": periods,
                 "price_cagr": price_cagr,

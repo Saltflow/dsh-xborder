@@ -132,7 +132,8 @@ def _build_etf_bundle(
         if not isinstance(scenario, dict):
             continue
         growth = float(scenario.get("eps_growth") or 0)
-        if growth <= -1:
+        terminal_growth = float(scenario.get("terminal_growth") or PERPETUAL_GROWTH)
+        if growth <= -1 or terminal_growth <= -1:
             continue
         earnings = [
             eps0 * ((1.0 + growth) ** year) for year in range(1, horizon + 1)
@@ -140,15 +141,15 @@ def _build_etf_bundle(
         hurdle_prices: dict[float, float] = {}
         for hurdle in settings.hurdle_grid:
             rate = float(hurdle)
-            if rate <= PERPETUAL_GROWTH:
+            if rate <= terminal_growth:
                 continue
             pv = sum(
                 earning / ((1.0 + rate) ** (index + 1))
                 for index, earning in enumerate(earnings)
             )
             terminal = (
-                earnings[-1] * (1.0 + PERPETUAL_GROWTH)
-                / (rate - PERPETUAL_GROWTH)
+                earnings[-1] * (1.0 + terminal_growth)
+                / (rate - terminal_growth)
             )
             pv += terminal / ((1.0 + rate) ** horizon)
             hurdle_prices[rate] = pv
@@ -164,13 +165,15 @@ def _build_etf_bundle(
             assumptions={
                 "eps0": eps0,
                 "eps_growth": growth,
+                "terminal_growth": terminal_growth,
+                "roe": float(scenario.get("roe") or 0.0),
                 "horizon_years": float(horizon),
             },
             warnings=[
                 "ETF 永续 DCF：显式 7 年股息增长后按 g=2.5% 永续增长；"
                 "不使用退出 PE/PB，也没有 7 年退出目标价",
             ],
-            perpetual_growth=PERPETUAL_GROWTH,
+            perpetual_growth=terminal_growth,
         )
         valuations[key] = ValuationResult(
             scenario=key,
@@ -259,7 +262,15 @@ def _build_etf_bundle(
         f"{pe_band.get('mid'):.2f}/{pe_band.get('high'):.2f}；"
         f"EPS 增长低2/中3/高2 = {growth_band.get('low'):.1%}/"
         f"{growth_band.get('mid'):.1%}/{growth_band.get('high'):.1%}；"
-        f"当前指数 EPS {eps0:.4f}/份；数据日期 {metrics.get('as_of')}"
+        f"ROE 低2/中3/高2 = "
+        + (
+            f"{(metrics.get('bands') or {}).get('roe', {}).get('low'):.1%}/"
+            f"{(metrics.get('bands') or {}).get('roe', {}).get('mid'):.1%}/"
+            f"{(metrics.get('bands') or {}).get('roe', {}).get('high'):.1%}"
+            if (metrics.get("bands") or {}).get("roe")
+            else "历史不足"
+        )
+        + f"；当前指数 EPS {eps0:.4f}/份；数据日期 {metrics.get('as_of')}"
     )
     if decomposition.get("price_cagr") is not None:
         data_notes.append(
@@ -270,12 +281,13 @@ def _build_etf_bundle(
             "估值扩张与利润改善分开呈现"
         )
     risks = [
-        "ETF 三情景来自 7 个完整年度的指数 PE/PB 分布：最低 2 年、中间 3 年、"
-        "最高 2 年；不再用单点当前 PE 代表全部估值。",
-        "ETF 采用永续 DCF：显式 7 年股息增长后按 g=2.5% 永续增长，"
-        "按 5%/7%/9% 折现；没有退出 PE/PB，也没有 7 年退出目标价。",
+        "ETF 三情景来自 7 个完整年度的历史 ROE 低2/中3/高2，乘以留存率得到可持续"
+        "利润增长；不再用单点当前 PE 代表全部估值。",
+        "ETF 采用永续 DCF：显式 7 年利润增长后按终值 g 永续，按 5%/7%/9% 折现；"
+        "低情景终值 g=1% 显式模拟 ROE 下行/估值缓慢压缩，中/高情景 g=2.5%；"
+        "没有退出 PE/PB，也没有 7 年退出目标价。",
         "ETF 用指数利润 EPS0 = ETF 当前价 / 指数 PE 作为永续现金流；"
-        "三情景 EPS 增长直接作为利润增长，假设利润可分配。",
+        "三情景用 ROE × 留存率生成利润增长，假设利润可分配。",
         "历史价格变化拆分为 PE 变化（估值扩张/收缩）与 EPS 变化（利润改善）；"
         "PE 抬升不等于盈利改善。",
         "ETF 不是企业内在价值或基金净值；指数股息率与历史估值来自第三方数据，"

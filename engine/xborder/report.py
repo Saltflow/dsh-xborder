@@ -1745,14 +1745,14 @@ def _render_etf_report(bundle: ReportBundle) -> str:
             "> EPS0 用 ETF 当前价 / 指数 PE 代理每份指数利润；"
             "假设利润可分配，不套用股息率/派息率。",
             "",
-            "## 2. 三情景（历史最低 2 年 / 中间 3 年 / 最高 2 年）",
+            "## 2. 三情景（历史 ROE 最低 2 年 / 中间 3 年 / 最高 2 年）",
             "",
         ]
     )
     scenario_label = {
-        "low": "悲观（低 PE 2 年）",
-        "base": "基准（中位 PE 3 年）",
-        "high": "乐观（高 PE 2 年）",
+        "low": "悲观（低 ROE 2 年）",
+        "base": "基准（中位 ROE 3 年）",
+        "high": "乐观（高 ROE 2 年）",
     }
     scenario_rows: list[list[str]] = []
     for key in ("low", "base", "high"):
@@ -1760,13 +1760,15 @@ def _render_etf_report(bundle: ReportBundle) -> str:
         if result is None:
             continue
         assumptions = result.projection.assumptions
-        scenario_pb = (metrics.get("scenarios") or {}).get(key, {}).get("pb")
+        scenario = (metrics.get("scenarios") or {}).get(key, {})
         scenario_rows.append(
             [
                 scenario_label[key],
-                _x((metrics.get("scenarios") or {}).get(key, {}).get("pe"), 2),
-                _x(scenario_pb, 2),
+                _x(scenario.get("pe"), 2),
+                _x(scenario.get("pb"), 2),
+                _pct(scenario.get("roe")),
                 _pct(assumptions.get("eps_growth")),
+                _pct(assumptions.get("terminal_growth")),
                 _price(result.buy_price_quote, company.price_currency),
                 _price(result.sell_price_quote, company.price_currency),
                 _price(result.sensitivity_price_quote, company.price_currency),
@@ -1774,15 +1776,16 @@ def _render_etf_report(bundle: ReportBundle) -> str:
         )
     lines.append(
         md_table(
-            ["情景", "PE", "PB", "利润年增长", "7% 买入价", "5% 卖出价", "9% 敏感性价"],
+            ["情景", "PE", "PB", "ROE", "利润增长", "终值 g", "7% 买入价", "5% 卖出价", "9% 敏感性价"],
             scenario_rows,
         )
     )
     lines.extend(
         [
             "",
-            "> 三情景只改变利润增长：低 2 年/中 3 年/高 2 年的 EPS 增长直接作为利润增长；"
-            "PE/PB 用于展示历史估值位置，不作为退出倍数。",
+            "> 三情景用历史 ROE 低2/中3/高2 × 留存率生成可持续利润增长；"
+            "低情景终值增长 1%，显式模拟 ROE 下行/估值缓慢压缩；中/高情景终值增长 2.5%。"
+            "PE/PB 仅展示历史位置，不作为退出倍数。",
             "",
             "## 3. 7 年年度历史与估值/盈利拆分",
             "",
