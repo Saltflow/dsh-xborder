@@ -6,6 +6,7 @@ import argparse
 import json
 import logging
 import sys
+from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
@@ -107,7 +108,7 @@ def _driver_payload(model: dict | None) -> dict:
         "overrides": model.get("overrides") or [],
         "history": model.get("history") or {},
         "dcf_paths": model.get("dcf_paths") or {},
-        "reason": model.get("reason"),
+        "reason": model.get("valuation_error") or model.get("reason"),
         "scenarios": model.get("scenarios") or {},
         "warnings": model.get("warnings") or [],
         "projections": {
@@ -115,6 +116,8 @@ def _driver_payload(model: dict | None) -> dict:
                 "label": projection.label,
                 "perpetual_growth": projection.perpetual_growth,
                 "cash_flow_basis": projection.cash_flow_basis,
+                "terminal_mode": projection.terminal_mode,
+                "cash_flow_tail": [asdict(row) for row in projection.cash_flow_tail],
                 "net_debt": projection.net_debt,
                 "assumptions": projection.assumptions,
                 "bridge": projection.bridge,
@@ -173,10 +176,12 @@ def _bundle_json(bundle: ReportBundle) -> dict:
                 "current_price": result.current_price,
                 "current_price_fin": result.current_price_fin,
                 "current_irr": result.current_irr,
+                "implied_discount_rate": result.implied_discount_rate,
                 "implied_growth": result.implied_growth,
                 "implied_roe": result.implied_roe,
                 "perpetual_growth": result.projection.perpetual_growth,
                 "cash_flow_basis": result.projection.cash_flow_basis,
+                "cash_flow_tail": [asdict(row) for row in result.projection.cash_flow_tail],
                 "net_debt": result.projection.net_debt,
                 "terminal_mode": result.projection.terminal_mode,
                 "reserve_life_years": result.projection.reserve_life_years,
@@ -288,7 +293,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     buy = base.buy_price_quote
     if buy is None:
         buy = 0.0
-    if current and buy:
+    if current and buy > 0:
         distance = (
             f"need_drop={(1 - buy / current) * 100:.1f}%"
             if current > buy

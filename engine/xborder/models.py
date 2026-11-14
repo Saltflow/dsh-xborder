@@ -71,6 +71,9 @@ class FiscalYear:
     equity: float | None = None
     shares: float | None = None
     cfo: float | None = None
+    depreciation: float | None = None
+    investment_income_cash: float | None = None
+    total_equity: float | None = None
     capex: float | None = None
     fcf: float | None = None
     cash: float | None = None
@@ -124,6 +127,9 @@ class FiscalYear:
             "shares": self.shares,
             "cfo": self.cfo,
             "capex": self.capex,
+            "depreciation": self.depreciation,
+            "investment_income_cash": self.investment_income_cash,
+            "total_equity": self.total_equity,
             "fcf": self.fcf,
             "cash": self.cash,
             "debt": self.debt,
@@ -355,6 +361,7 @@ class Projection:
     net_debt: float = 0.0
     # "perpetual" (Gordon terminal) or "exhaustible" (finite reserve tail).
     terminal_mode: str = "perpetual"
+    cash_flow_tail: list[ProjectionYear] = field(default_factory=list)
     reserve_start_mmboe: float | None = None
     reserve_life_years: float | None = None
     reserve_end_mmboe: float | None = None
@@ -379,6 +386,7 @@ class ValuationResult:
     financial_currency: str = ""
     fx_current: float = 1.0
     hurdle_prices_quote: dict[float, float] = field(default_factory=dict)
+    implied_discount_rate: float | None = None
     buy_price_quote: float | None = None
     sell_price_quote: float | None = None
     sensitivity_price_quote: float | None = None

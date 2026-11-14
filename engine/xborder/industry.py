@@ -454,6 +454,7 @@ def _nuclear_panel(company: Company) -> dict[str, Any]:
         utilization = _number(raw.get("utilization_hours"))
         projects.append(
             {
+                **raw,
                 "id": raw.get("id"),
                 "project": raw.get("project"),
                 "unit": raw.get("unit"),
@@ -482,6 +483,7 @@ def _nuclear_panel(company: Company) -> dict[str, Any]:
         "anchors": anchors,
         "projects": projects,
         "transaction": entry.get("transaction") or {},
+        "cashflow_policy": entry.get("cashflow_policy") or {},
         "metrics": [],
         "notes": entry.get("notes") or [],
     }
@@ -505,6 +507,7 @@ def _curated_panel(company: Company, profile: str) -> dict[str, Any]:
         "projects": entry.get("projects") or [],
         "units": entry.get("units") or [],
         "transaction": entry.get("transaction") or {},
+        "cashflow_policy": entry.get("cashflow_policy") or {},
         "notes": entry.get("notes") or [],
     }
 

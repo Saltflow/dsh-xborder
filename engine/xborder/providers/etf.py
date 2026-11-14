@@ -604,7 +604,7 @@ class EtfProvider:
 
         payout = None
         sustainable_growth = None
-        if dividend_yield and current_pe:
+        if dividend_yield is not None and current_pe:
             payout = dividend_yield * current_pe
             sustainable_growth = None
         if roe_band is not None and payout is not None:
