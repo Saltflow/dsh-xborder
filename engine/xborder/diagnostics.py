@@ -13,6 +13,18 @@ from typing import Any, Iterable
 
 from .events import EventSet
 from .models import CompanyHistory
+from .policy import (
+    BASE_CAP,
+    BASE_FLOOR,
+    HIGH_CAP,
+    LOW_FLOOR,
+    RECENT_PLUS_PP,
+    TREND_BREAK_CAGR,
+    TREND_BREAK_EPS_DIVERGENCE,
+    TREND_BREAK_EPS_GROWTH,
+    TREND_BREAK_HIGH,
+    gate_event,
+)
 
 
 def _clip(value: float, low: float, high: float) -> float:
@@ -170,6 +182,7 @@ def growth_diagnostics(
             "years": len(history.years),
             "latest_year": history.latest.year,
             "latest_yoy_label": "最近年度同比",
+            "gates": [],
         }
 
     organic_bridge = (
@@ -216,16 +229,17 @@ def growth_diagnostics(
     if recent_growth is None:
         recent_growth = latest_annual_growth
 
+    gates: list[dict[str, object]] = []
     trend_break = False
     reasons: list[str] = []
     if reported_cagr is not None and recent_growth is not None:
-        if reported_cagr > 0.05 and recent_growth < 0:
+        if reported_cagr > TREND_BREAK_CAGR.value and recent_growth < 0:
             trend_break = True
             reasons.append(
                 f"7年收入CAGR {_pct(reported_cagr)}，但最近一期同比 {_pct(recent_growth)}"
             )
     if latest_annual_growth is not None and latest_annual_eps_growth is not None:
-        if latest_annual_growth < 0 and latest_annual_eps_growth > 0.05:
+        if latest_annual_growth < 0 and latest_annual_eps_growth > TREND_BREAK_EPS_GROWTH.value:
             trend_break = True
             reasons.append(
                 f"最新年度收入 {_pct(latest_annual_growth)}，但EPS {_pct(latest_annual_eps_growth)}，"
@@ -235,7 +249,7 @@ def growth_diagnostics(
         eps_cagr is not None
         and reported_cagr is not None
         and latest_annual_growth is not None
-        and eps_cagr - reported_cagr > 0.05
+        and eps_cagr - reported_cagr > TREND_BREAK_EPS_DIVERGENCE.value
         and latest_annual_growth < 0
     ):
         trend_break = True
@@ -261,10 +275,18 @@ def growth_diagnostics(
                 )
                 if value is not None
             ),
-            -0.20,
+            float(LOW_FLOOR.value),
             0.0,
         )
-        high_growth = 0.03
+        high_growth = TREND_BREAK_HIGH.value
+        gates.append(
+            gate_event(
+                TREND_BREAK_HIGH,
+                max(reported_cagr or 0.0, recent_growth or 0.0) + RECENT_PLUS_PP.value,
+                high_growth,
+                reason="趋势断裂，高情景封顶",
+            )
+        )
         rationale = (
             "检测到趋势断裂：不将历史7年CAGR外推到未来；基准收入增长设为 0%，"
             "等待新品/渠道/并购形成可验证的催化。"
@@ -274,30 +296,35 @@ def growth_diagnostics(
         long_run = long_run_growth if long_run_growth is not None else reported_cagr or 0.0
         base_growth = 0.5 * recent + 0.5 * long_run
         if recent_growth is not None:
-            base_growth = min(base_growth, recent_growth + 0.02)
-        base_growth = _clip(base_growth, -0.05, 0.12)
-        low_growth = _clip(
-            min(
-                value
-                for value in (
-                    recent_growth,
-                    latest_annual_growth,
-                    min(effective_revenue_growth, default=0.0),
-                )
-                if value is not None
-            ),
-            -0.20,
-            0.0,
-        )
-        high_growth = _clip(
-            max(
-                value
-                for value in (reported_cagr or 0.0, recent_growth or 0.0)
+            capped = min(base_growth, recent_growth + RECENT_PLUS_PP.value)
+            if capped != base_growth:
+                gates.append(gate_event(RECENT_PLUS_PP, base_growth, capped))
+            base_growth = capped
+        if base_growth > BASE_CAP.value:
+            gates.append(gate_event(BASE_CAP, base_growth, BASE_CAP.value))
+            base_growth = BASE_CAP.value
+        elif base_growth < BASE_FLOOR.value:
+            gates.append(gate_event(BASE_FLOOR, base_growth, BASE_FLOOR.value))
+            base_growth = BASE_FLOOR.value
+        low_raw = min(
+            value
+            for value in (
+                recent_growth,
+                latest_annual_growth,
+                min(effective_revenue_growth, default=0.0),
             )
-            + 0.02,
-            base_growth,
-            0.15,
+            if value is not None
         )
+        low_growth = _clip(low_raw, LOW_FLOOR.value, 0.0)
+        if low_growth != low_raw:
+            gates.append(gate_event(LOW_FLOOR, low_raw, low_growth))
+        high_raw = (
+            max(value for value in (reported_cagr or 0.0, recent_growth or 0.0))
+            + RECENT_PLUS_PP.value
+        )
+        high_growth = _clip(high_raw, base_growth, HIGH_CAP.value)
+        if high_growth != high_raw:
+            gates.append(gate_event(HIGH_CAP, high_raw, high_growth))
         rationale = (
             f"7年收入CAGR {_pct(reported_cagr)}，最近一期同比 {_pct(recent_growth)}；"
             f"7年去极值增长 {_pct(long_run)}。基准取近期与长期各 50%，"
@@ -352,6 +379,7 @@ def growth_diagnostics(
         "normalized_fcf_conversion": normalized_fcf,
         "trend_break": trend_break,
         "trend_break_reasons": reasons,
+        "gates": gates,
         "rationale": rationale,
         "confidence": confidence,
         "event_flags": event_flags,

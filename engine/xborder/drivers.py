@@ -391,56 +391,39 @@ def _nuclear_units(panel: dict[str, Any]) -> list[dict[str, Any]]:
     return units
 
 
-def _statement_scenarios(history: CompanyHistory) -> dict[str, DriverScenario] | None:
-    margins = [
-        float(year.net_income) / float(year.revenue)
-        for year in history.years
-        if year.net_income is not None and year.revenue not in (None, 0)
-    ]
-    growth = _revenue_growth(history)
-    payouts = [
-        float(year.dps) / float(year.eps)
-        for year in history.years
-        if year.dps is not None and year.eps not in (None, 0)
-    ]
-    conversions = [
-        float(value)
-        for value in history.series("fcf_conversion")
-        if value is not None
-    ] or [0.75]
-    if not margins or not growth:
-        return None
-    margin_low = _quantile(margins, 0.20)
-    margin_base = median(margins)
-    margin_high = _quantile(margins, 0.80)
-    growth_low = _quantile(growth, 0.20)
-    growth_base = median(growth)
-    growth_high = _quantile(growth, 0.80)
-    payout_low = _quantile(payouts, 0.20) if payouts else 0.3
-    payout_base = median(payouts) if payouts else 0.4
-    payout_high = _quantile(payouts, 0.80) if payouts else 0.5
-    conv_low = _quantile(conversions, 0.20)
-    conv_base = median(conversions)
-    conv_high = _quantile(conversions, 0.80)
+def _statement_scenarios(
+    assumptions: Assumptions,
+) -> dict[str, DriverScenario] | None:
+    """Build statement scenarios only from the derived assumptions.
+
+    Growth, margin, FCFF conversion and payout are produced once by
+    `growth_diagnostics` + `derive_assumptions`.  This function must not
+    re-estimate them from historical quantiles.
+    """
+
+    required = ("revenue_growth", "net_margin", "fcf_conversion", "payout")
+    values: dict[str, dict[str, float]] = {}
+    for scenario in ("low", "base", "high"):
+        drivers = assumptions.scenario(scenario)
+        missing = [key for key in required if key not in drivers]
+        if missing:
+            raise ValueError(
+                "statement driver requires derived assumptions; missing "
+                + ", ".join(missing)
+            )
+        values[scenario] = {key: float(drivers[key]) for key in required}
     return {
-        "low": DriverScenario("悲观", {
-            "revenue_growth": growth_low,
-            "net_margin": margin_low,
-            "payout": _clip(payout_low, 0.0, 0.9),
-            "fcf_conversion": _clip(conv_low, 0.10, 2.0),
-        }, {"growth": "7年P20", "margin": "7年P20", "payout": "7年P20", "conversion": "7年P20"}),
-        "base": DriverScenario("基准", {
-            "revenue_growth": growth_base,
-            "net_margin": margin_base,
-            "payout": _clip(payout_base, 0.0, 0.9),
-            "fcf_conversion": _clip(conv_base, 0.10, 2.0),
-        }, {"growth": "7年中位数", "margin": "7年中位数", "payout": "7年中位数", "conversion": "7年中位数"}),
-        "high": DriverScenario("乐观", {
-            "revenue_growth": growth_high,
-            "net_margin": margin_high,
-            "payout": _clip(payout_high, 0.0, 0.9),
-            "fcf_conversion": _clip(conv_high, 0.10, 2.0),
-        }, {"growth": "7年P80", "margin": "7年P80", "payout": "7年P80", "conversion": "7年P80"}),
+        scenario: DriverScenario(
+            label,
+            values[scenario],
+            {
+                "growth": "诊断低/基准/高",
+                "margin": "诊断低/基准/高",
+                "payout": "诊断低/基准/高",
+                "conversion": "诊断低/基准/高",
+            },
+        )
+        for scenario, label in (("low", "悲观"), ("base", "基准"), ("high", "乐观"))
     }
 
 
@@ -471,6 +454,7 @@ def _scenario_dict(
     profile: str,
     panel: dict[str, Any],
     history: CompanyHistory,
+    assumptions: Assumptions,
 ) -> dict[str, DriverScenario] | None:
     """Build low/base/high drivers from the available 7/10-year panel."""
     if profile == "coal":
@@ -616,7 +600,7 @@ def _scenario_dict(
         }
 
     if profile == "statement":
-        return _statement_scenarios(history)
+        return _statement_scenarios(assumptions)
 
     return None
 
@@ -926,6 +910,7 @@ def _project(
     assumptions: Assumptions,
     forecast_years: int,
     panel: dict[str, Any],
+    fallback_hurdle: float | None = None,
 ) -> Projection:
     latest = history.latest
     revenue0 = latest.revenue
@@ -1384,6 +1369,11 @@ def _project(
             cash_flows=[row.fcf or 0.0 for row in rows],
             growth=growth,
             net_debt=net_debt,
+            hurdle=(
+                fallback_hurdle
+                if fallback_hurdle is not None
+                else float(assumptions.fixed.get("buy_hurdle", 0.07))
+            ),
         ):
             cash_flow_basis = "dps"
             net_debt = 0.0
@@ -1442,10 +1432,11 @@ def build_driver_model(
     assumptions: Assumptions,
     forecast_years: int,
     overrides: dict[str, float] | None = None,
+    fallback_hurdle: float | None = None,
 ) -> dict[str, Any] | None:
     requested_profile = panel["profile"]
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
-    scenarios = _scenario_dict(profile, panel, history)
+    scenarios = _scenario_dict(profile, panel, history, assumptions)
     if not scenarios:
         return None
     scenarios, applied_overrides = _apply_overrides(scenarios, overrides)
@@ -1460,6 +1451,7 @@ def build_driver_model(
                 assumptions,
                 forecast_years,
                 panel,
+                fallback_hurdle,
             )
     except (ValueError, KeyError, ZeroDivisionError) as error:
         return {
@@ -1482,6 +1474,7 @@ def build_driver_model(
                 assumptions,
                 forecast_years,
                 panel,
+                fallback_hurdle,
             )
         except (ValueError, KeyError, ZeroDivisionError) as error:
             # A failed auxiliary cross scenario must not take the whole report

@@ -75,6 +75,8 @@
 - 7 年收入 CAGR 为正但最近 2 年/最新报告期同比为负时，基准增长降为 0%，
   不把历史 CAGR 直接外推。
 - 利润率/FCF 转化率使用 7 年去极值均值；第 7 年后按 g=2.5% 永续增长，无退出 PE/PB。
+- 增速统一由 growth_diagnostics 生成：行业 KPI 模型用经营驱动，无 KPI 的 statement 模型用近期+去极值锚；statement 不再自算历史分位。
+- 所有截断/上限写入 diagnostics.gates 并在报告显示“原始值 → 应用值”；净现金按有符号净债务加回股权价值。
 - 事件文件位于 `engine/data/events/`；`600750.SS` 已登记江中饮片/精诚徽药事件。
 - Agent 可把事件候选写成 JSON，再执行
   `python -m xborder events-import 600750.SS candidates.json` 导入并校验。

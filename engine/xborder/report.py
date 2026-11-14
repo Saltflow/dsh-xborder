@@ -559,6 +559,26 @@ def _growth_quality_table(bundle: ReportBundle) -> str:
     return md_table(["指标", "数值", "说明"], rows)
 
 
+def _gate_table(bundle: ReportBundle) -> str:
+    gates = (bundle.diagnostics or {}).get("gates") or []
+    if not gates:
+        return "本次估值没有触发硬编码截断/上限；未使用退出倍数。"
+    rows = [
+        [
+            str(gate.get("key")),
+            _pct(gate.get("raw")),
+            _pct(gate.get("applied")),
+            str(gate.get("source") or ""),
+            str(gate.get("reason") or ""),
+        ]
+        for gate in gates
+    ]
+    return md_table(
+        ["Gate", "原始值", "应用值", "来源", "原因"],
+        rows,
+    )
+
+
 def _eps_bridge_table(bundle: ReportBundle) -> str:
     bridge = (bundle.diagnostics or {}).get("eps_bridge") or {}
     if not bridge:
@@ -804,11 +824,11 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
                     "显式预测最后一年的企业自由现金流",
                 ],
                 [
-                    "净债务",
-                    _money(projection.net_debt, bundle.target.company.financial_currency)
+                    "净债务" if projection.net_debt >= 0 else "净现金",
+                    _money(abs(projection.net_debt), bundle.target.company.financial_currency)
                     if projection.net_debt
                     else "—",
-                    "有息负债 - 现金；从企业价值中扣除",
+                    "有息负债 - 现金；净现金加回股权价值，净债务从企业价值扣除",
                 ],
                 [
                     "7% 折现的永续终值",
@@ -1348,8 +1368,10 @@ def _driver_section(bundle: ReportBundle) -> str:
         lines.append("")
         return "\n".join(lines)
     lines.append(
-        "驱动层用 7/10 年历史分布生成悲观/基准/乐观情景；第 7 年后 FCFF/DPS 永续增长，"
-        "不再用净利率 ±1pp 冒充业务情景。"
+        "行业 KPI 模型用 7/10 年历史分布生成悲观/基准/乐观情景；"
+        "无行业 KPI 的 statement 模型统一使用 growth_diagnostics"
+        "（近期同比 + 去极值增长，并限制在近期+2pp 内）；"
+        "第 7 年后 FCFF/DPS 永续增长，不再用净利率 ±1pp 冒充业务情景。"
     )
     lines.append("")
     cross = bundle.cross_check or {}
@@ -2211,6 +2233,10 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append(_growth_quality_text(bundle))
     lines.append("")
     lines.append(_growth_quality_table(bundle))
+    lines.append("")
+    lines.append("#### 假设截断与 Gate（原始值 → 应用值）")
+    lines.append("")
+    lines.append(_gate_table(bundle))
     lines.append("")
     lines.append("#### EPS bridge（最新年度）")
     lines.append("")

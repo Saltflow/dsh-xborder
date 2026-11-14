@@ -2,10 +2,8 @@ from __future__ import annotations
 
 import json
 from datetime import date
-from pathlib import Path
 
 import pytest
-
 from xborder.cache import Cache
 from xborder.cli import main
 from xborder.diagnostics import growth_diagnostics
@@ -211,7 +209,6 @@ def test_a3_nonfinancial_missing_revenue_is_structured_error():
 
 def test_a4_buyback_consumes_equity_and_is_not_free():
     history = financial_history()
-    settings = __import__("xborder.config", fromlist=["Settings"]).Settings()
     assumptions = Assumptions(
         sector="financial",
         base={"roe": 0.1, "payout": 0.0, "terminal_pb": 1.0},

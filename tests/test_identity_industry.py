@@ -50,6 +50,7 @@ def test_original_pipeline_runs_with_structured_inputs_only(monkeypatch):
     from xborder.pipeline import build_bundle
     from xborder.report import render_report
     from xborder.repository import ResearchRepository
+
     from tests.test_valuation import _history
 
     history = _history("energy")

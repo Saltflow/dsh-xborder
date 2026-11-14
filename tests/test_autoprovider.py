@@ -1,5 +1,4 @@
 import pytest
-
 from xborder.autoprovider import (
     _classify,
     _is_hk_input,

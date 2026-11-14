@@ -256,11 +256,17 @@ def test_driver_manual_override_is_applied_and_recorded():
 
 def test_unsupported_industry_uses_explicit_statement_proxy():
     c = company("600519.SS", "consumer", "白酒")
-    model = build_driver_model(history(c), {"profile": "baijiu", "tier2": {"metrics": []}}, assumptions(), 7)
+    derived = assumptions()
+    model = build_driver_model(history(c), {"profile": "baijiu", "tier2": {"metrics": []}}, derived, 7)
     assert model and model["status"] == "ok"
     assert model["profile"] == "statement"
     assert model["cross"]
     assert any("业务 KPI" in warning for warning in model["warnings"])
+    for key in ("low", "base", "high"):
+        assert model["scenarios"][key]["drivers"]["revenue_growth"] == pytest.approx(
+            derived.scenario(key)["revenue_growth"]
+        )
+        assert "7年" not in " ".join(model["scenarios"][key]["calibration"].values())
 
 
 def test_no_terminal_multiple_in_bridge_or_override():

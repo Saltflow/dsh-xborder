@@ -32,6 +32,17 @@ from .models import (
     ProjectionYear,
     ValuationResult,
 )
+from .policy import (
+    CONVERSION_BOUNDS,
+    FINANCIAL_PAYOUT_BOUNDS,
+    HIGH_CAP,
+    LOW_FLOOR,
+    PAYOUT_BOUNDS,
+    ROE_BOUNDS,
+    SECTOR_GROWTH_CAPS,
+    SECTOR_MARGIN_CAPS,
+    gate_event,
+)
 from .util import clip
 from .util import median as median_or_none
 
@@ -73,57 +84,66 @@ def derive_assumptions(
     )
 
     if company.sector in ("energy", "consumer", "generic"):
+        gates = diagnostics.setdefault("gates", [])
+        sector = company.sector if company.sector in SECTOR_GROWTH_CAPS else "generic"
+        growth_spec = SECTOR_GROWTH_CAPS[sector]
+        margin_spec = SECTOR_MARGIN_CAPS[sector]
         raw_growth = history.cagr("revenue") or 0.0
-        growth_cap = (
-            0.10
-            if company.sector == "consumer"
-            else 0.06
-            if company.sector == "energy"
-            else 0.08
+        growth_cap = float(growth_spec.value)
+
+        def _gate_clip(value: float, low: float, high: float, spec) -> float:
+            applied = clip(value, low, high)
+            if applied != value:
+                gates.append(gate_event(spec, value, applied))
+            return applied
+
+        growth = _gate_clip(
+            float(diagnostics.get("base_growth") or 0.0),
+            float(LOW_FLOOR.value),
+            growth_cap,
+            growth_spec,
         )
-        growth = clip(
-            float(diagnostics.get("base_growth") or 0.0), -0.05, growth_cap
+        low_growth = _gate_clip(
+            float(diagnostics.get("low_growth") or 0.0),
+            float(LOW_FLOOR.value),
+            growth_cap,
+            growth_spec,
         )
-        low_growth = clip(
-            float(diagnostics.get("low_growth") or 0.0), -0.20, growth_cap
+        high_growth = _gate_clip(
+            float(diagnostics.get("high_growth") or 0.0),
+            growth,
+            float(HIGH_CAP.value),
+            HIGH_CAP,
         )
-        high_growth = clip(
-            float(diagnostics.get("high_growth") or 0.0), growth, 0.15
+        margin_cap = float(margin_spec.value)
+        margin_raw = float(
+            diagnostics.get("normalized_margin")
+            or median_or_none(history.series("net_margin"))
+            or 0.08
         )
-        margin_cap = (
-            0.55
-            if company.sector == "consumer"
-            else 0.35
-            if company.sector == "energy"
-            else 0.45
+        margin = _gate_clip(margin_raw, 0.02, margin_cap, margin_spec)
+        conversion_raw = float(
+            diagnostics.get("normalized_fcf_conversion")
+            or median_or_none(history.series("fcf_conversion"))
+            or 0.75
         )
-        margin = clip(
-            float(
-                diagnostics.get("normalized_margin")
-                or median_or_none(history.series("net_margin"))
-                or 0.08
-            ),
-            0.02,
-            margin_cap,
-        )
-        conversion = clip(
-            float(
-                diagnostics.get("normalized_fcf_conversion")
-                or median_or_none(history.series("fcf_conversion"))
-                or 0.75
-            ),
-            0.35,
-            1.30,
+        conversion = _gate_clip(
+            conversion_raw,
+            float(CONVERSION_BOUNDS.value[0]),
+            float(CONVERSION_BOUNDS.value[1]),
+            CONVERSION_BOUNDS,
         )
         payout_series = [
             value for value in history.series("payout") if 0.0 <= value <= 1.5
         ]
         # Current capital-return policy matters more than a seven-year median,
         # especially after a deliberate dividend increase.
-        payout = clip(
-            median_or_none(payout_series[-3:]) or 0.45,
-            0.15,
-            0.90,
+        payout_raw = median_or_none(payout_series[-3:]) or 0.45
+        payout = _gate_clip(
+            payout_raw,
+            float(PAYOUT_BOUNDS.value[0]),
+            float(PAYOUT_BOUNDS.value[1]),
+            PAYOUT_BOUNDS,
         )
         margin_delta = 0.02 if company.sector in ("energy", "consumer") else 0.015
         base = {
@@ -170,6 +190,7 @@ def derive_assumptions(
             fixed={
                 "buyback": buyback,
                 "buyback_price_fin": history.current_price_fin,
+                "buy_hurdle": settings.buy_hurdle,
                 "forecast_years": float(settings.forecast_years),
             },
             diagnostics=diagnostics,
@@ -179,17 +200,24 @@ def derive_assumptions(
     # (regulatory/rate regimes shift faster than a seven-year median) and the
     # company's actual payout policy.  Do not force a theoretical payout.
     recent_roe = history.series("roe")[-3:]
-    roe = clip(
-        sum(recent_roe) / len(recent_roe) if recent_roe else 0.09,
-        0.03,
-        0.20,
-    )
+    roe_raw = sum(recent_roe) / len(recent_roe) if recent_roe else 0.09
+    gates = diagnostics.setdefault("gates", [])
+    roe = clip(roe_raw, float(ROE_BOUNDS.value[0]), float(ROE_BOUNDS.value[1]))
+    if roe != roe_raw:
+        gates.append(gate_event(ROE_BOUNDS, roe_raw, roe))
     payout_series = [
         value for value in history.series("payout") if 0.0 <= value <= 1.5
     ]
+    historical_payout_raw = median_or_none(payout_series[-3:]) or 0.40
     historical_payout = clip(
-        median_or_none(payout_series[-3:]) or 0.40, 0.15, 0.85
+        historical_payout_raw,
+        float(FINANCIAL_PAYOUT_BOUNDS.value[0]),
+        float(FINANCIAL_PAYOUT_BOUNDS.value[1]),
     )
+    if historical_payout != historical_payout_raw:
+        gates.append(
+            gate_event(FINANCIAL_PAYOUT_BOUNDS, historical_payout_raw, historical_payout)
+        )
     payout = historical_payout
     base = {"roe": roe, "payout": payout}
     low = {
@@ -428,6 +456,7 @@ def project(
             cash_flows=[row.fcf or 0.0 for row in rows],
             growth=growth_for_basis,
             net_debt=net_debt,
+            hurdle=float(drivers.get("buy_hurdle", assumptions.fixed.get("buy_hurdle", 0.07))),
         ):
             cash_flow_basis = "dps"
             net_debt = 0.0

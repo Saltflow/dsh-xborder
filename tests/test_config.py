@@ -1,5 +1,4 @@
 import pytest
-
 from xborder.config import resolve_company_key
 
 

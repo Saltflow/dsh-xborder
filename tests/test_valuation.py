@@ -113,6 +113,22 @@ def test_energy_projection_and_hurdle_price():
     assert solve_irr(expected, projection) == pytest.approx(0.07, abs=1e-6)
 
 
+def test_net_cash_increases_equity_value():
+    history = _history("energy")
+    history.latest.debt = 50.0
+    history.latest.cash = 200.0
+    assumptions = Assumptions(
+        sector="energy",
+        base={"revenue_growth": 0.0, "net_margin": 0.2, "fcf_conversion": 1.0, "payout": 0.5},
+        low={},
+        high={},
+        fixed={"buyback": 0.0, "forecast_years": 7.0},
+    )
+    projection = project(history, assumptions, "base")
+    assert projection.cash_flow_basis == "fcff"
+    assert projection.net_debt == pytest.approx(-150.0)
+
+
 def test_terminal_multiple_override_is_rejected():
     assumptions = Assumptions(
         sector="energy",

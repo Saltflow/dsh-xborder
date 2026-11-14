@@ -504,6 +504,7 @@ def build_bundle(
         assumptions,
         settings.forecast_years,
         overrides=driver_overrides,
+        fallback_hurdle=settings.buy_hurdle,
     )
 
     data_notes: list[str] = []
@@ -514,6 +515,13 @@ def build_bundle(
     data_notes.extend(
         f"{key}: {value}" for key, value in target.source_notes.items()
     )
+    for gate in (assumptions.diagnostics or {}).get("gates") or []:
+        data_notes.append(
+            "Gate " + str(gate.get("key")) + "："
+            + f"{float(gate.get('raw') or 0) * 100:.1f}% → "
+            + f"{float(gate.get('applied') or 0) * 100:.1f}% "
+            + str(gate.get("reason") or "")
+        )
     model_failure = model_failure_conditions(target.company)
 
     # #2 No silent fallback.  A missing / failed business-driver model stops the
