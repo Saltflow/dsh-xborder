@@ -14,21 +14,10 @@ from typing import Any, Iterable
 from .events import EventSet
 from .models import CompanyHistory
 from .policy import (
-    BASE_CAP,
-    BASE_FLOOR,
-    HIGH_CAP,
-    LOW_FLOOR,
-    RECENT_PLUS_PP,
     TREND_BREAK_CAGR,
     TREND_BREAK_EPS_DIVERGENCE,
     TREND_BREAK_EPS_GROWTH,
-    TREND_BREAK_HIGH,
-    gate_event,
 )
-
-
-def _clip(value: float, low: float, high: float) -> float:
-    return max(low, min(high, value))
 
 
 def trimmed_mean(values: Iterable[float], trim: int | None = None) -> float | None:
@@ -265,48 +254,7 @@ def growth_diagnostics(
     )
     if trend_break:
         base_growth = 0.0
-        low_growth = _clip(
-            min(
-                value
-                for value in (
-                    recent_growth,
-                    latest_annual_growth,
-                    min(effective_revenue_growth, default=0.0),
-                )
-                if value is not None
-            ),
-            float(LOW_FLOOR.value),
-            0.0,
-        )
-        high_growth = TREND_BREAK_HIGH.value
-        gates.append(
-            gate_event(
-                TREND_BREAK_HIGH,
-                max(reported_cagr or 0.0, recent_growth or 0.0) + RECENT_PLUS_PP.value,
-                high_growth,
-                reason="趋势断裂，高情景封顶",
-            )
-        )
-        rationale = (
-            "检测到趋势断裂：不将历史7年CAGR外推到未来；基准收入增长设为 0%，"
-            "等待新品/渠道/并购形成可验证的催化。"
-        )
-    else:
-        recent = recent_growth if recent_growth is not None else reported_cagr or 0.0
-        long_run = long_run_growth if long_run_growth is not None else reported_cagr or 0.0
-        base_growth = 0.5 * recent + 0.5 * long_run
-        if recent_growth is not None:
-            capped = min(base_growth, recent_growth + RECENT_PLUS_PP.value)
-            if capped != base_growth:
-                gates.append(gate_event(RECENT_PLUS_PP, base_growth, capped))
-            base_growth = capped
-        if base_growth > BASE_CAP.value:
-            gates.append(gate_event(BASE_CAP, base_growth, BASE_CAP.value))
-            base_growth = BASE_CAP.value
-        elif base_growth < BASE_FLOOR.value:
-            gates.append(gate_event(BASE_FLOOR, base_growth, BASE_FLOOR.value))
-            base_growth = BASE_FLOOR.value
-        low_raw = min(
+        low_growth = min(
             value
             for value in (
                 recent_growth,
@@ -315,20 +263,35 @@ def growth_diagnostics(
             )
             if value is not None
         )
-        low_growth = _clip(low_raw, LOW_FLOOR.value, 0.0)
-        if low_growth != low_raw:
-            gates.append(gate_event(LOW_FLOOR, low_raw, low_growth))
-        high_raw = (
-            max(value for value in (reported_cagr or 0.0, recent_growth or 0.0))
-            + RECENT_PLUS_PP.value
+        high_growth = max(
+            value
+            for value in (reported_cagr or 0.0, recent_growth or 0.0)
         )
-        high_growth = _clip(high_raw, base_growth, HIGH_CAP.value)
-        if high_growth != high_raw:
-            gates.append(gate_event(HIGH_CAP, high_raw, high_growth))
+        rationale = (
+            "检测到趋势断裂：不将历史7年CAGR外推到未来；基准收入增长设为 0%，"
+            "等待新品/渠道/并购形成可验证的催化。高情景不再用 3% 硬顶，"
+            "直接展示历史/近期最高增速。"
+        )
+    else:
+        recent = recent_growth if recent_growth is not None else reported_cagr or 0.0
+        long_run = long_run_growth if long_run_growth is not None else reported_cagr or 0.0
+        base_growth = 0.5 * recent + 0.5 * long_run
+        low_growth = min(
+            value
+            for value in (
+                recent_growth,
+                latest_annual_growth,
+                min(effective_revenue_growth, default=0.0),
+            )
+            if value is not None
+        )
+        high_growth = max(
+            value for value in (reported_cagr or 0.0, recent_growth or 0.0)
+        )
         rationale = (
             f"7年收入CAGR {_pct(reported_cagr)}，最近一期同比 {_pct(recent_growth)}；"
             f"7年去极值增长 {_pct(long_run)}。基准取近期与长期各 50%，"
-            "并限制在近期增速 +2pp 以内。"
+            "不设 12%/15% 硬顶，也不把基准截到近期+2pp；原始值直接进入估值。"
         )
 
     event_flags = events.flags() if events else []

@@ -1394,7 +1394,7 @@ def _driver_section(bundle: ReportBundle) -> str:
     lines.append(
         "行业 KPI 模型用 7/10 年历史分布生成悲观/基准/乐观情景；"
         "无行业 KPI 的 statement 模型统一使用 growth_diagnostics"
-        "（近期同比 + 去极值增长，并限制在近期+2pp 内）；"
+        "（近期同比 + 去极值增长，不设硬顶，原始值直接进入估值）；"
         "第 7 年后普通标的 FCFF/DPS 永续增长；油气按探明储量做有限期，"
         "不再用净利率 ±1pp 冒充业务情景。"
     )
@@ -2259,7 +2259,7 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append(_growth_quality_table(bundle))
     lines.append("")
-    lines.append("#### 假设截断与 Gate（原始值 → 应用值）")
+    lines.append("#### 假设约束（无硬截断；仅展示原始值）")
     lines.append("")
     lines.append(_gate_table(bundle))
     lines.append("")

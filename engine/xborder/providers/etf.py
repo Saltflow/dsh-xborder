@@ -605,12 +605,12 @@ class EtfProvider:
         payout = None
         sustainable_growth = None
         if dividend_yield and current_pe:
-            payout = max(0.0, min(0.95, dividend_yield * current_pe))
+            payout = dividend_yield * current_pe
             sustainable_growth = None
         if roe_band is not None and payout is not None:
             retention = 1.0 - payout
             sustainable_growth = {
-                key: max(-0.50, min(0.50, roe_band[key] * retention))
+                key: roe_band[key] * retention
                 for key in ("low", "mid", "high")
             }
             # Cap theoretical sustainable growth by observed EPS growth.

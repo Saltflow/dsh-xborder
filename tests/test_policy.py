@@ -1,32 +1,36 @@
-import pytest
 from xborder.policy import (
-    BASE_CAP,
-    HIGH_CAP,
-    SECTOR_GROWTH_CAPS,
-    clip_with_gate,
-    gate_event,
+    FCF_FALLBACK_HURDLE,
+    TREND_BREAK_CAGR,
+    TREND_BREAK_EPS_DIVERGENCE,
+    TREND_BREAK_EPS_GROWTH,
 )
 
 
-def test_clip_with_gate_records_raw_and_applied():
-    gates: list[dict[str, object]] = []
-    applied = clip_with_gate(0.20, -0.05, 0.12, BASE_CAP, gates=gates)
-    assert applied == pytest.approx(0.12)
-    assert gates[0]["key"] == BASE_CAP.key
-    assert gates[0]["raw"] == pytest.approx(0.20)
-    assert gates[0]["applied"] == pytest.approx(0.12)
-    assert gates[0]["source"]
-
-
-def test_gate_event_requires_a_real_change():
-    event = gate_event(HIGH_CAP, 0.25, 0.15)
-    assert event["raw"] != event["applied"]
-    assert event["review_by"]
-
-
-def test_sector_growth_caps_are_named_and_sourced():
-    assert {"consumer", "energy", "generic"} <= set(SECTOR_GROWTH_CAPS)
-    for spec in SECTOR_GROWTH_CAPS.values():
-        assert spec.key.startswith("sector.")
+def test_rules_are_detection_only_and_fully_sourced():
+    for spec in (
+        TREND_BREAK_CAGR,
+        TREND_BREAK_EPS_DIVERGENCE,
+        TREND_BREAK_EPS_GROWTH,
+        FCF_FALLBACK_HURDLE,
+    ):
+        assert spec.key
         assert spec.source
         assert spec.rationale
+        assert spec.review_by
+
+
+def test_hard_bounds_are_not_part_of_policy():
+    import xborder.policy as policy
+
+    forbidden = (
+        "BASE_CAP",
+        "BASE_FLOOR",
+        "HIGH_CAP",
+        "LOW_FLOOR",
+        "RECENT_PLUS_PP",
+        "SECTOR_GROWTH_CAPS",
+        "PAYOUT_BOUNDS",
+        "CONVERSION_BOUNDS",
+        "ROE_BOUNDS",
+    )
+    assert not any(hasattr(policy, name) for name in forbidden)

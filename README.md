@@ -77,7 +77,7 @@
 - 利润率/FCF 转化率使用 7 年去极值均值；第 7 年后按 g=2.5% 永续增长，无退出 PE/PB。
 - 增速统一由 growth_diagnostics 生成：行业 KPI 模型用经营驱动，无 KPI 的 statement 模型用近期+去极值锚；statement 不再自算历史分位。
 - 油气按探明储量做有限期 DCF：储量耗尽后转不增长年金/零终值，不再假设 2.5% 永续；未分配 FCFF 不重复加回终值。
-- 所有截断/上限写入 diagnostics.gates 并在报告显示“原始值 → 应用值”；净现金按有符号净债务加回股权价值。
+- 不再使用 growth/利润率/派息率/转化率/ROE 的硬 cap/floor 截断估值；原始值直接进入模型，异常值只做报告警告；净现金按有符号净债务加回股权价值。
 - 事件文件位于 `engine/data/events/`；`600750.SS` 已登记江中饮片/精诚徽药事件。
 - Agent 可把事件候选写成 JSON，再执行
   `python -m xborder events-import 600750.SS candidates.json` 导入并校验。

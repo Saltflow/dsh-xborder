@@ -146,25 +146,25 @@ def _clip(value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
-def _growth_range(points: list[dict[str, Any]], low: float = -0.25, high: float = 0.25) -> tuple[float, float, float]:
+def _growth_range(points: list[dict[str, Any]]) -> tuple[float, float, float]:
     changes = _pct_changes(points)
     if not changes:
         return 0.0, 0.0, 0.0
     return (
-        _clip(_quantile(changes, 0.20), low, high),
-        _clip(median(changes), low, high),
-        _clip(_quantile(changes, 0.80), low, high),
+        _quantile(changes, 0.20),
+        median(changes),
+        _quantile(changes, 0.80),
     )
 
 
-def _level_range(points: list[dict[str, Any]], low: float, high: float) -> tuple[float, float, float]:
+def _level_range(points: list[dict[str, Any]]) -> tuple[float, float, float]:
     values = [float(point["value"]) for point in points]
     if not values:
         return 0.0, 0.0, 0.0
     return (
-        _clip(_quantile(values, 0.20), low, high),
-        _clip(median(values), low, high),
-        _clip(_quantile(values, 0.80), low, high),
+        _quantile(values, 0.20),
+        median(values),
+        _quantile(values, 0.80),
     )
 
 
@@ -173,7 +173,7 @@ def _level_factors(points: list[dict[str, Any]]) -> tuple[float, float, float]:
     latest = float(points[-1]["value"]) if points else 0.0
     if latest <= 0:
         return 1.0, 1.0, 1.0
-    low, base, high = _level_range(points, 0.01, 1e9)
+    low, base, high = _level_range(points)
     return low / latest, base / latest, high / latest
 
 
@@ -194,9 +194,9 @@ def _volume_proxy(history: CompanyHistory, price_points: list[dict[str, Any]]) -
         return 0.0, 0.0, 0.0
     proxy = [revenues[-count + index] - prices[-count + index] for index in range(count)]
     return (
-        _clip(_quantile(proxy, 0.20), -0.10, 0.10),
-        _clip(median(proxy), -0.10, 0.10),
-        _clip(_quantile(proxy, 0.80), -0.10, 0.10),
+        _quantile(proxy, 0.20),
+        median(proxy),
+        _quantile(proxy, 0.80),
     )
 
 
@@ -517,10 +517,10 @@ def _scenario_dict(
         if not cor_points:
             return None
         cor0 = float(cor_points[-1]["value"])
-        cor_low, _, cor_high = _level_range(cor_points, 0.85, 1.15)
+        cor_low, _, cor_high = _level_range(cor_points)
         premium_changes = _revenue_growth(history)
-        premium_low = _clip(_quantile(premium_changes, 0.20), -0.10, 0.15)
-        premium_high = _clip(_quantile(premium_changes, 0.80), -0.10, 0.15)
+        premium_low = _quantile(premium_changes, 0.20)
+        premium_high = _quantile(premium_changes, 0.80)
         implied_yield = _insurance_implied_yield(history, panel)
         base_yield = implied_yield if implied_yield is not None else 0.04
         # The base case is calibrated to the latest reported year (current COR,
@@ -550,15 +550,15 @@ def _scenario_dict(
         provision_points = _points(panel, "provision_ratio")
         if not nim_points:
             return None
-        nim_low, nim_base, nim_high = _level_range(nim_points, 0.005, 0.05)
+        nim_low, nim_base, nim_high = _level_range(nim_points)
         if provision_points:
-            prov_low, prov_base, prov_high = _level_range(provision_points, 0.001, 0.10)
+            prov_low, prov_base, prov_high = _level_range(provision_points)
         else:
             prov_low = prov_base = prov_high = 0.0
         asset_changes = _revenue_growth(history)
-        asset_low = _clip(_quantile(asset_changes, 0.20), -0.05, 0.15)
-        asset_base = _clip(median(asset_changes), -0.05, 0.15)
-        asset_high = _clip(_quantile(asset_changes, 0.80), -0.05, 0.15)
+        asset_low = _quantile(asset_changes, 0.20)
+        asset_base = median(asset_changes)
+        asset_high = _quantile(asset_changes, 0.80)
         return {
             "low": DriverScenario("悲观", {
                 "nim": nim_low,

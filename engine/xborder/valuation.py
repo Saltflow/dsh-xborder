@@ -36,18 +36,6 @@ from .models import (
     ProjectionYear,
     ValuationResult,
 )
-from .policy import (
-    CONVERSION_BOUNDS,
-    FINANCIAL_PAYOUT_BOUNDS,
-    HIGH_CAP,
-    LOW_FLOOR,
-    PAYOUT_BOUNDS,
-    ROE_BOUNDS,
-    SECTOR_GROWTH_CAPS,
-    SECTOR_MARGIN_CAPS,
-    gate_event,
-)
-from .util import clip
 from .util import median as median_or_none
 
 
@@ -75,7 +63,7 @@ def derive_assumptions(
 ) -> Assumptions:
     company = history.company
     shares_change = _share_change(history)
-    buyback = clip(-shares_change, -0.01, 0.03)
+    buyback = -shares_change
     if company.sector in ("energy", "consumer", "generic") and not history.series("revenue"):
         raise ValueError(
             "不适用：非金融模型需要收入数据；当前历史缺少 revenue，"
@@ -88,67 +76,26 @@ def derive_assumptions(
     )
 
     if company.sector in ("energy", "consumer", "generic"):
-        gates = diagnostics.setdefault("gates", [])
-        sector = company.sector if company.sector in SECTOR_GROWTH_CAPS else "generic"
-        growth_spec = SECTOR_GROWTH_CAPS[sector]
-        margin_spec = SECTOR_MARGIN_CAPS[sector]
         raw_growth = history.cagr("revenue") or 0.0
-        growth_cap = float(growth_spec.value)
-
-        def _gate_clip(value: float, low: float, high: float, spec) -> float:
-            applied = clip(value, low, high)
-            if applied != value:
-                gates.append(gate_event(spec, value, applied))
-            return applied
-
-        growth = _gate_clip(
-            float(diagnostics.get("base_growth") or 0.0),
-            float(LOW_FLOOR.value),
-            growth_cap,
-            growth_spec,
-        )
-        low_growth = _gate_clip(
-            float(diagnostics.get("low_growth") or 0.0),
-            float(LOW_FLOOR.value),
-            growth_cap,
-            growth_spec,
-        )
-        high_growth = _gate_clip(
-            float(diagnostics.get("high_growth") or 0.0),
-            growth,
-            float(HIGH_CAP.value),
-            HIGH_CAP,
-        )
-        margin_cap = float(margin_spec.value)
-        margin_raw = float(
+        growth = float(diagnostics.get("base_growth") or 0.0)
+        low_growth = float(diagnostics.get("low_growth") or 0.0)
+        high_growth = float(diagnostics.get("high_growth") or 0.0)
+        margin = float(
             diagnostics.get("normalized_margin")
             or median_or_none(history.series("net_margin"))
             or 0.08
         )
-        margin = _gate_clip(margin_raw, 0.02, margin_cap, margin_spec)
-        conversion_raw = float(
+        conversion = float(
             diagnostics.get("normalized_fcf_conversion")
             or median_or_none(history.series("fcf_conversion"))
             or 0.75
-        )
-        conversion = _gate_clip(
-            conversion_raw,
-            float(CONVERSION_BOUNDS.value[0]),
-            float(CONVERSION_BOUNDS.value[1]),
-            CONVERSION_BOUNDS,
         )
         payout_series = [
             value for value in history.series("payout") if 0.0 <= value <= 1.5
         ]
         # Current capital-return policy matters more than a seven-year median,
         # especially after a deliberate dividend increase.
-        payout_raw = median_or_none(payout_series[-3:]) or 0.45
-        payout = _gate_clip(
-            payout_raw,
-            float(PAYOUT_BOUNDS.value[0]),
-            float(PAYOUT_BOUNDS.value[1]),
-            PAYOUT_BOUNDS,
-        )
+        payout = median_or_none(payout_series[-3:]) or 0.45
         margin_delta = 0.02 if company.sector in ("energy", "consumer") else 0.015
         base = {
             "revenue_growth": growth,
@@ -158,15 +105,15 @@ def derive_assumptions(
         }
         low = {
             "revenue_growth": low_growth,
-            "net_margin": max(0.005, margin - margin_delta),
-            "fcf_conversion": max(0.2, conversion - 0.10),
-            "payout": max(0.10, payout - 0.10),
+            "net_margin": margin - margin_delta,
+            "fcf_conversion": conversion - 0.10,
+            "payout": payout - 0.10,
         }
         high = {
             "revenue_growth": high_growth,
             "net_margin": margin + margin_delta,
             "fcf_conversion": conversion + 0.10,
-            "payout": min(0.95, payout + 0.10),
+            "payout": payout + 0.10,
         }
         rationale = {
             "revenue_growth": (
@@ -204,33 +151,19 @@ def derive_assumptions(
     # (regulatory/rate regimes shift faster than a seven-year median) and the
     # company's actual payout policy.  Do not force a theoretical payout.
     recent_roe = history.series("roe")[-3:]
-    roe_raw = sum(recent_roe) / len(recent_roe) if recent_roe else 0.09
-    gates = diagnostics.setdefault("gates", [])
-    roe = clip(roe_raw, float(ROE_BOUNDS.value[0]), float(ROE_BOUNDS.value[1]))
-    if roe != roe_raw:
-        gates.append(gate_event(ROE_BOUNDS, roe_raw, roe))
+    roe = sum(recent_roe) / len(recent_roe) if recent_roe else 0.09
     payout_series = [
         value for value in history.series("payout") if 0.0 <= value <= 1.5
     ]
-    historical_payout_raw = median_or_none(payout_series[-3:]) or 0.40
-    historical_payout = clip(
-        historical_payout_raw,
-        float(FINANCIAL_PAYOUT_BOUNDS.value[0]),
-        float(FINANCIAL_PAYOUT_BOUNDS.value[1]),
-    )
-    if historical_payout != historical_payout_raw:
-        gates.append(
-            gate_event(FINANCIAL_PAYOUT_BOUNDS, historical_payout_raw, historical_payout)
-        )
-    payout = historical_payout
+    payout = median_or_none(payout_series[-3:]) or 0.40
     base = {"roe": roe, "payout": payout}
     low = {
-        "roe": max(0.02, roe - 0.04),
-        "payout": max(0.10, payout - 0.10),
+        "roe": roe - 0.04,
+        "payout": payout - 0.10,
     }
     high = {
-        "roe": min(0.24, roe + 0.02),
-        "payout": min(0.90, payout + 0.10),
+        "roe": roe + 0.02,
+        "payout": payout + 0.10,
     }
     rationale = {
         "roe": f"最近3年ROE均值 {roe * 100:.1f}%，作为正常化ROE（比7年中位数更贴近当前监管/利率环境）",
@@ -262,15 +195,6 @@ def _safe_shares(history: CompanyHistory) -> float:
     raise ValueError("cannot derive share count")
 
 
-_OVERRIDE_BOUNDS = {
-    "revenue_growth": (-0.30, 0.40),
-    "net_margin": (0.01, 0.60),
-    "fcf_conversion": (0.10, 2.00),
-    "payout": (0.05, 0.95),
-    "buyback": (-0.05, 0.10),
-}
-
-
 def apply_overrides(
     assumptions: Assumptions, overrides: dict[str, float]
 ) -> Assumptions:
@@ -282,19 +206,14 @@ def apply_overrides(
                 f"unknown assumption {key!r}; choose from "
                 f"{sorted(set(assumptions.base) | set(assumptions.fixed))}"
             )
-        low_bound, high_bound = _OVERRIDE_BOUNDS.get(key, (-1e9, 1e9))
-        value = clip(float(value), low_bound, high_bound)
+        value = float(value)
         if key in assumptions.base:
             delta = value - assumptions.base[key]
             assumptions.base[key] = value
             if key in assumptions.low:
-                assumptions.low[key] = clip(
-                    assumptions.low[key] + delta, low_bound, high_bound
-                )
+                assumptions.low[key] = assumptions.low[key] + delta
             if key in assumptions.high:
-                assumptions.high[key] = clip(
-                    assumptions.high[key] + delta, low_bound, high_bound
-                )
+                assumptions.high[key] = assumptions.high[key] + delta
         else:
             assumptions.fixed[key] = value
         assumptions.rationale[key] = (
@@ -514,7 +433,7 @@ def price_for_hurdle(projection: Projection, hurdle: float) -> float:
         pv += terminal / ((1.0 + hurdle) ** len(years))
         equity = pv - projection.net_debt
         shares = years[-1].shares
-        return max(0.0, equity / shares) if shares else 0.0
+        return equity / shares if shares else 0.0
 
     pv = sum(
         (year.dps or 0.0) / ((1.0 + hurdle) ** index)

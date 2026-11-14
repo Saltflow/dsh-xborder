@@ -67,7 +67,7 @@ def test_trend_break_does_not_extrapolate_cagr():
     assert diagnostics["trend_break"] is True
     assert diagnostics["base_growth"] == 0.0
     assert diagnostics["low_growth"] < 0
-    assert diagnostics["high_growth"] <= 0.05
+    assert diagnostics["high_growth"] > 0
     assert "不将历史7年CAGR外推" in diagnostics["rationale"]
 
 
