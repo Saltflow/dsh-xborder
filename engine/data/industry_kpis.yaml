@@ -30,6 +30,31 @@ companies:
           - {period: "2023", value: 77.96, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0402/2024040202011_c.pdf"}
           - {period: "2024", value: 76.75, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0408/2025040800614_c.pdf"}
           - {period: "2025", value: 66.47, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf"}
+      oil_sales_mmbbl:
+        label: 石油液体销量
+        unit: mmbbl
+        points:
+          - {period: "2025", value: 589.2, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf", page: 69}
+      oil_sales_cny_mm:
+        label: 石油液体销售收入
+        unit: CNY mm
+        points:
+          - {period: "2025", value: 279786, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf", page: 69}
+      gas_sales_cny_mm:
+        label: 天然气销售收入
+        unit: CNY mm
+        points:
+          - {period: "2025", value: 55866, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf", page: 69}
+      domestic_oil_production_mmbbl:
+        label: 国内石油液体净产量
+        unit: mmbbl
+        points:
+          - {period: "2025", value: 401.8, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf", page: 9}
+      oil_production_mmbbl:
+        label: 石油液体净产量
+        unit: mmbbl
+        points:
+          - {period: "2025", value: 599.7, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf", page: 9}
       net_production_mmboe:
         label: 油气净产量
         unit: mmboe
@@ -181,11 +206,11 @@ companies:
       - {id: FQ, plant: 福清, capacity_mw: 6300, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
       - {id: SM, plant: 三门, capacity_mw: 2500, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
       - {id: HN, plant: 海南, capacity_mw: 1300, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
-      - {id: ZZ, plant: 漳州, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2025-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
-      - {id: TW78, plant: 田湾7/8, capacity_mw: 2530, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
-      - {id: HN34, plant: 海南3/4, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
-      - {id: SM34, plant: 三门3/4, capacity_mw: 2500, ownership_pct: 100, status: construction, commercial_date: "2027-06", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
-      - {id: XDB, plant: 徐大堡, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2028-06", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: ZZ, reactor_type: HPR1000, plant: 漳州, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2025-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: TW78, reactor_type: VVER1200, plant: 田湾7/8, capacity_mw: 2530, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: HN34, reactor_type: HPR1000, plant: 海南3/4, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: SM34, reactor_type: CAP1000, plant: 三门3/4, capacity_mw: 2500, ownership_pct: 100, status: construction, commercial_date: "2027-06", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: XDB, reactor_type: VVER1200, plant: 徐大堡, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2028-06", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
   "003816.SZ":
     profile: nuclear
     label: 中国广核
@@ -225,8 +250,8 @@ companies:
       - {id: HYH, plant: 红沿河, capacity_mw: 6714, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
       - {id: ND, plant: 宁德, capacity_mw: 4320, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
       - {id: FCG, plant: 防城港, capacity_mw: 4320, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7767}
-      - {id: HZ, plant: 惠州, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7300}
-      - {id: CN, plant: 苍南, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2027-06", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7300}
+      - {id: HZ, reactor_type: HPR1000, plant: 惠州, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7300}
+      - {id: CN, reactor_type: HPR1000, plant: 苍南, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2027-06", tariff_cny_kwh: 0.3803, tariff_basis: company_average, utilization_hours: 7300}
   "000958.SZ":
     profile: nuclear_platform
     label: 电投产融（电投核能）
@@ -295,6 +320,10 @@ companies:
         utilization_year: 2025
         source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
       - id: HY-3
+        reactor_type: CAP1000
+        remaining_capex_cny: 2610500000
+        capex_as_of: "2025-03"
+        cost_source: "海阳3/4合计剩余资本性支出52.21亿元按两台均分；https://disc.static.szse.cn/disc/disk03/finalpage/2025-07-22/744f7fc2-e607-49ed-a43b-0c644ec73ffb.PDF p185（均分及披露后月度支出为估算）"
         project: 山东海阳
         unit: 3号机组
         owner: 山东核电
@@ -308,6 +337,10 @@ companies:
         utilization_year: 2027
         source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
       - id: HY-4
+        reactor_type: CAP1000
+        remaining_capex_cny: 2610500000
+        capex_as_of: "2025-03"
+        cost_source: "海阳3/4合计剩余资本性支出52.21亿元按两台均分；https://disc.static.szse.cn/disc/disk03/finalpage/2025-07-22/744f7fc2-e607-49ed-a43b-0c644ec73ffb.PDF p185（均分及披露后月度支出为估算）"
         project: 山东海阳
         unit: 4号机组
         owner: 山东核电
@@ -320,6 +353,34 @@ companies:
         utilization_hours: 8370
         utilization_year: 2028
         source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
+      - id: HY-5
+        project: 山东海阳
+        unit: 5号机组
+        reactor_type: CAP1000
+        owner: 山东核电
+        ownership_pct: 65
+        capacity_mw: 1250
+        status: construction
+        construction_start: "2026-10"
+        commercial_date: null
+        tariff_cny_kwh: 0.3949
+        tariff_basis: benchmark_assumed
+        utilization_hours: 7000
+        source: "https://wap.sasac.gov.cn/n2588025/n2588124/c36129935/content.html；5号2026-10首罐混凝土；6号间隔10个月、工期56个月及7000小时为同型号研究估计，未核准电价沿用山东基准假设"
+      - id: HY-6
+        project: 山东海阳
+        unit: 6号机组
+        reactor_type: CAP1000
+        owner: 山东核电
+        ownership_pct: 65
+        capacity_mw: 1250
+        status: construction
+        construction_start: "2027-08"
+        commercial_date: null
+        tariff_cny_kwh: 0.3949
+        tariff_basis: benchmark_assumed
+        utilization_hours: 7000
+        source: "https://wap.sasac.gov.cn/n2588025/n2588124/c36129935/content.html；5号2026-10首罐混凝土；6号间隔10个月、工期56个月及7000小时为同型号研究估计，未核准电价沿用山东基准假设"
     transaction:
       closing_date: "2026-01"
       purchase_listing_date: "2026-01-13"
@@ -345,3 +406,34 @@ companies:
       - "这是上市前/交易口径，不是普通 7 年上市公司历史；不要与旧东方能源财报直接拼接。"
       - "评估基准日 2025-06-30；后经 2025-09 增值税返还所得税口径调整为 553.94 亿元。"
       - "海阳 3/4 号机组在评估基准日没有批复电价，0.3949 为山东燃煤标杆假设，不是核准电价。"
+
+# 2026-11-14: disclosure-first nuclear estimates; user authorized analogue estimates.
+nuclear_estimation:
+  policy:
+    loan_rate: 0.0223
+    debt_fraction: 0.8
+    repayment_years: 15
+    existing_remaining_years: 30
+    maintenance_to_depreciation: 0.0652560550532831
+    maintenance_basis: "2026-11-14研究估计：山东核电2030–34更新支出预测均值18505.964万元 / 2030折旧摊销预测283589.99万元；PDF pp83,126。跨项目沿用为代理，可覆盖，不是实际维护预算。"
+    basis: "研究假设：缺披露按同型号估算；维护投资按已披露更新支出预测校准折旧比例、均匀支出/年中借款；在运归并项目剩余经济期30年。可由cashflow_policy覆盖。"
+    source: "https://disc.static.szse.cn/disc/disk03/finalpage/2025-07-22/744f7fc2-e607-49ed-a43b-0c644ec73ffb.PDF pp63,183,185,192：银团2.23%、资本金20%、15年还款、30年经济测算；不是承诺贷款。"
+  technologies:
+    CAP1000:
+      construction_months: 56
+      operating_life_years: 60
+      cost_cny_per_mw: 12644800
+      includes_interest: false
+      source: "海阳二期固定价316.12亿元/2500MW；https://disc.static.szse.cn/disc/disk03/finalpage/2025-07-22/744f7fc2-e607-49ed-a43b-0c644ec73ffb.PDF pp183,192"
+    HPR1000:
+      construction_months: 62
+      operating_life_years: 60
+      cost_cny_per_mw: 16525833.333333334
+      includes_interest: true
+      source: "漳州3/4总投资396.62亿元/约2400MW：https://static.cninfo.com.cn/finalpage/2024-07-12/1220616589.PDF；同型号工期：https://ecp.cgnpc.com.cn/view/staticpags/zgh_zbgg/8a488fc36fae4660017186ac3cc94988.html"
+    VVER1200:
+      construction_months: 65
+      operating_life_years: 60
+      cost_cny_per_mw: 20011462.450592887
+      includes_interest: true
+      source: "田湾7/8总投资506.29亿元/2530MW，65个月：https://static.cninfo.com.cn/finalpage/2024-07-12/1220616589.PDF"

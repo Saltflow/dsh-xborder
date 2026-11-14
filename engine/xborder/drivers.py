@@ -1,29 +1,24 @@
-"""Business-driver earnings model for the five specialised profiles.
+"""Single business projection chain shared by valuation and sensitivity.
 
-This is deliberately separate from the legacy generic/financial projections.
-It does not treat the Tier2 panel as decoration: coal, oil, insurance, bank and
-nuclear forecasts are built from their operating drivers, while generic P/E or
-P/B is only a terminal cross-check.
-
-The first version is intentionally conservative about data quality:
-
-* scenario ranges come from the available 7/10-year history;
-* missing drivers fall back to ``None`` and the caller uses the generic model;
-* proxy volumes/assets are labelled in warnings;
-* 000958 is excluded here because it needs a pre-listing transaction bridge.
+Specialised KPI models, explicit statement/insurance proxies, and nuclear
+lifecycle cash flows have distinct contracts. A failed contract is unavailable,
+never silently replaced with another valuation model.
 """
 
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date
 from statistics import median
 from typing import Any
 
 from .cashflow import (
+    cash_flow_value,
     resolve_cash_flow,
-    should_fallback_to_dps,
+    steady_equity_cash,
     terminal_value_at_horizon,
+    valuation_years,
 )
 from .models import (
     PERPETUAL_GROWTH,
@@ -32,12 +27,14 @@ from .models import (
     Projection,
     ProjectionYear,
 )
+from .nuclear import NuclearCashModel
+from .paths import statement_path
 
 SUPPORTED = {"coal", "oil_gas", "insurance", "bank", "nuclear", "nuclear_platform"}
 PROFILE_DRIVER_LABELS = {
     "coal": "煤炭业务驱动",
     "oil_gas": "油气业务驱动",
-    "insurance": "保险业务驱动",
+    "insurance": "保险集团ROE/分红代理",
     "bank": "银行业务驱动",
     "nuclear": "核电业务驱动（机组投产）",
     "nuclear_platform": "核电平台（机组投产 + 交易桥）",
@@ -59,15 +56,12 @@ CROSS_INVERSE_LEVEL = {"low": "high", "base": "base", "high": "low"}
 CROSS_DIMENSIONS = {
     "coal": (("price_factor", "售价"), ("cost_factor", "成本"), ("volume_growth", "销量")),
     "oil_gas": (("price_factor", "油价"), ("cost_factor", "成本"), ("volume_growth", "产量")),
-    "insurance": (("cor", "COR"), ("premium_growth", "保费增长"), ("investment_yield", "权益投资贡献率")),
+    "insurance": (("roe", "集团ROE"), ("payout", "派息率")),
     "bank": (("nim", "NIM"), ("provision_ratio", "拨贷比"), ("asset_growth", "资产增速")),
     "nuclear": (("utilization_factor", "利用小时"), ("tariff_factor", "电价")),
     "nuclear_platform": (("utilization_factor", "利用小时"), ("tariff_factor", "电价")),
-    "statement": (("revenue_growth", "收入增速"), ("net_margin", "净利率"), ("fcf_conversion", "FCFF转化率")),
+    "statement": (("revenue_growth", "收入增速"), ("net_margin", "净利率"), ("reinvestment_roe", "再投资ROE")),
 }
-# CNOOC reports in CNY while oil prices are USD.  Keep this explicit instead
-# of hiding a currency conversion inside a margin ratio.
-USD_CNY = 7.10
 
 
 def special_levy_per_bbl(price: float) -> float:
@@ -378,6 +372,7 @@ def _nuclear_units(panel: dict[str, Any]) -> list[dict[str, Any]]:
         )
         units.append(
             {
+                **raw,
                 "id": raw.get("id") or raw.get("unit"),
                 "plant": raw.get("plant") or raw.get("project") or "",
                 "unit": raw.get("unit") or raw.get("project") or "",
@@ -400,12 +395,12 @@ def _statement_scenarios(
 ) -> dict[str, DriverScenario] | None:
     """Build statement scenarios only from the derived assumptions.
 
-    Growth, margin, FCFF conversion and payout are produced once by
+    Growth, margin and reinvestment ROE are produced once by
     `growth_diagnostics` + `derive_assumptions`.  This function must not
     re-estimate them from historical quantiles.
     """
 
-    required = ("revenue_growth", "net_margin", "fcf_conversion", "payout")
+    required = ("revenue_growth", "net_margin", "reinvestment_roe")
     values: dict[str, dict[str, float]] = {}
     for scenario in ("low", "base", "high"):
         drivers = assumptions.scenario(scenario)
@@ -423,35 +418,11 @@ def _statement_scenarios(
             {
                 "growth": "诊断低/基准/高",
                 "margin": "诊断低/基准/高",
-                "payout": "诊断低/基准/高",
-                "conversion": "诊断低/基准/高",
+                "reinvestment_roe": "归母ROE再投资代理；未拆分项目回报",
             },
         )
         for scenario, label in (("low", "悲观"), ("base", "基准"), ("high", "乐观"))
     }
-
-
-def _insurance_implied_yield(
-    history: CompanyHistory, panel: dict[str, Any]
-) -> float | None:
-    """Pre-tax investment yield implied by the latest reported net income.
-
-    Calibration is done entirely on a pre-tax basis: the underwriting result is
-    ``premium × (1 - COR)`` in pre-tax terms, so the investment result must be
-    ``net_income / (1 - tax) - underwriting``.  The previous version subtracted
-    a pre-tax underwriting result from an after-tax net income and then applied
-    tax again, which made a flat base case reproduce only 75% of itself.
-    """
-    cor0 = _latest(panel, "combined_ratio")
-    latest = history.latest
-    revenue0 = latest.revenue
-    net_income0 = latest.net_income
-    equity0 = latest.equity or (latest.bvps or 0.0) * (latest.shares or 0.0)
-    if cor0 is None or revenue0 is None or net_income0 is None or equity0 <= 0:
-        return None
-    underwriting_pre_tax = revenue0 * (1.0 - cor0)
-    investment_pre_tax = net_income0 / (1.0 - TAX_RATE) - underwriting_pre_tax
-    return investment_pre_tax / equity0
 
 
 def _scenario_dict(
@@ -489,60 +460,27 @@ def _scenario_dict(
 
     if profile == "oil_gas":
         price_points = _points(panel, "realized_oil_price_usd_bbl")
+        gas_points = _points(panel, "realized_gas_price_usd_mcf")
         cost_points = _points(panel, "lifting_cost_usd_boe")
-        if not price_points or not cost_points:
+        if not price_points or not gas_points or not cost_points:
             return None
-        price_low, price_base, price_high = _level_factors(price_points)
-        cost_low, cost_base, cost_high = _level_factors(cost_points)
-        return {
-            "low": DriverScenario("悲观", {
-                "price_factor": price_low,
-                "cost_factor": cost_high,
-                "volume_growth": 0.0,
-            }, {"price": "7年P20水平", "cost": "7年P80水平", "volume": "2025产量持平"}),
-            "base": DriverScenario("基准", {
-                "price_factor": price_base,
-                "cost_factor": cost_base,
-                "volume_growth": 0.02,
-            }, {"price": "7年中位数水平", "cost": "7年中位数水平", "volume": "2026指引中点约+2%"}),
-            "high": DriverScenario("乐观", {
-                "price_factor": price_high,
-                "cost_factor": cost_low,
-                "volume_growth": 0.03,
-            }, {"price": "7年P80水平", "cost": "7年P20水平", "volume": "2026指引上限约+3%"}),
-        }
+        prices, gases, costs = map(_level_factors, (price_points, gas_points, cost_points))
+        volumes = _growth_range(_points(panel, "net_production_mmboe"))
+        return {key: DriverScenario(label, {
+            "price_factor": prices[i], "gas_price_factor": gases[i],
+            "cost_factor": costs[2-i], "volume_growth": volumes[i],
+            "incremental_tax_rate": TAX_RATE,
+        }, {"price": "历史油价水平", "gas": "历史气价水平", "cost": "历史成本水平",
+            "volume": "历史产量变化的一次性首年情景，此后持平；不是年份指引"})
+            for i, (key, label) in enumerate((("low", "悲观"), ("base", "基准"), ("high", "乐观")))}
 
     if profile == "insurance":
-        cor_points = _points(panel, "combined_ratio")
-        if not cor_points:
-            return None
-        cor0 = float(cor_points[-1]["value"])
-        cor_low, _, cor_high = _level_range(cor_points)
-        premium_changes = _revenue_growth(history)
-        premium_low = _quantile(premium_changes, 0.20)
-        premium_high = _quantile(premium_changes, 0.80)
-        implied_yield = _insurance_implied_yield(history, panel)
-        base_yield = implied_yield if implied_yield is not None else 0.04
-        # The base case is calibrated to the latest reported year (current COR,
-        # flat premium, implied pre-tax investment yield) so its first forecast
-        # year reproduces the base net income instead of moving it by a hidden
-        # tax-rate step.  Low/high keep the historical P20/P80 band.
         return {
-            "low": DriverScenario("悲观", {
-                "cor": cor_high,
-                "premium_growth": premium_low,
-                "investment_yield": base_yield - 0.01,
-            }, {"cor": "7年P80（更差）", "premium": "7年P20", "investment_yield": "权益隐含贡献率-1pp"}),
-            "base": DriverScenario("基准", {
-                "cor": cor0,
-                "premium_growth": 0.0,
-                "investment_yield": base_yield,
-            }, {"cor": "最新实际值（校准基期）", "premium": "基期保费持平", "investment_yield": "基期权益隐含贡献率（税前反解）"}),
-            "high": DriverScenario("乐观", {
-                "cor": cor_low,
-                "premium_growth": premium_high,
-                "investment_yield": base_yield + 0.01,
-            }, {"cor": "7年P20（更好）", "premium": "7年P80", "investment_yield": "权益隐含贡献率+1pp"}),
+            key: DriverScenario(label, {
+                "roe": float(assumptions.scenario(key)["roe"]),
+                "payout": float(assumptions.scenario(key)["payout"]),
+            }, {"roe": "集团归母ROE代理", "payout": "当前股东分配政策"})
+            for key, label in (("low", "悲观"), ("base", "基准"), ("high", "乐观"))
         }
 
     if profile == "bank":
@@ -612,24 +550,28 @@ def _scenario_dict(
 def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]]:
     """Equity DCF value path: PV of remaining cash flows + Gordon terminal.
 
-    At horizon 0 this is the hurdle price; at the final horizon it is the
-    perpetual terminal value (not an exit P/E or P/B).
+    Points cover only the explicit forecast window (seven years by default).
+    The last point is value at year seven, including the discounted cash-flow
+    tail thereafter; it is not value at the end of the asset's lifetime.
     """
-    years = projection.years
+    years = valuation_years(projection)
     count = len(years)
     if count == 0 or rate <= -1:
         return []
-    terminal = terminal_value_at_horizon(projection, rate) or 0.0
+    terminal = terminal_value_at_horizon(projection, rate)
+    if terminal is None:
+        return []
+    flows = [cash_flow_value(projection, year) for year in years]
+    if any(flow is None for flow in flows):
+        return []
+    if projection.cash_flow_basis == "fcff" and (not years[-1].shares or years[-1].shares <= 0):
+        return []
     start_year = years[0].year - 1
     points: list[dict[str, float | int]] = []
-    for horizon in range(0, count + 1):
+    for horizon in range(0, len(projection.years) + 1):
         present = 0.0
         for index in range(horizon, count):
-            cash = (
-                years[index].fcf
-                if projection.cash_flow_basis == "fcff"
-                else years[index].dps
-            )
+            cash = flows[index]
             present += (cash or 0.0) / ((1.0 + rate) ** (index + 1 - horizon))
         present += terminal / ((1.0 + rate) ** (count - horizon))
         if projection.cash_flow_basis == "fcff":
@@ -698,10 +640,10 @@ def _cross_specs(
             f"{text}{_parameter_level_label(key, choice)}"
             for (key, text), choice in zip(dimensions, combo)
         )
-        drivers = {
+        drivers = {**scenarios["base"].drivers, **{
             key: levels[key][choice]
             for (key, _), choice in zip(dimensions, combo)
-        }
+        }}
         calibration = {
             text: f"交叉：{_parameter_level_label(key, choice)}"
             for (key, text), choice in zip(dimensions, combo)
@@ -720,6 +662,8 @@ def _nuclear_unit_months(unit: dict[str, Any], year: int) -> int:
       commissioned (the old 12-month default silently created output);
     * invalid month keys such as ``2026-00`` never produce 13 months.
     """
+    if unit.get("retirement_year") is not None and year >= unit["retirement_year"]:
+        return 0
     status = str(unit.get("status") or "operating").strip().lower()
     parsed = _split_ym(unit.get("commercial_date"))
     if parsed is None:
@@ -909,12 +853,11 @@ def _project(
     assumptions: Assumptions,
     forecast_years: int,
     panel: dict[str, Any],
-    fallback_hurdle: float | None = None,
 ) -> Projection:
     latest = history.latest
     revenue0 = latest.revenue
     net_income0 = latest.net_income
-    if revenue0 is None or net_income0 is None:
+    if (revenue0 is None and profile != "insurance") or net_income0 is None:
         raise ValueError("driver model needs revenue and net income")
     equity0 = latest.equity or (latest.bvps or 0.0) * (latest.shares or 0.0)
     shares = history.current_shares or latest.shares or 0.0
@@ -933,6 +876,7 @@ def _project(
     reserve_end_mmboe: float | None = None
     reserve_tail_years = 0.0
     reserve_tail_cash_flow = 0.0
+    nuclear_cash = None
 
     # The branches are kept explicit for auditability.
     if profile == "coal":
@@ -944,16 +888,8 @@ def _project(
         if base_spread <= 0:
             raise ValueError("coal model needs positive price-cost spread")
         for index in range(1, forecast_years + 1):
-            price = (
-                price0
-                * driver_values["price_factor"]
-                * (1.02 ** max(0, index - 1))
-            )
-            cost = (
-                cost0
-                * driver_values["cost_factor"]
-                * (1.02 ** max(0, index - 1))
-            )
+            price = price0 * driver_values["price_factor"]
+            cost = cost0 * driver_values["cost_factor"]
             revenue = (
                 revenue0
                 * (1.0 + driver_values["volume_growth"]) ** index
@@ -985,7 +921,7 @@ def _project(
                 )
             )
             equity += net_income * (1.0 - payout)
-        warnings.append("煤炭收入含电力/铁路等分部；销量用收入增长代理，毛利弹性按价差比缩放。")
+        warnings.append("煤炭收入含电力/铁路等分部；销量用收入增长代理，毛利弹性按价差比缩放。价/成本情景水平保持不变，未额外假定每年通胀。")
 
     elif profile == "oil_gas":
         price0 = _latest(panel, "realized_oil_price_usd_bbl") or 0.0
@@ -1001,39 +937,51 @@ def _project(
         terminal_mode = "exhaustible"
         reserve_start_mmboe = float(reserves0)
         reserve_life_years = float(reserves0) / production0
+        if driver_values["volume_growth"] < -1:
+            raise ValueError("产量变化不能低于-100%")
         remaining_reserves = float(reserves0)
         last_production = 0.0
+        required = ("oil_sales_mmbbl", "oil_sales_cny_mm", "gas_sales_cny_mm",
+                    "domestic_oil_production_mmbbl", "oil_production_mmbbl")
+        disclosed = {key: _latest(panel, key) for key in required}
+        if any(value is None or value <= 0 for value in disclosed.values()):
+            raise ValueError("油气分拆缺少同年披露字段：" + ", ".join(required))
+        periods = {str(_points(panel, key)[-1].get("period")).removeprefix("FY")
+                   for key in (*required, "net_production_mmboe", "realized_oil_price_usd_bbl",
+                               "realized_gas_price_usd_mcf", "lifting_cost_usd_boe", "proved_reserves_mmboe")}
+        if periods != {str(latest.year)}:
+            raise ValueError("油气经营字段与财务基期不同年，不能混合校准")
+        oil_sales = disclosed["oil_sales_mmbbl"]
+        oil_revenue, gas_revenue = disclosed["oil_sales_cny_mm"], disclosed["gas_sales_cny_mm"]
+        fx = oil_revenue / (oil_sales * price0)
+        domestic_share = disclosed["domestic_oil_production_mmbbl"] / disclosed["oil_production_mmbbl"]
+        if domestic_share > 1:
+            raise ValueError("国内石油产量大于总石油产量")
+        tax_rate = driver_values["incremental_tax_rate"]
+        if not 0 <= tax_rate <= 1:
+            raise ValueError("增量所得税率须在0–100%内")
         base_levy = special_levy_per_bbl(price0)
-        base_gross_cny_mm = (
-            production0 * (price0 - cost0 - base_levy) * USD_CNY
-        )
-        other_income_cny_mm = net_income0 / 1e6 - base_gross_cny_mm * (1.0 - TAX_RATE)
         bridge_year = None
         for index in range(1, forecast_years + 1):
-            price = (
-                price0
-                * driver_values["price_factor"]
-                * (1.02 ** max(0, index - 1))
-            )
-            cost = (
-                cost0
-                * driver_values["cost_factor"]
-                * (1.02 ** max(0, index - 1))
-            )
+            price = price0 * driver_values["price_factor"]
+            cost = cost0 * driver_values["cost_factor"]
             desired_production = (
-                production0 * (1.0 + driver_values["volume_growth"]) ** index
+                production0 * (1.0 + driver_values["volume_growth"])
             )
             production = min(desired_production, max(0.0, remaining_reserves))
             remaining_reserves -= production
             last_production = production
             levy = special_levy_per_bbl(price)
-            gross_profit_usd_mm = production * (price - cost - levy)
-            gross_profit_cny_mm = gross_profit_usd_mm * USD_CNY
-            net_income_cny_mm = (
-                gross_profit_cny_mm * (1.0 - TAX_RATE) + other_income_cny_mm
+            scale = production / production0
+            oil_delta = oil_revenue * (driver_values["price_factor"] - 1)
+            gas_delta = gas_revenue * (driver_values["gas_price_factor"] - 1)
+            cost_delta = production0 * (cost - cost0) * fx
+            levy_delta = (levy - base_levy) * oil_sales * domestic_share * fx
+            net_income_cny_mm = scale * (
+                net_income0 / 1e6 + (oil_delta + gas_delta - cost_delta - levy_delta) * (1-tax_rate)
             )
             net_income = net_income_cny_mm * 1e6
-            revenue = production * price * USD_CNY * 1e6
+            revenue = scale * (revenue0 + (oil_delta + gas_delta) * 1e6)
             if bridge_year is None:
                 bridge_year = {
                     "year": latest.year + index,
@@ -1041,9 +989,12 @@ def _project(
                     "lifting_cost_usd_boe": cost,
                     "production_mmboe": production,
                     "special_levy_per_bbl": levy,
-                    "gross_profit_usd_mm": gross_profit_usd_mm,
-                    "gross_profit_cny_mm": gross_profit_cny_mm,
-                    "usd_cny": USD_CNY,
+                    "oil_sales_mmbbl": oil_sales * scale,
+                    "oil_revenue_cny_mm": oil_revenue * driver_values["price_factor"] * scale,
+                    "gas_revenue_cny_mm": gas_revenue * driver_values["gas_price_factor"] * scale,
+                    "domestic_oil_share": domestic_share,
+                    "usd_cny": fx,
+                    "fx_period": latest.year,
                     "net_income_cny_mm": net_income_cny_mm,
                     "payout": payout,
                     "fcff_cny_mm": net_income_cny_mm * fcf_conversion,
@@ -1069,68 +1020,42 @@ def _project(
             reserve_tail_years = remaining_reserves / last_production
             reserve_tail_cash_flow = float(rows[-1].fcf or 0.0)
         warnings.append(
-            "油气链：产量来自年报净产量；探明储量来自 2025 年报，"
-            f"R/P≈{reserve_start_mmboe / production0:.1f} 年；"
-            "储量耗尽后终值为剩余储量年金（不增长），不再使用永续增长；"
-            "油价/成本为 7 年水平；特别收益金按 65 美元起征、"
-            "5 级超额累进（含速算扣除数）计算；"
-            f"USD/CNY 使用 {USD_CNY:.2f}，需手工复核。"
+            "存量储量消耗代理：油/气销售收入分别受对应价格影响，产量只在首年变动，之后持平；"
+            "不是全公司持续经营价值（未预测勘探新增储量，现金转换仍含历史勘探支出）。"
+            "特别收益金仅增量计入，国内适用比例以国内/总石油产量代理；未建海外税制模型。"
+            f"USD/CNY={fx:.4f}为{latest.year}油销收入/销量/实现油价的隐含结算汇率，非当前汇率；"
+            f"增量税率采用可覆盖研究假设{tax_rate:.0%}；成本含折旧等，现金仍为历史转换代理。"
         )
 
     elif profile == "insurance":
-        cor0 = _latest(panel, "combined_ratio")
-        if cor0 is None:
-            raise ValueError("insurance model needs COR")
-        premium0 = revenue0
-        implied_yield = _insurance_implied_yield(history, panel)
+        payout = driver_values["payout"]
+        roe = driver_values["roe"]
+        if payout < 0:
+            raise ValueError("派息率不能为负；资本追加须单独建模")
+        path = []
         for index in range(1, forecast_years + 1):
-            premium = premium0 * (1.0 + driver_values["premium_growth"]) ** index
-            cor = driver_values["cor"]
-            underwriting = premium * (1.0 - cor)
-            # Both legs are pre-tax, and the scenario yield is used as entered:
-            # the old max(implied, driver) made downside yield scenarios inert.
-            investment = equity * driver_values["investment_yield"]
-            net_income = (underwriting + investment) * (1.0 - TAX_RATE)
-            if not bridge:
-                bridge = {
-                    "year": latest.year + index,
-                    "premium_cny_mm": premium / 1e6,
-                    "combined_ratio": cor,
-                    "underwriting_profit_cny_mm": underwriting / 1e6,
-                    "investment_income_cny_mm": investment / 1e6,
-                    "investment_rate_on_equity": driver_values["investment_yield"],
-                    "investment_base": "equity",
-                    "net_income_cny_mm": net_income / 1e6,
-                    "payout": payout,
-                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
-                }
-            rows.append(
-                ProjectionYear(
-                    year=latest.year + index,
-                    revenue=premium,
-                    net_income=net_income,
-                    eps=net_income / shares,
-                    dps=max(0.0, net_income * payout / shares),
-                    bvps=(equity + net_income * (1.0 - payout)) / shares,
-                    fcf=net_income * fcf_conversion,
-                    shares=shares,
-                    equity=equity + net_income * (1.0 - payout),
-                )
-            )
-            equity += net_income * (1.0 - payout)
-        implied_text = (
-            f"基期税前反解的权益隐含投资贡献率 {implied_yield:.2%}；"
-            if implied_yield is not None
-            else ""
-        )
+            if equity <= 0:
+                raise ValueError("保险集团资本耗尽，缺少增资方案，不能继续外推盈利")
+            opening = equity
+            net_income = opening * roe
+            dividend = max(net_income, 0.0) * payout
+            equity += net_income - dividend
+            rows.append(ProjectionYear(
+                year=latest.year + index, revenue=None, net_income=net_income,
+                eps=net_income / shares, dps=dividend / shares,
+                bvps=equity / shares, fcf=None, shares=shares, equity=equity,
+            ))
+            path.append(dict(year=latest.year + index, opening_equity=opening,
+                             net_income=net_income, dividends=dividend,
+                             closing_equity=equity, roe=roe, payout=payout))
+        bridge = dict(roe=roe, payout=payout, annual_path=path,
+                      net_income_cny_mm=rows[0].net_income / 1e6)
+        terminal_mode = "equity_reinvestment"
+        driver_values = {**driver_values, "reinvestment_roe": roe}
         warnings.append(
-            "保险链为简化代理：收入以“保费”为代理（历史总营收，未拆分承保/投资）；"
-            "投资收益=期初股东权益×权益隐含投资贡献率（分母是股东权益，不是投资资产，"
-            "不可直接填入公司披露的投资资产收益率）；不再与隐含值取高，可表达下行情景；"
-            "承保与投资均为税前口径，合计后统一乘(1-25%)所得税；"
-            + implied_text
-            + "默认参数下首年还原基期净利润只能说明校准公式闭合，"
-            "不能证明承保/投资拆分正确；投资资产未逐项建模。"
+            "保险集团ROE/分红代理：归母利润=期初归母权益×ROE，留存利润进入次年权益；"
+            "未逐项建立投资资产/偿付能力模型，不把子公司财险COR用于集团。"
+            "终值分配能力=利润×(1−g/ROE)，不在派息后无成本永续增长。"
         )
 
     elif profile == "bank":
@@ -1207,6 +1132,16 @@ def _project(
         units = _nuclear_units(panel)
         if not units:
             raise ValueError("nuclear model needs unit-level capacity/tariff")
+        def gross_revenue(unit, year, utilization, tariff):
+            # CFO/debt are consolidated. Ownership is applied once to cash at
+            # the financing bridge, not once per plant and a second time there.
+            return _nuclear_unit_revenue({**unit, "ownership_pct": 100 if unit.get("ownership_pct", 100) > 0 else 0}, year, utilization, tariff)
+        financing_panel = deepcopy(panel)
+        policy = financing_panel.setdefault("tier2", {}).setdefault("cashflow_policy", {})
+        policy.update({k: driver_values[k] for k in ("loan_rate", "debt_fraction", "available_cash_fin") if k in driver_values})
+        nuclear_cash = NuclearCashModel(history, units, financing_panel, gross_revenue)
+        issued_shares = 0.0
+        units = nuclear_cash.units
         transaction = (panel.get("tier2") or {}).get("transaction") or {}
         commitments = transaction.get("commitments_cny_bn") or {}
         target_margin = net_income0 / revenue0 if revenue0 else 0.0
@@ -1233,7 +1168,7 @@ def _project(
                 )
         for unit in units:
             warnings.extend(_nuclear_unit_notes(unit, latest.year + 1))
-        for index in range(1, forecast_years + 1):
+        for index in range(1, nuclear_cash.end_year - latest.year + 1):
             year = latest.year + index
             utilization_factor = driver_values["utilization_factor"]
             tariff_factor = driver_values["tariff_factor"]
@@ -1254,6 +1189,9 @@ def _project(
             # follows each issuance's own listing date (see share_schedule).
             revenue = full_revenue * consolidation
             net_income = full_revenue * target_margin * consolidation
+            maintenance_revenue = sum(gross_revenue(u, year, 1.0, 1.0) for u in units) * consolidation
+            cash_revenue = sum(gross_revenue(u, year, utilization_factor, tariff_factor) for u in units) * consolidation
+            equity_cash = nuclear_cash.year(year, cash_revenue, maintenance_revenue, consolidation, utilization_factor, issue_price=driver_values.get("issue_price_fin", history.current_price_fin))
             generation_twh = full_generation_twh * consolidation
             if share_schedule is not None:
                 period_shares = _shares_for_year(
@@ -1263,6 +1201,20 @@ def _project(
                 )
             else:
                 period_shares = shares
+            # EPS uses date-weighted disclosed tranches; year-end cash belongs
+            # to all shares outstanding at distribution. Assumed gap issuance
+            # is booked at year start (annual convention disclosed in report).
+            end_shares = shares
+            if share_schedule is not None:
+                end_shares = share_schedule["pre_shares"]
+                for start, count in share_schedule["segments"]:
+                    if start <= date(year, 12, 31):
+                        end_shares = count
+            issued_shares += nuclear_cash.rows[-1]["new_shares"]
+            period_shares += issued_shares
+            end_shares += issued_shares
+            nuclear_cash.rows[-1]["closing_shares"] = end_shares
+            nuclear_cash.rows[-1]["eps_weighted_shares"] = period_shares
             if not bridge:
                 bridge = {
                     "year": year,
@@ -1272,7 +1224,7 @@ def _project(
                     "net_margin": target_margin,
                     "net_income_cny_mm": net_income / 1e6,
                     "payout": payout,
-                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
+                    "equity_cash_cny_mm": equity_cash / 1e6,
                 }
                 if profile == "nuclear_platform":
                     bridge.update(
@@ -1295,22 +1247,25 @@ def _project(
                             "period_shares_bn": period_shares / 1e9,
                         }
                     )
+            cash_row = nuclear_cash.rows[-1]
+            cash_row["opening_equity"] = equity
+            equity += net_income - equity_cash + cash_row["equity_raised"] + cash_row["placement_cash"]
+            cash_row["closing_equity"] = equity
             rows.append(
                 ProjectionYear(
                     year=year,
                     revenue=revenue,
                     net_income=net_income,
                     eps=net_income / period_shares,
-                    dps=max(0.0, net_income * payout / period_shares),
-                    bvps=(equity + net_income * (1.0 - payout)) / period_shares,
-                    fcf=net_income * fcf_conversion,
-                    shares=period_shares,
-                    equity=equity + net_income * (1.0 - payout),
+                    dps=equity_cash / end_shares,
+                    bvps=equity / end_shares,
+                    fcf=equity_cash,
+                    shares=end_shares,
+                    equity=equity,
                 )
             )
-            equity += net_income * (1.0 - payout)
         warnings.append(
-            "核电机组按项目表逐台累计；利用小时/电价为公司级或机组级披露，"
+            "核电按现有项目表累计（归并项目不是逐台审计）；利用小时/电价为公司级或机组级披露，"
             "成本、折旧、利息尚未逐台拆分，净利率为校准代理。"
         )
         if profile == "nuclear_platform":
@@ -1327,50 +1282,31 @@ def _project(
                     f"差额 {7500 - covered:.0f} MW 未进入当前机组模型。"
                 )
 
+        bridge["cash_flow_schedule"] = nuclear_cash.rows
+        bridge["cashflow_policy"] = nuclear_cash.policy
+        bridge["construction_inputs"] = nuclear_cash.disclosures
+        bridge["valuation_end_year"] = nuclear_cash.end_year
+        warnings.extend(nuclear_cash.notes)
+        warnings.append("融资缺口按情景发行价增发，不要求原股东补资；假设缺口当年年初融资，年末现金按期末股数分配。EPS仍按披露交易日期加权。")
     elif profile == "statement":
-        net_margin0 = net_income0 / revenue0
-        if net_margin0 <= 0:
-            raise ValueError("statement driver needs positive net margin")
-        payout = float(driver_values.get("payout", payout))
-        fcf_conversion = float(
-            driver_values.get("fcf_conversion", fcf_conversion)
+        rows, bridge, path_warnings = statement_path(
+            history, driver_values, assumptions, forecast_years, shares
         )
-        for index in range(1, forecast_years + 1):
-            revenue = revenue0 * (1.0 + driver_values["revenue_growth"]) ** index
-            net_margin = driver_values["net_margin"]
-            net_income = revenue * net_margin
-            if not bridge:
-                bridge = {
-                    "year": latest.year + index,
-                    "revenue_cny_mm": revenue / 1e6,
-                    "revenue_growth": driver_values["revenue_growth"],
-                    "net_margin": net_margin,
-                    "net_income_cny_mm": net_income / 1e6,
-                    "payout": payout,
-                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
-                }
-            rows.append(
-                ProjectionYear(
-                    year=latest.year + index,
-                    revenue=revenue,
-                    net_income=net_income,
-                    eps=net_income / shares,
-                    dps=max(0.0, net_income * payout / shares),
-                    bvps=(equity + net_income * (1.0 - payout)) / shares,
-                    fcf=net_income * fcf_conversion,
-                    shares=shares,
-                    equity=equity + net_income * (1.0 - payout),
-                )
-            )
-            equity += net_income * (1.0 - payout)
-        warnings.append(
-            "该行业暂无完整的 7 年业务 KPI；使用收入增速、净利率、派息率的"
-            "财务驱动代理，不等同于量价/产能模型。"
-        )
+        warnings.extend(path_warnings)
+        terminal_mode = "equity_reinvestment"
 
 
     if not rows:
         raise ValueError("driver model produced no rows")
+    if terminal_mode == "equity_reinvestment":
+        g = float(assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH))
+        roe = driver_values["reinvestment_roe"]
+        bridge["steady_retention"] = g / roe if roe > 0 else None
+        bridge["steady_cash_per_share"] = steady_equity_cash(
+            rows[-1], roe, g, financial=profile == "insurance"
+        )
+        warnings.append(f"终值研究假设g={g:.2%}、再投资ROE={roe:.2%}；稳态留存g/ROE，"
+                        "剩余盈利全部可分配；稳态不再新增融资，要求盈利非负且g≤ROE，等号允许零终值。并非公司分红指引；未建偿付能力模型。")
     if bridge:
         bridge = {
             key: value
@@ -1384,36 +1320,34 @@ def _project(
                 ),
             }
         )
-    cash_flow_basis, net_debt, basis_warnings = resolve_cash_flow(history, profile)
-    warnings.extend(basis_warnings)
-    if profile in ("nuclear", "nuclear_platform") and cash_flow_basis == "fcff":
-        warnings.append(
-            "核电项目资本开支使报告 FCFF 常为负；模型使用正常化 FCF 转化率，"
-            "若扣净债务后股权价值为负则改用 DPS 永续，机组投产节奏仍需人工复核"
+    if profile in ("statement", "nuclear", "nuclear_platform"):
+        funding_rows = bridge.get("annual_path") or bridge.get("cash_flow_schedule")
+        bridge["funding_summary"] = dict(
+            issue_price_fin=driver_values.get("issue_price_fin", history.current_price_fin),
+            equity_raised=sum(r["equity_raised"] for r in funding_rows),
+            new_shares=sum(r["new_shares"] for r in funding_rows),
+            closing_shares=rows[-1].shares,
+            end_year=rows[-1].year,
         )
-    if cash_flow_basis == "fcff":
-        growth = float(assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH))
-        if should_fallback_to_dps(
-            cash_flows=[row.fcf or 0.0 for row in rows],
-            growth=growth,
-            net_debt=net_debt,
-            hurdle=(
-                fallback_hurdle
-                if fallback_hurdle is not None
-                else float(assumptions.fixed.get("buy_hurdle", 0.07))
-            ),
-        ):
-            cash_flow_basis = "dps"
-            net_debt = 0.0
-            warnings.append(
-                "FCFF 扣净债务后的股权价值为负（常见于核电项目资本开支/净债务异常），"
-                "改用 DPS 永续；需人工复核项目资本开支与净债务口径"
-            )
+        warnings.append(f"融资假设发行价={bridge['funding_summary']['issue_price_fin']:g}财报币/股（默认调用时所选证券现价，可覆盖；非估值反推价）。不同A/H报价作融资价时可能产生不同摊薄，应使用相同发行价比较业务价值。")
+    if nuclear_cash is not None:
+        bridge.pop("perpetual_growth", None)
+        cash_flow_basis, net_debt, terminal_mode = "fcfe", 0.0, "nuclear_lifecycle"
+    elif profile == "statement":
+        cash_flow_basis, net_debt = "fcfe", 0.0
+    else:
+        cash_flow_basis, net_debt, basis_warnings = resolve_cash_flow(history, profile)
+        warnings.extend(basis_warnings)
+    if terminal_mode == "exhaustible" and cash_flow_basis == "dps":
+        # Tail and explicit flows must both be per-share dividends.
+        reserve_tail_cash_flow = rows[-1].dps if reserve_tail_years > 0 else 0.0
     return Projection(
         scenario=scenario,
         label=driver.label,
-        years=rows,
-        assumptions={**driver_values, "payout": payout, "fcf_conversion": fcf_conversion},
+        years=rows[:forecast_years],
+        cash_flow_tail=rows[forecast_years:],
+        assumptions=({**driver_values} if nuclear_cash is not None or profile in ("statement", "insurance") else
+                     {**driver_values, "payout": payout, "fcf_conversion": fcf_conversion}),
         bridge=bridge,
         warnings=warnings,
         perpetual_growth=float(
@@ -1466,16 +1400,24 @@ def build_driver_model(
     assumptions: Assumptions,
     forecast_years: int,
     overrides: dict[str, float] | None = None,
-    fallback_hurdle: float | None = None,
 ) -> dict[str, Any] | None:
     requested_profile = panel["profile"]
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
-    scenarios = _scenario_dict(profile, panel, history, assumptions)
-    if not scenarios:
-        return None
-    scenarios, applied_overrides = _apply_overrides(scenarios, overrides)
     projections: dict[str, Projection] = {}
     try:
+        scenarios = _scenario_dict(profile, panel, history, assumptions)
+        if not scenarios:
+            return None
+        if profile in ("statement", "nuclear", "nuclear_platform"):
+            for item in scenarios.values():
+                item.drivers["issue_price_fin"] = history.current_price_fin
+                item.drivers["available_cash_fin"] = history.latest.cash
+                if profile != "statement":
+                    from .nuclear import references
+                    policy = {**references()["policy"], **(panel.get("tier2", {}).get("cashflow_policy") or {})}
+                    item.drivers.update(loan_rate=policy["loan_rate"], debt_fraction=policy["debt_fraction"])
+                item.assumptions["funding"] = "2026-11-14研究假设：可用现金后缺口增发，发行价默认现价；可按情景覆盖"
+        scenarios, applied_overrides = _apply_overrides(scenarios, overrides)
         for scenario, driver in scenarios.items():
             projections[scenario] = _project(
                 history,
@@ -1485,9 +1427,8 @@ def build_driver_model(
                 assumptions,
                 forecast_years,
                 panel,
-                fallback_hurdle,
             )
-    except (ValueError, KeyError, ZeroDivisionError) as error:
+    except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
         return {
             "profile": profile,
             "profile_label": PROFILE_DRIVER_LABELS.get(profile, profile),
@@ -1508,9 +1449,8 @@ def build_driver_model(
                 assumptions,
                 forecast_years,
                 panel,
-                fallback_hurdle,
             )
-        except (ValueError, KeyError, ZeroDivisionError) as error:
+        except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
             # A failed auxiliary cross scenario must not take the whole report
             # down; only that scenario is dropped and reported.
             cross_skipped.append(f"交叉情景「{label}」计算失败，已跳过：{error}")

@@ -1,0 +1,15 @@
+company: 五粮液
+company_key: 000858.SZ
+events:
+  - event_id: 000858-2025-revenue-recognition
+    type: accounting_change
+    close_date: 2025-12-31
+    target: 收入确认口径调整
+    source_url: https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-04-30/aa3ca6db-ee29-4669-94de-0d149347ac51.PDF
+    source_page: 2025年度报告摘要第3页，分季度数据差异说明
+    confidence: high
+    status: reviewed
+    notes: >-
+      披露事实：2025年收入405.29亿元，同比-54.55%；摘要称调整部分业务收入确认相关核算。
+      模型判断：停用旧历史增速及利润率正常化，使用成对TTM/当期数据。
+      不代表全部跌幅来自会计调整；accounting_change为内部事件类别，不认定会计政策变更。2026-11-14核对。

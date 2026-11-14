@@ -58,7 +58,7 @@ def _window(history: CompanyHistory) -> str:
 
 
 def _relative_to_buy(current: float, buy: float) -> str:
-    if not current or not buy:
+    if current is None or current <= 0 or buy is None or buy <= 0:
         return "—"
     if current > buy:
         return f"需下跌 {(1.0 - buy / current) * 100:.1f}%"
@@ -66,7 +66,10 @@ def _relative_to_buy(current: float, buy: float) -> str:
 
 
 def _current_irr(result: ValuationResult) -> str:
-    return _pct(result.current_irr) if result.current_irr is not None else "—"
+    rate = result.implied_discount_rate
+    if rate is None:
+        rate = result.current_irr
+    return _pct(rate) if rate is not None else "—"
 
 
 # Same-chain growth driver used to invert the price-implied growth rate.  Kept
@@ -76,7 +79,7 @@ _DRIVER_GROWTH_KEYS = {
     "coal": "volume_growth",
     "oil_gas": "volume_growth",
     "bank": "asset_growth",
-    "insurance": "premium_growth",
+    "insurance": "roe",
 }
 
 _DRIVER_GROWTH_LABELS = {
@@ -84,7 +87,7 @@ _DRIVER_GROWTH_LABELS = {
     "coal": "销量增速",
     "oil_gas": "产量增速",
     "bank": "资产增速",
-    "insurance": "保费增速",
+    "insurance": "集团ROE",
 }
 
 
@@ -660,16 +663,20 @@ def _growth_quality_text(bundle: ReportBundle) -> str:
             + str(diagnostics.get("reason") or "数据不足，收入增长诊断不适用")
             + "。报告不会把缺失值填成 0 或伪造增长。"
         )
+    if diagnostics.get("history_comparable") is False:
+        return ("**增长口径判断**：历史口径不可比，停用旧CAGR/利润率正常化；"
+                "近期增速与零增长组成情景，首年用成对TTM/年度数据。"
+                "这不等于全部历史跌幅由会计调整造成。")
     if diagnostics.get("trend_break"):
         reasons = "；".join(diagnostics.get("trend_break_reasons") or [])
         return (
             "**增长质量警告**："
-            f"{reasons}。因此基准收入增长取 **{_pct(diagnostics.get('base_growth'))}**，"
-            "而不是把历史 7 年 CAGR 直接外推；乐观情景也只给明确催化，不默认均值回归。"
+            f"{reasons}。过渡后的基准收入增长取 **{_pct(diagnostics.get('base_growth'))}**，"
+            "基准取近期与长期去极值各50%，低/高包含长期锚；近期下滑进入路径，不把最差单年重复七年。"
         )
     return (
         "**增长质量判断**：未触发趋势断裂；基准增长是近期趋势与长期去极值的混合，"
-        f"并限制在近期增速附近（基准 {_pct(diagnostics.get('base_growth'))}）。"
+        f"各占50%，低/高包含长期锚（基准 {_pct(diagnostics.get('base_growth'))}）。"
     )
 
 
@@ -773,7 +780,7 @@ def _projection_table(bundle: ReportBundle) -> str:
             rows,
         )
     return md_table(
-        ["财年", "收入", "净利润", "EPS", "DPS", "FCF", "BVPS"],
+        ["财年", "收入", "净利润", "EPS", "可分配现金/股" if projection.terminal_mode == "nuclear_lifecycle" else "DPS", "归母现金" if projection.terminal_mode == "nuclear_lifecycle" else "FCF", "BVPS"],
         rows,
     )
 
@@ -796,7 +803,7 @@ def _hurdle_table(bundle: ReportBundle) -> str:
             ]
         )
     return md_table(
-        ["情景", "5% hurdle", "7% hurdle", "9% hurdle", "当前价IRR", "当前价 vs 7%买入价"],
+        ["情景", "5% hurdle", "7% hurdle", "9% hurdle", "当前价隐含折现率", "当前价 vs 7%买入价"],
         rows,
     )
 
@@ -806,20 +813,40 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
     projection = base.projection
     growth = projection.perpetual_growth
     final = projection.years[-1] if projection.years else None
+    if projection.terminal_mode == "nuclear_lifecycle":
+        schedule = projection.bridge["cash_flow_schedule"]
+        table = md_table(["项目", "数值"], [
+            ["模型", "核电投产表→经营现金→维护/建设支出→付息还本→股东现金"],
+            ["显式现金流", f"{schedule[0]['year']}–{schedule[-1]['year']}"],
+            ["寿命末终值", "0；七年后继续逐年折现，不接永续或PE"],
+            ["融资口径", "借款和还款逐年计入，不重复扣净债务；缺口为负股东现金"],
+        ])
+        return table, "公司级现金成本/维护投资与同型号建设估算仍是研究假设，参见逐年现金流桥；不是逐台审计。"
+    if projection.terminal_mode == "equity_reinvestment":
+        table = md_table(["项目", "数值"], [
+            ["模型", "归母盈利/再投资现金代理" if projection.cash_flow_basis == "fcfe" else "保险集团ROE/分红代理"],
+            ["长期增长g", _pct(growth)],
+            ["再投资ROE", _pct(projection.assumptions.get("reinvestment_roe"))],
+            ["稳态留存g/ROE", _pct(projection.bridge.get("steady_retention"))],
+            ["稳态每股可分配现金", _price(projection.bridge.get("steady_cash_per_share"), bundle.target.company.financial_currency)],
+            ["7%期末终值/股", _price(terminal_value_at_horizon(projection, .07), bundle.target.company.financial_currency)],
+        ])
+        return table, "稳态剩余盈利全部可分配是估值假设，非公司分红指引；不额外加回现金或重复扣债。"
     if projection.terminal_mode == "exhaustible":
         tail_value = terminal_value_at_horizon(projection, 0.07) or 0.0
+        tail_format = _price if projection.cash_flow_basis == "dps" else _money
         table = md_table(
             ["项目", "数值", "含义"],
             [
-                ["现金流口径", "FCFF", "企业自由现金流；扣净债务后为股权价值"],
+                ["现金流口径", "FCFF 代理" if projection.cash_flow_basis == "fcff" else "DPS", "尾期与显式期使用相同单位：公司总现金流或每股股息"],
                 ["终值口径", "有限储量", "储量耗尽后不再永续增长"],
                 ["探明储量", f"{projection.reserve_start_mmboe:,.0f} mmboe" if projection.reserve_start_mmboe else "—", "2025 年末净探明储量"],
                 ["R/P", f"{projection.reserve_life_years:.1f} 年" if projection.reserve_life_years else "—", "探明储量 / 年产量"],
                 ["7 年末剩余储量", f"{projection.reserve_end_mmboe:,.0f} mmboe" if projection.reserve_end_mmboe is not None else "—", "显式期后仍需开采的储量"],
-                ["剩余储量年金", _money(projection.reserve_tail_cash_flow, bundle.target.company.financial_currency) if projection.reserve_tail_cash_flow else "—", f"按最后一年现金流的 {projection.reserve_tail_years:.1f} 年不增长年金"],
-                ["7% 折现的储量终值", _money(tail_value, bundle.target.company.financial_currency) if tail_value else "—", "剩余储量年金在预测期末的现值"],
+                ["剩余储量年金（每股）" if projection.cash_flow_basis == "dps" else "剩余储量年金（公司总额）", tail_format(projection.reserve_tail_cash_flow, bundle.target.company.financial_currency) if projection.reserve_tail_cash_flow is not None else "—", f"按最后一年现金流的 {projection.reserve_tail_years:.1f} 年不增长年金"],
+                ["7% 储量终值（每股）" if projection.cash_flow_basis == "dps" else "7% 储量终值（公司总额）", tail_format(tail_value, bundle.target.company.financial_currency) if tail_value is not None else "—", "剩余储量年金在预测期末的现值"],
                 ["净债务" if projection.net_debt >= 0 else "净现金", _money(abs(projection.net_debt), bundle.target.company.financial_currency) if projection.net_debt else "—", "有息负债 - 现金；净现金加回股权价值"],
-                ["当前价隐含 IRR", _pct(base.current_irr) if base.current_irr is not None else "—", "按同一有限储量 DCF 反解"],
+                ["当前价隐含折现率", _current_irr(base), "按同一有限储量 DCF 反解"],
             ],
         )
         text = (
@@ -837,7 +864,7 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
         table = md_table(
             ["项目", "数值", "含义"],
             [
-                ["现金流口径", "FCFF", "企业自由现金流；扣净债务后为股权价值"],
+                ["现金流口径", "FCFF 代理", "未完成利息/税项调整；扣净债务估算股权价值"],
                 ["永续增长率 g", _pct(growth), "第 7 年后 FCFF 的长期增长假设"],
                 [
                     "第 7 年末 FCFF",
@@ -861,9 +888,9 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
                     "FCFF 的 Gordon 永续价值，按 7% 折现",
                 ],
                 [
-                    "当前价隐含 IRR",
-                    _pct(base.current_irr) if base.current_irr is not None else "—",
-                    "当前价格买入、按同一 FCFF 永续 DCF 反解的年化回报",
+                    "当前价隐含折现率",
+                    _current_irr(base),
+                    "按同一 FCFF 代理反解的企业折现率，不是股东年化回报",
                 ],
             ],
         )
@@ -896,8 +923,8 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
                 "第 7 年后 DPS 的 Gordon 永续价值，按 7% 折现",
             ],
             [
-                "当前价隐含 IRR",
-                _pct(base.current_irr) if base.current_irr is not None else "—",
+                "当前价隐含折现率",
+                _current_irr(base),
                 "当前价格买入、按同一永续 DCF 反解的年化回报",
             ],
         ],
@@ -949,7 +976,7 @@ def _implied_table(bundle: ReportBundle) -> str:
         )
         rows.append(
             [
-                "基准情景当前IRR",
+                "基准情景当前隐含折现率",
                 _current_irr(result),
                 _pct(0.07),
                 "—",
@@ -1503,7 +1530,7 @@ def _driver_section(bundle: ReportBundle) -> str:
         keys = []
         for bridge in bridges.values():
             for key in bridge:
-                if key not in keys and key != "year":
+                if key not in keys and key != "year" and isinstance(bridge[key], (int, float)):
                     keys.append(key)
         lines.append("**三情景盈利链**")
         lines.append("")
@@ -1516,6 +1543,26 @@ def _driver_section(bundle: ReportBundle) -> str:
             rows.append(row)
         lines.append(md_table(["环节", "悲观", "基准", "乐观"], rows))
         lines.append("")
+    if any((b or {}).get("funding_summary") for b in bridges.values()):
+        lines.extend(["**三情景融资假设（全预测路径；金额/股数分别为百万财报币/百万股）**", ""])
+        fields = ["issue_price_fin", "equity_raised", "new_shares", "closing_shares"]
+        lines.append(md_table(["情景", "发行价/股", "增发金额", "新增股数", "最终股数", "截至年"],
+            [[k, *[f"{b['funding_summary'][f] / (1 if f == 'issue_price_fin' else 1e6):,.3f}" for f in fields], str(b['funding_summary']['end_year'])]
+             for k, b in bridges.items() if b.get("funding_summary")]))
+    cash_bridge = bridges.get("base") or {}
+    if cash_bridge.get("annual_path"):
+        lines.extend(["**逐年盈利、资金留存与现金桥（财报币百万）**", ""])
+        fields = ["net_income", "reinvestment", "cash_before_funding", "cash_used", "equity_raised", "new_shares", "closing_shares", "fcfe", "dividends", "opening_equity", "closing_equity"]
+        lines.append(md_table(["年", "归母利润", "再投资", "融资前现金", "使用储备", "增发金额", "新增百万股", "期末百万股", "可分配现金", "股息", "期初权益", "期末权益"],
+            [[str(r["year"]), *[f"{r[k]/1e6:,.2f}" if r.get(k) is not None else "—" for k in fields]]
+             for r in cash_bridge["annual_path"]]))
+    if cash_bridge.get("cash_flow_schedule"):
+        lines.extend(["**核电逐年现金流与融资桥（CNY 百万）**", ""])
+        fields = ["operating_cash", "investment_cash", "maintenance_capex", "construction_capex", "new_borrowing", "interest", "debt_repayment", "opening_cash", "placement_cash", "equity_raised", "new_shares", "closing_shares", "closing_cash", "equity_cash_flow", "closing_debt"]
+        lines.append(md_table(["年", "经营现金", "投资现金收益", "维护投资", "建设支出", "借款", "利息", "还本", "期初现金", "配套融资", "缺口增发", "新增百万股", "期末百万股", "剩余储备", "归母现金", "期末债务"],
+            [[str(r["year"]), *[f"{r[k] / 1e6:,.2f}" for k in fields]] for r in cash_bridge["cash_flow_schedule"]]))
+        for item in cash_bridge["construction_inputs"]:
+            lines.append(f"- {item['id']} / {item['type']} / {item['commercial_date']}：{item['basis']}；来源：{item['source']}")
     if model.get("profile") == "oil_gas":
         lines.append(
             "- 特别收益金口径：65 美元/桶起征，5 级超额累进，"
@@ -2026,7 +2073,7 @@ def render_report(bundle: ReportBundle) -> str:
             f"> **结论先行**：当前价 {_price(current, company.price_currency)}；"
             "**未估值**。"
             f"行业模型不可用：{failure_reason}；已停止估值，未用通用模型替代，"
-            "因此本报告不输出买入价、卖出价与 IRR。"
+            "因此本报告不输出买入价、卖出价与隐含折现率。"
         )
     elif bundle.valuation_basis == "pre_listing_appraisal":
         lines.append(
@@ -2034,14 +2081,14 @@ def render_report(bundle: ReportBundle) -> str:
             f"上市前目标资产每股评估值约 {_price(buy_price, company.price_currency)}，"
             f"发行价约 {_price(sell_price, company.price_currency)}。"
             "本报告**不把通用 7% hurdle 套在核电交易/评估口径上**；"
-            "核电资产级 DCF 与交易桥接完成前，IRR/买入区暂不生成。"
+            "核电资产级 DCF 与交易桥接完成前，隐含折现率/买入区暂不生成。"
         )
     else:
         lines.append(
             f"> **结论先行**：当前价 {_price(current, company.price_currency)}，"
             f"基准情景 7% hurdle 买入价约 {_price(buy_price, company.price_currency)}，"
             f"5% hurdle 卖出价约 {_price(sell_price, company.price_currency)}。"
-            f"当前价对应基准 IRR **{_current_irr(base)}**；{status}，{gap_text}。"
+            f"当前价对应基准隐含折现率 **{_current_irr(base)}**；{status}，{gap_text}。"
         )
     if bundle.valuation_basis == "pro_forma_nuclear":
         anchors = {
@@ -2059,7 +2106,7 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(
             "> **增长质量警告**："
             + "；".join((bundle.diagnostics or {}).get("trend_break_reasons") or [])
-            + f"。基准收入增长已降为 **{_pct((bundle.diagnostics or {}).get('base_growth'))}**，"
+            + f"。过渡后的基准收入增长为 **{_pct((bundle.diagnostics or {}).get('base_growth'))}**，"
             "没有把历史 7 年 CAGR 直接外推。"
         )
         lines.append("")
@@ -2070,10 +2117,10 @@ def render_report(bundle: ReportBundle) -> str:
             ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
             ["基准 7% 买入价", "—（未估值）"],
             ["基准 5% 卖出价", "—（未估值）"],
-            ["当前价对应基准 IRR", "—"],
+            ["当前价对应基准隐含折现率", "—"],
             ["判断", "未估值（行业模型不可用）"],
             ["原因", failure_reason],
-            ["说明", "已停止估值，未用通用模型替代；不输出买入价、目标价或 IRR"],
+            ["说明", "已停止估值，未用通用模型替代；不输出买入价、目标价或隐含折现率"],
         ]
     elif bundle.valuation_basis == "pre_listing_appraisal":
         rows = [
@@ -2088,7 +2135,7 @@ def render_report(bundle: ReportBundle) -> str:
             ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
             ["基准 7% 买入价", _price(buy_price, company.price_currency)],
             ["基准 5% 卖出价", _price(sell_price, company.price_currency)],
-            ["当前价对应基准 IRR", _current_irr(base)],
+            ["当前价对应基准隐含折现率", _current_irr(base)],
             ["判断", status],
             ["距 7% 买入价", gap_text],
             ["误差边界", "±15%–20%（终值/储量寿命、正常化利润率与折现率是主要误差源）"],
@@ -2306,7 +2353,7 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append("")
         lines.append(
             "未生成 5% / 7% / 9% hurdle 价格、永续增长交叉检验与关键变量敏感性；"
-            "本报告不输出任何买入价、卖出价或 IRR。"
+            "本报告不输出任何买入价、卖出价或隐含折现率。"
         )
         lines.append("")
         lines.append("## 6. 当前市价隐含的盈利与增长预期：未生成")
@@ -2330,9 +2377,15 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(_projection_table(bundle))
         lines.append("")
         final_row = base.projection.years[-1] if base.projection.years else None
-        if base.projection.terminal_mode == "exhaustible":
-            endpoint = final_row.fcf if final_row else None
+        if base.projection.terminal_mode == "nuclear_lifecycle":
+            endpoint = final_row.fcf / final_row.shares if final_row else None
+            endpoint_note = "核电第七年每股股东现金；后续按投产/还贷/寿命表继续逐年折现，寿命末终值为零。"
+        elif base.projection.terminal_mode == "exhaustible":
+            endpoint = (final_row.fcf if base.projection.cash_flow_basis == "fcff" else final_row.dps) if final_row else None
             endpoint_note = "油气标的按探明储量有限期，储量耗尽后不永续；无退出 PE/PB。"
+        elif base.projection.terminal_mode == "equity_reinvestment":
+            endpoint = base.projection.bridge.get("steady_cash_per_share")
+            endpoint_note = "稳态归母盈利扣g/ROE所需留存后的每股现金；非公司分红指引。"
         elif base.projection.cash_flow_basis == "fcff":
             endpoint = final_row.fcf if final_row else None
             endpoint_note = "普通标的按 FCFF 永续增长；无退出 PE/PB。"
@@ -2353,7 +2406,7 @@ def render_report(bundle: ReportBundle) -> str:
         )
         lines.append("")
         terminal_table, terminal_text = _terminal_cross_check(bundle)
-        lines.append("### 5.1 终值口径与当前价隐含 IRR")
+        lines.append("### 5.1 终值口径与当前价隐含折现率")
         lines.append("")
         lines.append(terminal_table)
         lines.append("")
@@ -2447,7 +2500,7 @@ def render_report(bundle: ReportBundle) -> str:
         )
         lines.append("")
         terminal_table, terminal_text = _terminal_cross_check(bundle)
-        lines.append("### 5.1 终值口径与当前价隐含 IRR")
+        lines.append("### 5.1 终值口径与当前价隐含折现率")
         lines.append("")
         lines.append(terminal_table)
         lines.append("")
@@ -2472,11 +2525,11 @@ def render_report(bundle: ReportBundle) -> str:
             lines.append(
                 "银行不报告“隐含ROE/PB”单变量解：永续 DCF 固定 "
                 f"g={base.projection.perpetual_growth * 100:.1f}% 与派息现金流，"
-                "不反解退出 PB；市场预期用当前价隐含 IRR 表达："
+                "不反解退出 PB；市场预期用当前价隐含折现率 表达："
             )
             lines.append("")
             lines.append(
-                f"- 当前价对应 IRR **{_current_irr(base)}**；"
+                f"- 当前价对应隐含折现率 **{_current_irr(base)}**；"
                 "若基准假设成立，高于 7% hurdle 只说明按门槛价格低于买入价，"
                 "不等于市场定价错误（市场可能要求更高股权风险溢价）。"
             )
@@ -2520,7 +2573,7 @@ def render_report(bundle: ReportBundle) -> str:
                     )
             lines.append(
                 f"永续增长 g 固定为 **{base.projection.perpetual_growth * 100:.1f}%**；"
-                f"当前价对应 IRR **{_current_irr(base)}**。"
+                f"当前价对应隐含折现率 **{_current_irr(base)}**。"
                 "永续 DCF 不反解退出 PE/PB，也不再输出第 7 年退出目标价。"
             )
         lines.append("")
@@ -2646,7 +2699,7 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("EPS_t = Revenue_t × net_margin / shares_t")
     lines.append("shares_t = shares_0 × (1 - buyback)^t")
     lines.append("BVPS_t = (BVPS_0 + Σ EPS_t × (1-payout)) / (1-buyback)^t  （近似）")
-    lines.append("当前价 IRR：求解 r，使 P_r = 当前价（二分法）")
+    lines.append("当前价隐含折现率：求解 r，使 P_r = 当前价（二分法）")
     lines.append("```")
     lines.append("")
     lines.append(

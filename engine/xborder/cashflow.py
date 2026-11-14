@@ -1,14 +1,15 @@
-"""One cash-flow-basis policy for every equity valuation path.
+"""Shared cash-flow and terminal calculations.
 
-Non-financial companies with interest-bearing debt data use FCFF; financials
-and companies without debt data use DPS.  The helper is shared by drivers and
-valuation so the basis cannot diverge between the projection and the DCF.
+Statement proxies and nuclear lifecycle models use explicit equity cash;
+financials use dividends. Commodity proxies retain their labelled FCFF/DPS
+basis. Every headline, sensitivity and DCF path uses these same helpers.
 """
 
 from __future__ import annotations
 
-from .models import CompanyHistory, Projection
-from .policy import FCF_FALLBACK_HURDLE
+from math import isfinite
+
+from .models import CompanyHistory, Projection, ProjectionYear
 
 FINANCIAL_PROFILES = frozenset({"bank", "insurance"})
 
@@ -25,53 +26,18 @@ def resolve_cash_flow(
     cash = history.latest.cash or 0.0
     if debt is None:
         warnings.append(
-            "有息负债不可得，无法把 FCFF 企业价值调整为股权价值；改用 DPS 永续"
+            "有息负债不可得，无法把 FCFF 企业价值调整为股权价值；按数据可用性使用 DPS（终值按所选资产模型计算）"
         )
         return "dps", 0.0, warnings
     # Signed: a net-cash balance sheet must increase equity value, not be
     # silently floored to zero.  Negative values are shown as net cash.
     net_debt = float(debt) - float(cash)
+    warnings.append(
+        "FCFF 代理：净利润×历史[(CFO−资本开支)/净利润]，未完成利息/税项去杠杆调整；"
+        "5%/7%/9% 是企业现金流代理的折现情景，不是股东要求回报率；"
+        "当前价反解值为隐含折现率，不代表股东 IRR"
+    )
     return "fcff", net_debt, warnings
-
-
-def equity_value_after_net_debt(
-    *,
-    cash_flows: list[float],
-    terminal_cash_flow: float,
-    growth: float,
-    hurdle: float,
-    net_debt: float,
-) -> float | None:
-    """Enterprise value -> equity value for a Gordon terminal FCFF."""
-
-    if hurdle <= growth or growth <= -1:
-        return None
-    pv = sum(
-        flow / ((1.0 + hurdle) ** index)
-        for index, flow in enumerate(cash_flows, start=1)
-    )
-    terminal = terminal_cash_flow * (1.0 + growth) / (hurdle - growth)
-    pv += terminal / ((1.0 + hurdle) ** len(cash_flows))
-    return pv - net_debt
-
-
-def should_fallback_to_dps(
-    *,
-    cash_flows: list[float],
-    growth: float,
-    net_debt: float,
-    hurdle: float = float(FCF_FALLBACK_HURDLE.value),
-) -> bool:
-    """Return True when FCFF equity value is non-positive at a 7% hurdle."""
-
-    equity = equity_value_after_net_debt(
-        cash_flows=cash_flows,
-        terminal_cash_flow=cash_flows[-1] if cash_flows else 0.0,
-        growth=growth,
-        hurdle=hurdle,
-        net_debt=net_debt,
-    )
-    return equity is None or equity <= 0
 
 
 def reserve_tail_value(projection: Projection, hurdle: float) -> float:
@@ -84,30 +50,63 @@ def reserve_tail_value(projection: Projection, hurdle: float) -> float:
 
     annual = float(projection.reserve_tail_cash_flow or 0.0)
     years = float(projection.reserve_tail_years or 0.0)
-    if annual <= 0 or years <= 0 or hurdle <= -1:
+    if years <= 0:
         return 0.0
     full_years = int(years)
     fraction = years - full_years
-    value = sum(annual / ((1.0 + hurdle) ** index) for index in range(1, full_years + 1))
+    value = sum(
+        annual / ((1.0 + hurdle) ** index) for index in range(1, full_years + 1)
+    )
     if fraction > 0:
-        value += (
-            annual
-            * fraction
-            / ((1.0 + hurdle) ** (full_years + 1))
-        )
+        value += annual * fraction / ((1.0 + hurdle) ** (full_years + 1))
     return value
+
+
+def valuation_years(projection: Projection) -> list[ProjectionYear]:
+    return [*projection.years, *projection.cash_flow_tail]
+
+
+def cash_flow_value(projection: Projection, year: ProjectionYear) -> float | None:
+    if projection.cash_flow_basis == "fcfe":
+        return year.fcf / year.shares if year.fcf is not None and year.shares and year.shares > 0 else None
+    return year.fcf if projection.cash_flow_basis == "fcff" else year.dps
+
+
+def steady_equity_cash(final, roe, growth, *, financial=False):
+    """First steady-year capacity; financial earnings use closing book equity."""
+    anchor = final.equity if financial else final.net_income
+    values = (roe, growth, final.shares, anchor)
+    if any(x is None or not isfinite(x) for x in values):
+        return None
+    # Closed steady state funds growth from earnings, without perpetual new
+    # issuance. g > ROE violates that stated contract; g == ROE permits zero
+    # distribution. Losses cannot be turned into positive terminal cash.
+    if roe <= 0 or final.shares <= 0 or growth <= -1 or growth > roe or anchor < 0:
+        return None
+    income = anchor * roe if financial else anchor * (1 + growth)
+    return income * (1 - growth / roe) / final.shares
 
 
 def terminal_value_at_horizon(projection: Projection, hurdle: float) -> float | None:
     """Terminal value at the end of the explicit forecast."""
 
+    if projection.terminal_mode == "nuclear_lifecycle":
+        return 0.0  # all operating/financing years are explicitly discounted
     if projection.terminal_mode == "exhaustible":
         return reserve_tail_value(projection, hurdle)
     if not projection.years:
         return None
     final = projection.years[-1]
-    cash = final.fcf if projection.cash_flow_basis == "fcff" else final.dps
     growth = projection.perpetual_growth
-    if not cash or cash <= 0 or hurdle <= growth or growth <= -1:
+    if projection.terminal_mode == "equity_reinvestment":
+        roe = projection.assumptions.get("reinvestment_roe")
+        if roe is None or roe <= 0 or not final.shares or hurdle <= growth or growth <= -1:
+            return None
+        # Steady growth requires retention g/ROE. Negative cash remains a
+        # funding requirement, never clipped into a positive terminal price.
+        cash = steady_equity_cash(final, roe, growth, financial=projection.cash_flow_basis == "dps")
+        return cash / (hurdle - growth) if cash is not None else None
+    cash = cash_flow_value(projection, final)
+    if cash is None or cash < 0 or hurdle <= growth or growth <= -1:
         return None
     return cash * (1.0 + growth) / (hurdle - growth)

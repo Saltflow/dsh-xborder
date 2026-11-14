@@ -183,53 +183,29 @@ def test_bank_provision_is_extra_pressure_not_a_full_credit_cost_flow():
 # ---------------------------------------------------------------------------
 
 
-def test_insurance_investment_yield_is_not_floored_at_the_implied_yield():
-    # Before the fix max(implied_yield ~= 22%, driver) made 0% and 1% identical.
-    _, low = _insurance_model({"investment_yield": 0.0})
-    _, high = _insurance_model({"investment_yield": 0.02})
-    low_projection = low["projections"]["base"]
-    high_projection = high["projections"]["base"]
-    assert low_projection.years[0].net_income < high_projection.years[0].net_income
-    assert price_for_hurdle(low_projection, HURDLE) < price_for_hurdle(
-        high_projection, HURDLE
-    )
+def test_insurance_roe_changes_profit_and_value():
+    _, low = _insurance_model({"roe": 0.06})
+    _, high = _insurance_model({"roe": 0.15})
+    assert low["projections"]["base"].years[0].net_income < high["projections"]["base"].years[0].net_income
+    assert price_for_hurdle(low["projections"]["base"], HURDLE) < price_for_hurdle(high["projections"]["base"], HURDLE)
 
 
-def test_insurance_default_base_case_reproduces_base_net_income():
+def test_insurance_retained_profit_reconciles_equity():
     target, model = _insurance_model()
-    base_projection = model["projections"]["base"]
-    # The old calibration printed 75% of base net income on flat drivers.
-    assert base_projection.years[0].net_income == pytest.approx(
-        target.latest.net_income, rel=1e-9
-    )
-    scenario_yields = model["scenarios"]
-    assert (
-        scenario_yields["low"]["drivers"]["investment_yield"]
-        < scenario_yields["base"]["drivers"]["investment_yield"]
-        < scenario_yields["high"]["drivers"]["investment_yield"]
-    )
+    opening = target.latest.equity
+    for row in model["projections"]["base"].years:
+        assert row.net_income == pytest.approx(opening * 0.15)
+        assert row.equity == pytest.approx(opening + row.net_income - row.dps * row.shares)
+        opening = row.equity
 
 
-def test_insurance_tax_basis_is_consistent_from_calibration_to_projection():
+def test_insurance_does_not_apply_tax_twice_or_invent_underwriting():
     target, model = _insurance_model()
-    bridge = model["projections"]["base"].bridge
-    pre_tax_profit = (
-        bridge["underwriting_profit_cny_mm"] + bridge["investment_income_cny_mm"]
-    )
-    # Both legs are pre-tax and tax is applied once, on the total.
-    assert bridge["net_income_cny_mm"] == pytest.approx(
-        pre_tax_profit * (1.0 - TAX_RATE)
-    )
-    # The implied yield is solved on the same pre-tax basis.
-    cor_points = panel("insurance")["tier2"]["metrics"][0]["points"]
-    cor0 = cor_points[-1]["value"]
-    equity0 = target.latest.equity
-    premium0 = target.latest.revenue
-    implied = model["scenarios"]["base"]["drivers"]["investment_yield"]
-    expected = (
-        target.latest.net_income / (1.0 - TAX_RATE) - premium0 * (1.0 - cor0)
-    ) / equity0
-    assert implied == pytest.approx(expected)
+    p = model["projections"]["base"]
+    assert p.years[0].net_income == target.latest.equity * p.assumptions["roe"]
+    assert p.years[0].revenue is None
+    assert "combined_ratio" not in p.bridge
+    assert "underwriting_profit_cny_mm" not in p.bridge
 
 
 # ---------------------------------------------------------------------------
@@ -291,7 +267,7 @@ def test_nuclear_unit_months_validates_dates_and_never_exceeds_twelve():
             assert 0 <= months <= 12
 
 
-def test_nuclear_missing_cod_is_warned_and_excluded_from_future_output():
+def test_nuclear_missing_cod_uses_explicit_same_type_estimate():
     _, missing = _nuclear_model(
         lambda selected: selected["tier2"]["units"][1].update(
             {"commercial_date": None}
@@ -302,7 +278,7 @@ def test_nuclear_missing_cod_is_warned_and_excluded_from_future_output():
             {"commercial_date": "2027-04"}
         )
     )
-    assert any("commercial_date" in warning for warning in missing["warnings"])
+    assert any("投产月" in warning and "估算" in warning for warning in missing["warnings"])
     # The undated construction unit cannot contribute: 2027 output stays at the
     # operating unit only, while the dated unit adds nine months.
     missing_2027 = missing["projections"]["base"].years[1].revenue
@@ -311,14 +287,12 @@ def test_nuclear_missing_cod_is_warned_and_excluded_from_future_output():
     assert dated_2027 > missing_2027
 
 
-def test_nuclear_invalid_month_is_warned_and_contributes_no_months():
-    _, model = _nuclear_model(
-        lambda selected: selected["tier2"]["units"][1].update(
-            {"commercial_date": "2026-00"}
-        )
-    )
-    assert any("非法" in warning for warning in model["warnings"])
-    assert any("2026-00" in warning for warning in model["warnings"])
+def test_nuclear_invalid_month_is_rejected_instead_of_reestimated():
+    selected = panel("nuclear")
+    selected["tier2"]["units"][1]["commercial_date"] = "2026-00"
+    model = build_driver_model(history(company("TEST", "energy", "核电")), selected, assumptions(), 7)
+    assert model["status"] == "unavailable"
+    assert "2026-00" in model["reason"]
 
 
 def test_nuclear_operating_status_does_not_preempt_a_future_cod():
@@ -347,7 +321,7 @@ def test_nuclear_platform_share_tranches_are_not_double_counted():
     projection = model["projections"]["base"]
     bridge = projection.bridge
     expected_final = (5.383418520 + 11.989710207 + 0.943396226) * 1e9
-    assert projection.years[-1].shares == pytest.approx(expected_final)
+    assert projection.years[-1].shares - sum(r["new_shares"] for r in bridge["cash_flow_schedule"][:7]) == pytest.approx(expected_final)
     assert bridge["current_shares_bn"] == pytest.approx(5.383418520)
     assert bridge["post_deal_shares_bn"] == pytest.approx(17.373128727)
     assert bridge["post_placement_shares_bn"] == pytest.approx(18.316524953)
@@ -404,9 +378,9 @@ def test_nuclear_platform_closing_and_listing_dates_are_independent():
     assert closing.net_income == pytest.approx(
         closing.revenue * full_year.net_income / full_year.revenue
     )
-    assert pending_projection.years[2].shares == pytest.approx(
-        closed_projection.years[2].shares
-    )
+    def disclosed(p):
+        return p.years[2].shares - sum(r["new_shares"] for r in p.bridge["cash_flow_schedule"][:3])
+    assert disclosed(pending_projection) == pytest.approx(disclosed(closed_projection))
     assert pending_projection.years[2].shares == pytest.approx(
         (5.383418520 + 11.989710207 + 0.943396226) * 1e9
     )
@@ -450,8 +424,4 @@ def test_cross_labels_follow_parameter_direction_for_inverse_drivers():
     )
 
     _, insurance = _insurance_model()
-    high_cor = insurance["cross"]["low_cor_base_premium_base_investment_yield"]
-    low_cor = insurance["cross"]["high_cor_base_premium_base_investment_yield"]
-    assert high_cor["label"].startswith("COR高")
-    assert low_cor["label"].startswith("COR低")
-    assert high_cor["drivers"]["cor"] > low_cor["drivers"]["cor"]
+    assert all("COR" not in item["label"] for item in insurance["cross"].values())

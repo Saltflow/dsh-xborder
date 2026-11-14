@@ -49,11 +49,3 @@ TREND_BREAK_EPS_GROWTH = _rule(
     "diagnostics.py EPS-vs-revenue bridge",
     "Revenue down while EPS up means non-operating growth.",
 )
-
-# DCF fallback is a model input, not a bound.
-FCF_FALLBACK_HURDLE = _rule(
-    "cashflow.fcff_fallback_hurdle",
-    0.07,
-    "policy.py DCF hurdle default",
-    "When FCFF equity is non-positive the fallback DPS test uses the model's base hurdle.",
-)

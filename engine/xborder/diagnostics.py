@@ -1,9 +1,7 @@
-"""Growth-quality diagnostics and robust normalization.
+"""Growth-quality evidence and comparable scenario anchors.
 
-This module is deliberately separate from valuation: it answers "what is a
-reasonable forward anchor?" before any target price is calculated.  The
-central rule is that a positive seven-year CAGR is not extrapolated through a
-recent negative trend without an explicit catalyst.
+Trend breaks remain visible diagnostics. They do not silently clip growth;
+known definition breaks disable historical normalization for the proxy path.
 """
 
 from __future__ import annotations
@@ -252,47 +250,31 @@ def growth_diagnostics(
     long_run_growth = trimmed_mean(
         effective_revenue_growth, trim=2 if len(history.years) >= 7 else None
     )
-    if trend_break:
-        base_growth = 0.0
-        low_growth = min(
-            value
-            for value in (
-                recent_growth,
-                latest_annual_growth,
-                min(effective_revenue_growth, default=0.0),
-            )
-            if value is not None
-        )
-        high_growth = max(
-            value
-            for value in (reported_cagr or 0.0, recent_growth or 0.0)
-        )
-        rationale = (
-            "检测到趋势断裂：不将历史7年CAGR外推到未来；基准收入增长设为 0%，"
-            "等待新品/渠道/并购形成可验证的催化。高情景不再用 3% 硬顶，"
-            "直接展示历史/近期最高增速。"
-        )
+    history_comparable = not (events and (
+        events.has_restatement or events.has_unquantified_acquisition
+        or any(e.type == "accounting_change" for e in events.events)
+    ))
+    recent = recent_growth if recent_growth is not None else 0.0
+    long_run = long_run_growth if long_run_growth is not None else recent
+    if history_comparable:
+        base_growth = (recent + long_run) / 2
+        low_growth = min(recent, long_run, base_growth)
+        high_growth = max(recent, long_run, base_growth,
+                          reported_cagr if reported_cagr is not None else recent)
+        rationale = "近期与长期各50%作为过渡后的基准，低/高包含长期锚；最差历史单年不重复七年。"
     else:
-        recent = recent_growth if recent_growth is not None else reported_cagr or 0.0
-        long_run = long_run_growth if long_run_growth is not None else reported_cagr or 0.0
-        base_growth = 0.5 * recent + 0.5 * long_run
-        low_growth = min(
-            value
-            for value in (
-                recent_growth,
-                latest_annual_growth,
-                min(effective_revenue_growth, default=0.0),
-            )
-            if value is not None
-        )
-        high_growth = max(
-            value for value in (reported_cagr or 0.0, recent_growth or 0.0)
-        )
-        rationale = (
-            f"7年收入CAGR {_pct(reported_cagr)}，最近一期同比 {_pct(recent_growth)}；"
-            f"7年去极值增长 {_pct(long_run)}。基准取近期与长期各 50%，"
-            "不设 12%/15% 硬顶，也不把基准截到近期+2pp；原始值直接进入估值。"
-        )
+        # Flat is an explicit no-expansion comparison, not a numeric cap.
+        # A known definition break invalidates historical normalization.
+        base_growth = recent
+        low_growth, high_growth = min(recent, 0.0), max(recent, 0.0)
+        paired_ttm = history.ttm_revenue is not None and history.ttm_net_income is not None
+        normalized_margin = (history.ttm_net_income / history.ttm_revenue
+                             if paired_ttm and history.ttm_revenue > 0 else latest_margin)
+        current_profit = history.ttm_net_income if paired_ttm else history.latest.net_income
+        normalized_roe = (current_profit / history.latest.equity
+                          if history.latest.equity and current_profit is not None else history.latest.roe)
+        rationale = ("历史口径不可比：不以旧CAGR/旧利润率正常化；近期增速与零增长对照，"
+                     "并购未量化时仍为报告口径代理，不声称organic增长。")
 
     event_flags = events.flags() if events else []
     if events and organic_bridge.get("available"):
@@ -301,7 +283,7 @@ def growth_diagnostics(
         )
     elif events and events.events:
         rationale += (
-            " 事件仅作风险提示；并购收入未量化或未复核，"
+            " 事件影响历史可比性；并购收入未量化或未复核，"
             "本报告不声称已完成 organic 剔除。"
         )
     if events and events.has_restatement:
@@ -320,6 +302,8 @@ def growth_diagnostics(
     return {
         "status": status,
         "reason": "" if status == "ok" else "历史不足3年，增长假设置信度低",
+        "history_comparable": history_comparable,
+        "recent_growth": recent,
         "reported_cagr": reported_cagr,
         "recent_2y_cagr": recent_2y_cagr,
         "latest_yoy": latest_yoy,

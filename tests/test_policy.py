@@ -1,5 +1,4 @@
 from xborder.policy import (
-    FCF_FALLBACK_HURDLE,
     TREND_BREAK_CAGR,
     TREND_BREAK_EPS_DIVERGENCE,
     TREND_BREAK_EPS_GROWTH,
@@ -11,8 +10,7 @@ def test_rules_are_detection_only_and_fully_sourced():
         TREND_BREAK_CAGR,
         TREND_BREAK_EPS_DIVERGENCE,
         TREND_BREAK_EPS_GROWTH,
-        FCF_FALLBACK_HURDLE,
-    ):
+        ):
         assert spec.key
         assert spec.source
         assert spec.rationale

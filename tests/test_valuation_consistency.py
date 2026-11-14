@@ -35,7 +35,7 @@ DRIVER_CASES = [
     ("coal", "energy", False, "price_factor", "cost_factor"),
     ("oil_gas", "energy", False, "price_factor", "cost_factor"),
     ("bank", "financial", True, "nim", "provision_ratio"),
-    ("insurance", "financial", True, "investment_yield", "cor"),
+    ("insurance", "financial", True, "roe", "payout"),
     ("nuclear", "energy", False, "tariff_factor", "utilization_factor"),
     ("statement", "consumer", False, "net_margin", "revenue_growth"),
 ]

@@ -179,7 +179,9 @@ def test_nuclear_panel_is_pre_listing_and_uses_appraisal_anchor():
     assert anchors["issue_price_cny"] == 3.36
     assert anchors["per_share_appraisal_cny"] == 3.19
     projects = panel["tier2"]["projects"]
-    assert len(projects) == 4
+    assert len(projects) == 6
+    assert sum(p["capacity_mw"] for p in projects) == 7500
+    assert projects[-1]["commercial_date"] is None  # estimate resolved in cash model
     assert projects[0]["capacity_mw"] == 1250
     assert projects[0]["tariff_basis"] == "approved"
     assert projects[2]["tariff_basis"] == "benchmark_assumed"

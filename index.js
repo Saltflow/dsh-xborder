@@ -451,6 +451,7 @@ function summarize(bundle) {
         sell5: number(result.sell_price_quote),
         sensitivity9: number(result.sensitivity_price_quote),
         irr: number(result.current_irr),
+        impliedDiscountRate: number(result.implied_discount_rate ?? result.current_irr),
       }
     })
     .filter(Boolean)
@@ -483,6 +484,7 @@ function summarize(bundle) {
     sellPrice: sell,
     sensitivityPrice: sensitivity,
     currentIrr: number(base.current_irr),
+    impliedDiscountRate: number(base.implied_discount_rate ?? base.current_irr),
     zone,
     distance,
     distanceKind,
@@ -557,10 +559,11 @@ function summarize(bundle) {
       growth: number(base.implied_growth),
       roe: number(base.implied_roe),
     },
-    terminalBasis:
-      base.cash_flow_basis === 'fcff'
-        ? `FCFF 永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`
-        : `DPS 永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`,
+    terminalBasis: base.terminal_mode === 'nuclear_lifecycle' ? '核电投产表 · 有限期股东现金流（含融资估算）' : `${base.cash_flow_basis === 'fcff' ? 'FCFF 代理' : 'DPS'} ${
+      base.terminal_mode === 'exhaustible'
+        ? '有限储量 DCF'
+        : `永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`
+    }`,
     cashFlowBasis: base.cash_flow_basis ?? null,
     terminalMode: base.terminal_mode ?? null,
     warnings: base.warnings ?? [],

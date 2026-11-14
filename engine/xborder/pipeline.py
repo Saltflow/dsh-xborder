@@ -83,11 +83,11 @@ def _build_etf_bundle(
     current = float(target.current_price or 0)
     current_pe = float(metrics.get("pe") or 0)
     eps0 = current / current_pe if current_pe > 0 else 0.0
-    payout = float(metrics.get("payout") or 1.0)
-    cf0 = eps0 * payout
+    payout = metrics.get("payout")
+    cf0 = eps0 * float(payout) if payout is not None else None
     scenarios = metrics.get("scenarios") or {}
-    if current <= 0 or current_pe <= 0 or eps0 <= 0 or cf0 <= 0:
-        reason = "ETF 指数 PE 或当前价格缺失，无法建立利润永续现金流"
+    if current <= 0 or current_pe <= 0 or eps0 <= 0 or cf0 is None or cf0 <= 0:
+        reason = "ETF 价格/PE 缺失，或派息率缺失/非正，无法建立正的股息现金流；未假定100%派息"
         return ReportBundle(
             target=target,
             peers=[],
@@ -504,7 +504,6 @@ def build_bundle(
         assumptions,
         settings.forecast_years,
         overrides=driver_overrides,
-        fallback_hurdle=settings.buy_hurdle,
     )
 
     data_notes: list[str] = []
@@ -560,12 +559,12 @@ def build_bundle(
                 "implied": {
                     scenario: dcf_path(
                         (driver_model.get("projections") or {})[scenario],
-                        valuations[scenario].current_irr,
+                        valuations[scenario].implied_discount_rate,
                     )
                     for scenario in ("low", "base", "high")
                     if scenario in (driver_model.get("projections") or {})
-                    and valuations[scenario].current_irr is not None
-                    and valuations[scenario].current_irr > -1
+                    and valuations[scenario].implied_discount_rate is not None
+                    and valuations[scenario].implied_discount_rate > -1
                 },
             }
             sens = sensitivity(
@@ -588,7 +587,7 @@ def build_bundle(
                 else "model"
             )
         else:
-            failure_reason = "关键财务数据不足，业务驱动估值未产生结果"
+            failure_reason = driver_model.get("valuation_error") or "关键财务数据不足，业务驱动估值未产生结果"
     else:
         failure_reason = str(
             driver_model.get("reason") or "关键行业经营数据不足"

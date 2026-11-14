@@ -15,13 +15,15 @@ EPS/BVPS.  They are *not* added again as a cash flow, avoiding double counting.
 from __future__ import annotations
 
 from copy import deepcopy
+from math import isfinite
 from statistics import median
 from typing import Callable
 
 from .cashflow import (
+    cash_flow_value,
     resolve_cash_flow,
-    should_fallback_to_dps,
     terminal_value_at_horizon,
+    valuation_years,
 )
 from .config import Settings
 from .diagnostics import growth_diagnostics
@@ -36,7 +38,13 @@ from .models import (
     ProjectionYear,
     ValuationResult,
 )
+from .paths import TRANSITION_YEARS
 from .util import median as median_or_none
+
+
+def _first_available(*values: float | None) -> float:
+    """Missing values may use a default; measured zero must survive."""
+    return next(value for value in values if value is not None)
 
 
 def _share_change(history: CompanyHistory) -> float:
@@ -81,21 +89,21 @@ def derive_assumptions(
         low_growth = float(diagnostics.get("low_growth") or 0.0)
         high_growth = float(diagnostics.get("high_growth") or 0.0)
         margin = float(
-            diagnostics.get("normalized_margin")
-            or median_or_none(history.series("net_margin"))
-            or 0.08
+            _first_available(
+                diagnostics.get("normalized_margin"),
+                median_or_none(history.series("net_margin")), 0.08
+            )
         )
         conversion = float(
-            diagnostics.get("normalized_fcf_conversion")
-            or median_or_none(history.series("fcf_conversion"))
-            or 0.75
+            _first_available(
+                diagnostics.get("normalized_fcf_conversion"),
+                median_or_none(history.series("fcf_conversion")), 0.75
+            )
         )
-        payout_series = [
-            value for value in history.series("payout") if 0.0 <= value <= 1.5
-        ]
+        payout_series = history.series("payout")
         # Current capital-return policy matters more than a seven-year median,
         # especially after a deliberate dividend increase.
-        payout = median_or_none(payout_series[-3:]) or 0.45
+        payout = _first_available(median_or_none(payout_series[-3:]), 0.45)
         margin_delta = 0.02 if company.sector in ("energy", "consumer") else 0.015
         base = {
             "revenue_growth": growth,
@@ -123,7 +131,7 @@ def derive_assumptions(
                 "未直接外推。"
             ),
             "net_margin": (
-                f"7年去极值净利率 {margin * 100:.1f}%，作为正常化利润率；"
+                f"路径目标净利率 {margin * 100:.1f}%（历史不可比时采用最新值）；"
                 f"最新报告期 {float(diagnostics.get('latest_margin') or 0) * 100:.1f}%。"
             ),
             "fcf_conversion": (
@@ -132,6 +140,13 @@ def derive_assumptions(
             ),
             "payout": f"最近3年派息率中位数 {payout * 100:.0f}%（反映当前资本分配政策）",
         }
+        reinvestment_roe = diagnostics.get("normalized_roe")
+        if reinvestment_roe is None and history.latest.equity:
+            reinvestment_roe = history.latest.net_income / history.latest.equity
+        for scenario in (base, low, high):
+            scenario["reinvestment_roe"] = reinvestment_roe
+            scenario["perpetual_growth"] = PERPETUAL_GROWTH
+        rationale["perpetual_growth"] = "沿用2026-11-13插件策略的2.5%长期假设，可显式覆盖；非公司指引"
         return Assumptions(
             sector=company.sector,
             base=base,
@@ -139,6 +154,7 @@ def derive_assumptions(
             high=high,
             rationale=rationale,
             fixed={
+                "transition_years": float(TRANSITION_YEARS),
                 "buyback": buyback,
                 "buyback_price_fin": history.current_price_fin,
                 "buy_hurdle": settings.buy_hurdle,
@@ -152,10 +168,8 @@ def derive_assumptions(
     # company's actual payout policy.  Do not force a theoretical payout.
     recent_roe = history.series("roe")[-3:]
     roe = sum(recent_roe) / len(recent_roe) if recent_roe else 0.09
-    payout_series = [
-        value for value in history.series("payout") if 0.0 <= value <= 1.5
-    ]
-    payout = median_or_none(payout_series[-3:]) or 0.40
+    payout_series = history.series("payout")
+    payout = _first_available(median_or_none(payout_series[-3:]), 0.40)
     base = {"roe": roe, "payout": payout}
     low = {
         "roe": roe - 0.04,
@@ -169,6 +183,9 @@ def derive_assumptions(
         "roe": f"最近3年ROE均值 {roe * 100:.1f}%，作为正常化ROE（比7年中位数更贴近当前监管/利率环境）",
         "payout": f"最近3年派息率中位数 {payout * 100:.0f}%，保留公司当前资本分配政策",
     }
+    for scenario in (base, low, high):
+        scenario["perpetual_growth"] = PERPETUAL_GROWTH
+    rationale["perpetual_growth"] = "沿用2026-11-13插件策略的2.5%长期假设，可显式覆盖；非公司指引"
     return Assumptions(
         sector="financial",
         base=base,
@@ -373,19 +390,6 @@ def project(
         history, "bank" if financial else "statement"
     )
     warnings.extend(basis_warnings)
-    if cash_flow_basis == "fcff":
-        growth_for_basis = float(drivers.get("perpetual_growth", PERPETUAL_GROWTH))
-        if should_fallback_to_dps(
-            cash_flows=[row.fcf or 0.0 for row in rows],
-            growth=growth_for_basis,
-            net_debt=net_debt,
-            hurdle=float(drivers.get("buy_hurdle", assumptions.fixed.get("buy_hurdle", 0.07))),
-        ):
-            cash_flow_basis = "dps"
-            net_debt = 0.0
-            warnings.append(
-                "FCFF 扣净债务后的股权价值为负，改用 DPS 永续；需人工复核净债务与资本开支"
-            )
     return Projection(
         scenario=scenario,
         label={"low": "悲观", "base": "基准", "high": "乐观"}.get(scenario, scenario),
@@ -410,56 +414,57 @@ def perpetual_terminal_value(projection: Projection, hurdle: float) -> float | N
     return terminal_value_at_horizon(projection, hurdle)
 
 
-def price_for_hurdle(projection: Projection, hurdle: float) -> float:
-    """Two-stage perpetual DCF on FCFF or DPS.
-
-    FCFF mode values the enterprise, deducts net debt and divides by final
-    shares.  DPS mode values equity directly.  There is no exit P/E or P/B.
-    """
-
-    if hurdle <= -1:
-        raise ValueError("hurdle must be greater than -100%")
-    years = projection.years
+def price_for_hurdle(projection: Projection, hurdle: float) -> float | None:
+    """Return raw model value; None means an inapplicable/incomplete DCF."""
+    if not isfinite(hurdle) or hurdle <= -1:
+        raise ValueError("hurdle must be finite and greater than -100%")
+    years = valuation_years(projection)
     if not years:
-        return 0.0
-    if projection.cash_flow_basis == "fcff":
-        pv = sum(
-            (year.fcf or 0.0) / ((1.0 + hurdle) ** index)
-            for index, year in enumerate(years, start=1)
-        )
-        terminal = perpetual_terminal_value(projection, hurdle)
-        if terminal is None:
-            return 0.0
-        pv += terminal / ((1.0 + hurdle) ** len(years))
-        equity = pv - projection.net_debt
-        shares = years[-1].shares
-        return equity / shares if shares else 0.0
-
-    pv = sum(
-        (year.dps or 0.0) / ((1.0 + hurdle) ** index)
-        for index, year in enumerate(years, start=1)
-    )
+        return None
+    fcff = projection.cash_flow_basis == "fcff"
+    flows = [cash_flow_value(projection, year) for year in years]
+    if any(flow is None or not isfinite(flow) for flow in flows):
+        return None
     terminal = perpetual_terminal_value(projection, hurdle)
-    if terminal is None:
-        return 0.0
+    if terminal is None or not isfinite(terminal):
+        return None
+    pv = sum(flow / ((1.0 + hurdle) ** index)
+             for index, flow in enumerate(flows, start=1))
     pv += terminal / ((1.0 + hurdle) ** len(years))
-    return pv
+    if fcff:
+        shares = years[-1].shares
+        if shares is None or not isfinite(shares) or shares <= 0:
+            return None
+        pv = (pv - projection.net_debt) / shares
+    return pv if isfinite(pv) else None
 
 
 def solve_irr(price: float, projection: Projection) -> float | None:
     if price <= 0:
         return None
+    if projection.cash_flow_basis in ("fcfe", "dps"):
+        # A positive distribution followed by another capital call produces
+        # multiple sign changes; do not present an arbitrary bisection root.
+        positive_seen = False
+        for row in valuation_years(projection):
+            flow = cash_flow_value(projection, row)
+            if flow is None or (positive_seen and flow < 0):
+                return None
+            positive_seen = positive_seen or flow > 0
 
-    def f(rate: float) -> float:
-        return price_for_hurdle(projection, rate) - price
+    def f(rate: float) -> float | None:
+        value = price_for_hurdle(projection, rate)
+        return value - price if value is not None else None
 
     low = (
         -0.95
-        if projection.terminal_mode == "exhaustible"
+        if projection.terminal_mode in ("exhaustible", "nuclear_lifecycle")
         else max(-0.95, projection.perpetual_growth + 1e-6)
     )
     high = 1.50
     f_low, f_high = f(low), f(high)
+    if f_low is None or f_high is None:
+        return None
     if f_low == 0:
         return low
     if f_high == 0:
@@ -469,6 +474,8 @@ def solve_irr(price: float, projection: Projection) -> float | None:
     for _ in range(120):
         mid = (low + high) / 2.0
         value = f(mid)
+        if value is None:
+            return None
         if abs(value) < 1e-10:
             return mid
         if f_low * value <= 0:
@@ -528,7 +535,7 @@ _GROWTH_LIKE_DRIVERS: dict[str, str | None] = {
     # meaningful price root; when the solve has no root the implied rate is
     # left empty instead of borrowing the generic model.
     "bank": "asset_growth",
-    "insurance": "premium_growth",
+    "insurance": None,
     "nuclear": None,
     "nuclear_platform": None,
 }
@@ -555,7 +562,7 @@ _HEATMAP_AXES: dict[str, tuple[str, str, float, float]] = {
     "coal": ("price_factor", "cost_factor", 0.05, 0.05),
     "oil_gas": ("price_factor", "cost_factor", 0.05, 0.05),
     "bank": ("nim", "provision_ratio", 0.002, 0.002),
-    "insurance": ("investment_yield", "cor", 0.01, 0.01),
+    "insurance": ("roe", "payout", 0.01, 0.05),
     "nuclear": ("tariff_factor", "utilization_factor", 0.05, 0.05),
     "nuclear_platform": ("tariff_factor", "utilization_factor", 0.05, 0.05),
 }
@@ -568,7 +575,9 @@ _AXIS_LABELS: dict[str, str] = {
     "revenue_growth": "收入增速",
     "nim": "净息差（NIM）",
     "provision_ratio": "拨贷比",
-    "investment_yield": "投资收益率",
+    "roe": "集团归母ROE",
+    "payout": "派息率",
+    "investment_yield": "权益隐含投资贡献率（旧模型）",
     "cor": "综合成本率（COR）",
     "tariff_factor": "电价因子",
     "utilization_factor": "利用小时因子",
@@ -756,7 +765,7 @@ def _implied_metrics(
         implied_growth: float | None = None
         if growth_key is None:
             notes.append(
-                "隐含增长率：核电收入由机组投产、利用小时与电价驱动，"
+                "隐含增长率：当前模型无独立的统一收入增长变量，"
                 "无法用单一增长变量反解，已置空（未使用通用模型）。"
             )
         elif chain.industry_panel is None:
@@ -778,15 +787,19 @@ def _implied_metrics(
                 notes.append(
                     "隐含增长率：同链驱动"
                     f"「{_GROWTH_DRIVER_LABELS.get(profile, growth_key)}」"
-                    "无法在合理区间反解（该驱动不直接进入利润或超出区间），"
+                    "在声明的求解区间内未找到价格根，"
                     "已置空（未使用通用模型）。"
                 )
         implied_multiple: float | None = None
         notes.append("隐含终值倍数：永续 DCF 无退出 PE/PB，不反解该字段。")
         implied_roe: float | None = None
-        if profile in ("bank", "insurance"):
+        if profile == "insurance" and chain.industry_panel is not None:
+            implied_roe = _solve_price(current, lambda value: chain.hurdle_price(
+                hurdle=hurdle, driver_overrides={"roe": value}
+            ), 0.001, 1.0)
+        elif profile == "bank":
             notes.append(
-                "隐含ROE：业务驱动模型由经营驱动（NIM/拨贷比/COR 等）生成 ROE，"
+                "隐含ROE：业务驱动模型由经营驱动（NIM/拨贷比等）生成 ROE，"
                 "不反解单变量隐含ROE，已置空（未使用通用模型）。"
             )
         return implied_growth, implied_multiple, implied_roe, notes
@@ -854,11 +867,28 @@ def evaluate(
             hurdle: price_for_hurdle(projection, hurdle)
             for hurdle in settings.hurdle_grid
         }
+        invalid = [rate for rate, value in hurdle_prices.items() if value is None]
+        if invalid:
+            final = projection.years[-1] if projection.years else None
+            last_cash = (final.fcf if projection.cash_flow_basis == "fcff" else final.dps) if final else None
+            reason = (
+                f"{scenario} 情景 DCF 不适用：折现率 {invalid}，"
+                f"终年现金流 {last_cash}，"
+                f"永续 g={projection.perpetual_growth}；请核对现金流、股本及终值适用条件"
+            )
+            if driver_model is not None:
+                driver_model["valuation_error"] = reason
+            return {}
         irr = solve_irr(current, projection)
         implied_growth = None
         implied_multiple = None
         implied_roe = None
         warnings = list(projection.warnings)
+        warnings.append("当前价反解折现率仅作辅助：在声明区间内二分，不保证所有路径有唯一解；不影响指定折现率估值。")
+        if irr is None:
+            warnings.append("当前价反解未给出单值（区间无解、非单调现金路径或公式不适用）；5%/7%/9%价格独立计算。")
+        if any(value <= 0 for value in hurdle_prices.values()):
+            warnings.append("模型股权价值非正：保留原始值，未换模型；不生成买卖区间结论")
         if scenario == "base":
             (
                 implied_growth,
@@ -882,7 +912,8 @@ def evaluate(
             label=projection.label,
             projection=projection,
             hurdle_prices=hurdle_prices,
-            current_irr=irr,
+            current_irr=irr if projection.cash_flow_basis in ("dps", "fcfe") else None,
+            implied_discount_rate=irr,
             current_price=history.current_price,
             current_price_fin=history.current_price_fin,
             implied_growth=implied_growth,
@@ -1111,8 +1142,15 @@ def _driver_sensitivity_rows(
         size = int(round(step * 100))
         tests.append((label, key, -step, f"-{size}pp {label}"))
         tests.append((label, key, step, f"+{size}pp {label}"))
+    # Explicit perturbations, not caps: expose the new capital-efficiency and
+    # gas-price inputs on the same projection chain as the headline.
+    for key, label in (("reinvestment_roe", "再投资ROE"), ("gas_price_factor", "气价因子")):
+        if key in base_drivers:
+            step = abs(base_drivers[key]) * .1
+            tests.extend([(label, key, -step, "-10% " + label),
+                          (label, key, step, "+10% " + label)])
     terminal_key = "perpetual_growth"
-    if terminal_key in chain.assumptions.base:
+    if chain.profile not in ("nuclear", "nuclear_platform", "oil_gas") and terminal_key in chain.assumptions.base:
         tests.append(("永续增长 g", terminal_key, -0.005, "-0.5pp g"))
         tests.append(("永续增长 g", terminal_key, 0.005, "+0.5pp g"))
 
@@ -1175,7 +1213,7 @@ def classify_price(
     for choosing quote or financial currency; this function never converts.
     """
 
-    if not current_price or not buy_price:
+    if current_price is None or current_price <= 0 or buy_price is None or buy_price <= 0 or sell_price is None or sell_price <= 0:
         return "unknown", None, "unknown"
     if current_price <= buy_price:
         return "buy", 1.0 - current_price / buy_price, "margin"

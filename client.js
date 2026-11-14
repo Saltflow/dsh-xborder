@@ -45,9 +45,9 @@ window.__ModuleLoader__.load({
         driverCross: '驱动 / generic 7% 买入价',
         driverStep: '盈利链环节',
         driverBeamTitle: '情景价值轨迹（现价 → 未来）',
-        driverBeamNote: '按各情景永续 DCF 折算的每股价值；阴影为悲观—乐观区间，不是价格预测',
+        driverBeamNote: '按各情景现金流模型折算的每股价值；阴影为悲观—乐观区间，不是价格预测',
         driverDcfTitle: '逐期折现 DCF beam',
-        driverDcfNote: 'FCFF/DPS + 永续终值按折现率逐期折现；灰线为历史股价，右侧为情景外推',
+        driverDcfNote: '按所示现金流口径及终值模型逐期折现；灰线为历史股价，右侧为情景外推',
         dcfAtHurdle: '7% DCF',
         dcfAtCurrent: '现价隐含',
         dcfValueAxis: '每股 DCF 价值',
@@ -93,7 +93,8 @@ window.__ModuleLoader__.load({
         current: '当前价',
         buy7: '7% 买入价',
         sell5: '5% 卖出价',
-        irr: '当前价 IRR',
+        irr: '当前价隐含折现率',
+        proxyRate: '企业现金流代理；非股东回报率',
         verdictBuy: '满足 7% hurdle，处于可买区',
         verdictHold: '仅满足 5%，不满足 7%',
         verdictSell: '不满足 5% hurdle',
@@ -261,9 +262,9 @@ window.__ModuleLoader__.load({
         driverCross: 'Driver / generic 7% buy price',
         driverStep: 'Earnings bridge',
         driverBeamTitle: 'Scenario value beam (today → future)',
-        driverBeamNote: 'Per-share value at each scenario terminal PE/PB; band is bear–bull, not a price forecast',
+        driverBeamNote: 'Per-share value from each scenario cash-flow model; band is bear–bull, not a price forecast',
         driverDcfTitle: 'DCF beam by forecast year',
-        driverDcfNote: 'FCFF/DPS + perpetual terminal value discounted period by period; grey line is historical price, right side is scenario extrapolation',
+        driverDcfNote: 'Cash flows and the stated terminal model discounted period by period; grey line is historical price, right side is scenario extrapolation',
         dcfAtHurdle: '7% DCF',
         dcfAtCurrent: 'Current-implied',
         dcfValueAxis: 'DCF value / share',
@@ -309,7 +310,8 @@ window.__ModuleLoader__.load({
         current: 'Current',
         buy7: '7% buy price',
         sell5: '5% sell price',
-        irr: 'Current IRR',
+        irr: 'Implied discount rate',
+        proxyRate: 'Enterprise cash-flow proxy; not shareholder return',
         verdictBuy: 'Meets the 7% hurdle — buy zone',
         verdictHold: 'Meets 5% but not 7%',
         verdictSell: 'Below the 5% hurdle',
@@ -2591,7 +2593,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.terminalMode === 'nuclear_lifecycle' ? '核电有限运营期现金流现值；七年后继续按投产及还贷表折现' : t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -2634,7 +2636,7 @@ window.__ModuleLoader__.load({
           return `${key} · 售价 ${bridge.price_cny_t?.toFixed?.(1) ?? '—'} / 成本 ${bridge.unit_cost_cny_t?.toFixed?.(1) ?? '—'}`
         }
         if (profile === 'insurance') {
-          return `${key} · COR ${(bridge.combined_ratio * 100)?.toFixed?.(1) ?? '—'}%`
+          return `${key} · 集团ROE ${(bridge.roe * 100)?.toFixed?.(1) ?? '—'}% / 派息 ${(bridge.payout * 100)?.toFixed?.(1) ?? '—'}%`
         }
         if (profile === 'bank') {
           return `${key} · NIM ${(bridge.nim * 100)?.toFixed?.(2) ?? '—'}% / 拨贷比 ${(bridge.provision_ratio * 100)?.toFixed?.(1) ?? '—'}%`
@@ -2886,7 +2888,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${t('driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含七年后的完整现金流' : t('driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -3006,6 +3008,10 @@ window.__ModuleLoader__.load({
         usd_cny: 'USD/CNY',
         net_income_cny_mm: '净利润 CNY mm',
         fcff_cny_mm: 'FCFF CNY mm',
+        reinvestment_roe: '再投资ROE',
+        steady_retention: '终值留存g/ROE',
+        steady_cash_per_share: '稳态每股可分配现金',
+        transition_years: '过渡期（年）',
         price_cny_t: '综合售价',
         unit_cost_cny_t: '单位成本',
         revenue_cny_mm: '收入 CNY mm',
@@ -3030,6 +3036,8 @@ window.__ModuleLoader__.load({
         'revenue_growth',
         'net_margin',
         'gross_margin',
+        'reinvestment_roe',
+        'steady_retention',
         'payout',
         'combined_ratio',
         'nim',
@@ -3045,7 +3053,7 @@ window.__ModuleLoader__.load({
       const bridges = model.bridges || {}
       const bridgeKeys = Array.from(
         new Set(Object.values(bridges).flatMap((bridge) => Object.keys(bridge || {}))),
-      ).filter((key) => key !== 'year')
+      ).filter((key) => key !== 'year' && Object.values(bridges).some((bridge) => typeof bridge[key] === 'number'))
       const cross = summary.crossCheck || {}
       return h(
         'div',
@@ -3124,6 +3132,35 @@ window.__ModuleLoader__.load({
               ),
             )
           : null,
+        bridges.base?.funding_summary ? h('details', { className: 'xb-industry-note' },
+          h('summary', null, '三情景融资假设（全路径；财报币/股）'),
+          ...['low', 'base', 'high'].map((key) => {
+            const f = bridges[key]?.funding_summary
+            return f ? h('p', { key }, `${t(key)}：发行价 ${f.issue_price_fin.toFixed(3)}；增发 ${(f.equity_raised / 1e6).toFixed(2)} 百万；新增 ${(f.new_shares / 1e6).toFixed(2)} 百万股；${f.end_year} 年末 ${(f.closing_shares / 1e6).toFixed(2)} 百万股。`) : null
+          }),
+        ) : null,
+        bridges.base?.annual_path?.length ? h('details', { className: 'xb-industry-note' },
+          h('summary', null, '逐年盈利、再投资与现金桥（财报币百万）'),
+          h('p', null, `首年起点：${bridges.base.anchor || '归母权益'}；终值留存g/ROE：${metricValue('payout', bridges.base.steady_retention)}；稳态剩余盈利可分配是研究假设，非分红指引。`),
+          h('div', { style: { overflowX: 'auto' } }, h('table', { className: 'xb-table xb-table-compact' },
+            h('thead', null, h('tr', null, ...['年', '收入增速', '净利率', '归母利润', '再投资', '融资前现金', '使用储备', '增发金额', '新增百万股', '期末百万股', '可分配现金', '股息', '期初权益', '期末权益'].map((x) => h('th', { key: x }, x)))),
+            h('tbody', null, ...bridges.base.annual_path.map((r) => h('tr', { key: r.year },
+              h('td', null, r.year), ...['revenue_growth', 'net_margin'].map((k) => h('td', { key: k }, metricValue(k, r[k]))),
+              ...['net_income', 'reinvestment', 'cash_before_funding', 'cash_used', 'equity_raised', 'new_shares', 'closing_shares', 'fcfe', 'dividends', 'opening_equity', 'closing_equity'].map((k) => h('td', { key: k }, r[k] == null ? '—' : (r[k] / 1e6).toFixed(1)))))))),
+        ) : null,
+        bridges.base?.cash_flow_schedule?.length ? h('details' , { className: 'xb-industry-note' },
+          h('summary', null, '核电逐年现金流与融资桥（百万 CNY/股；缺口增发摊薄）'),
+          h('p', null, bridges.base.cashflow_policy?.basis),
+          h('p', null, bridges.base.cashflow_policy?.maintenance_basis),
+          h('p', null, `归母现金比例代理：${(bridges.base.cashflow_policy.parent_cash_fraction * 100).toFixed(1)}%`),
+          h('p', null, bridges.base.cashflow_policy?.source),
+          ...(bridges.base.construction_inputs || []).map((u) => h('p', { key: u.id },
+            `${u.id} · ${u.type} · 投产 ${u.commercial_date} · ${u.basis} · 剩余合并支出 ${(u.remaining_capex_cny / 1e6).toFixed(1)} · ${u.source}`)),
+          h('div', { style: { overflowX: 'auto' } }, h('table', { className: 'xb-table xb-table-compact' },
+            h('thead', null, h('tr', null, ...['年', '经营现金', '投资现金收益', '维护投资', '建设支出', '借款', '利息', '还本', '期初现金', '配套融资', '缺口增发', '新增百万股', '期末百万股', '剩余储备', '归母现金', '期末债务'].map((x) => h('th', { key: x }, x)))),
+            h('tbody', null, ...bridges.base.cash_flow_schedule.map((r) => h('tr', { key: r.year },
+              h('td', null, r.year), ...['operating_cash', 'investment_cash', 'maintenance_capex', 'construction_capex', 'new_borrowing', 'interest', 'debt_repayment', 'opening_cash', 'placement_cash', 'equity_raised', 'new_shares', 'closing_shares', 'closing_cash', 'equity_cash_flow', 'closing_debt'].map((k) => h('td', { key: k }, (r[k] / 1e6).toFixed(1)))))))),
+        ) : null,
         h(DriverDcfBeamChart, { summary, t }),
         (model.warnings || []).length
           ? h('ul', { className: 'xb-industry-notes' }, model.warnings.map((note) => h('li', { key: note }, note)))
@@ -3466,13 +3503,14 @@ window.__ModuleLoader__.load({
                   }),
                   h(Metric, {
                     label: t('irr'),
-                    value: pct(summary.currentIrr),
+                    value: pct(summary.impliedDiscountRate),
+                    hint: summary.cashFlowBasis === 'fcff' ? t('proxyRate') : undefined,
                     tone:
-                      summary.currentIrr == null
+                      summary.impliedDiscountRate == null
                         ? undefined
-                        : Number(summary.currentIrr) >= 0.07
+                        : Number(summary.impliedDiscountRate) >= 0.07
                           ? 'buy'
-                          : Number(summary.currentIrr) >= 0.05
+                          : Number(summary.impliedDiscountRate) >= 0.05
                             ? 'hold'
                             : 'sell',
                   }),

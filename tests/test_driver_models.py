@@ -27,6 +27,8 @@ def company(key: str, sector: str, subsector: str) -> Company:
 
 
 def history(c: Company, revenue: float = 100.0, ni: float = 10.0) -> CompanyHistory:
+    if c.subsector == "oil_gas" and revenue == 100.0:
+        revenue, ni = 4e11, 1e11
     years = []
     for index in range(7):
         year = 2019 + index
@@ -42,6 +44,12 @@ def history(c: Company, revenue: float = 100.0, ni: float = 10.0) -> CompanyHist
                 equity=50.0,
                 shares=10.0,
                 gross_margin=0.3,
+                cfo=1.5e9 if c.subsector in ("核电", "nuclear") else None,
+                depreciation=0.3e9 if c.subsector in ("核电", "nuclear") else None,
+                investment_income_cash=0.0 if c.subsector in ("核电", "nuclear") else None,
+                total_equity=50.0 if c.subsector in ("核电", "nuclear") else None,
+                cash=0.5e9 if c.subsector in ("核电", "nuclear") else 0.0,
+                debt=2e9 if c.subsector in ("核电", "nuclear") else None,
             )
         )
     return CompanyHistory(
@@ -65,6 +73,12 @@ def panel(profile: str) -> dict:
         }
     elif profile == "oil_gas":
         metrics = {
+            "oil_sales_mmbbl": [589.2] * 7,
+            "oil_sales_cny_mm": [279786.0] * 7,
+            "gas_sales_cny_mm": [55866.0] * 7,
+            "oil_production_mmbbl": [599.7] * 7,
+            "domestic_oil_production_mmbbl": [401.8] * 7,
+            "realized_gas_price_usd_mcf": [6.0, 6.1, 6.2, 7.0, 7.5, 8.0, 7.9],
             "realized_oil_price_usd_bbl": [60, 40, 70, 90, 80, 75, 65],
             "lifting_cost_usd_boe": [30, 28, 29, 30, 29, 28, 28],
             "net_production_mmboe": [500, 520, 550, 580, 620, 660, 700],
@@ -98,6 +112,7 @@ def panel(profile: str) -> dict:
             },
             {
                 "id": "HY-3",
+                "reactor_type": "CAP1000",
                 "plant": "海阳",
                 "unit": "3号",
                 "capacity_mw": 1250,
@@ -145,7 +160,7 @@ def assumptions(financial: bool = False) -> Assumptions:
     base = {
         "revenue_growth": 0.0,
         "net_margin": 0.1,
-        "fcf_conversion": 0.8,
+        "reinvestment_roe": 0.2, "fcf_conversion": 0.8,
         "payout": 0.4,
         "terminal_pe": 8.0,
     }
@@ -186,7 +201,8 @@ def test_oil_special_levy_brackets_and_bridge():
     assert bridge["production_mmboe"] > 0
     assert bridge["price_usd_bbl"] > 65
     assert bridge["special_levy_per_bbl"] > 0
-    assert bridge["gross_profit_usd_mm"] > 0
+    assert bridge["oil_revenue_cny_mm"] > 0
+    assert bridge["gas_revenue_cny_mm"] > 0
 
 
 def test_oil_reserve_model_is_exhaustible():
@@ -292,7 +308,7 @@ def test_unsupported_industry_uses_explicit_statement_proxy():
     assert model and model["status"] == "ok"
     assert model["profile"] == "statement"
     assert model["cross"]
-    assert any("业务 KPI" in warning for warning in model["warnings"])
+    assert any("股东现金代理" in warning for warning in model["warnings"])
     for key in ("low", "base", "high"):
         assert model["scenarios"][key]["drivers"]["revenue_growth"] == pytest.approx(
             derived.scenario(key)["revenue_growth"]
@@ -310,16 +326,16 @@ def test_no_terminal_multiple_in_bridge_or_override():
     assert "dividend_cny_mm" not in bridge
 
 
-def test_statement_cross_uses_fcff_conversion_not_payout():
+def test_statement_cross_uses_reinvestment_roe_not_payout():
     c = company("600519.SS", "consumer", "白酒")
     model = build_driver_model(history(c), {"profile": "statement", "tier2": {"metrics": []}}, assumptions(), 7)
     assert model and model["status"] == "ok"
     labels = " / ".join(item["label"] for item in model["cross"].values())
-    assert "FCFF转化率" in labels
+    assert "再投资ROE" in labels
     assert "派息率" not in labels
 
 
-def test_nuclear_negative_fcff_equity_falls_back_to_dps():
+def test_nuclear_negative_equity_keeps_financing_cash_flows():
     c = company("601985.SS", "energy", "核电")
     h = history(c)
     h.latest.debt = 1e12
@@ -327,8 +343,12 @@ def test_nuclear_negative_fcff_equity_falls_back_to_dps():
     model = build_driver_model(h, panel("nuclear"), assumptions(), 7)
     assert model and model["status"] == "ok"
     projection = model["projections"]["base"]
-    assert projection.cash_flow_basis == "dps"
-    assert any("改用 DPS" in warning for warning in projection.warnings)
+    assert projection.cash_flow_basis == "fcfe"
+    assert projection.net_debt == 0
+    assert projection.bridge["cash_flow_schedule"][0]["interest"] >= 1e12 * 0.0223
+    assert projection.bridge["funding_summary"]["equity_raised"] > 0
+    assert projection.years[-1].shares > h.current_shares
+    assert not any("改用 DPS" in warning for warning in projection.warnings)
 
 
 def test_nuclear_prelisting_uses_unit_schedule_and_transaction_bridge():

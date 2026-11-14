@@ -1,0 +1,336 @@
+"""Nuclear lifecycle cash model: disclosures first, sourced analogues second.
+
+Policy and reference values live in industry_kpis.yaml. This is a transparent
+company-level proxy, not a reactor engineering budget or a bank commitment.
+"""
+
+from copy import deepcopy
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, Callable
+
+import yaml
+
+from .funding import fund_cash
+from .models import CompanyHistory
+
+
+@lru_cache(maxsize=1)
+def references() -> dict[str, Any]:
+    data = yaml.safe_load(
+        (Path(__file__).resolve().parents[1] / "data" / "industry_kpis.yaml").read_text(
+            encoding="utf-8"
+        )
+    )
+    return data["nuclear_estimation"]
+
+
+def month_index(raw: object) -> int | None:
+    try:
+        year, month = map(int, str(raw)[:7].split("-"))
+        return year * 12 + month - 1 if 1 <= month <= 12 else None
+    except (TypeError, ValueError):
+        return None
+
+
+def month_text(index: int) -> str:
+    return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+class NuclearCashModel:
+    def __init__(
+        self,
+        history: CompanyHistory,
+        units: list[dict[str, Any]],
+        panel: dict[str, Any],
+        revenue_at: Callable[[dict[str, Any], int, float, float], float],
+    ) -> None:
+        ref = references()
+        policy = {
+            **ref["policy"],
+            **(panel.get("tier2", {}).get("cashflow_policy") or {}),
+        }
+        if not (0 <= policy["debt_fraction"] <= 1) or policy["loan_rate"] < 0:
+            raise ValueError("核电借款比例须在0..1，利率不得为负")
+        if policy["repayment_years"] <= 0 or policy["maintenance_to_depreciation"] < 0:
+            raise ValueError("核电还款期限须为正，维护投资比例不得为负")
+        self.policy = policy
+        self.notes = [policy["basis"], policy["source"], policy["maintenance_basis"]]
+        self.base_year = history.latest.year
+        self.start = (self.base_year + 1) * 12
+        latest = history.latest
+        if latest.cfo is None or latest.depreciation is None:
+            raise ValueError(
+                "核电现金流需要当前经营现金流和折旧，不能用历史FCF转化率代替"
+            )
+        if policy.get("available_cash_fin", latest.cash) is None or latest.debt is None:
+            raise ValueError("核电融资桥需要当前现金和有息负债")
+        if (
+            latest.investment_income_cash is None
+            or latest.total_equity is None
+            or latest.equity is None
+        ):
+            raise ValueError(
+                "核电现金桥缺少现金投资收益或含少数股东权益，不能补零/全归母"
+            )
+        if latest.total_equity <= 0 or not 0 <= latest.equity <= latest.total_equity:
+            raise ValueError("核电归母权益/总权益比例无效")
+        self.parent_fraction = latest.equity / latest.total_equity
+        self.investment_cash = latest.investment_income_cash
+        self.policy = {**policy, "parent_cash_fraction": self.parent_fraction}
+        self.notes.append(
+            f"现金假设：借款利率{policy['loan_rate']:.2%}，建设融资上限{policy['debt_fraction']:.0%}，还款{policy['repayment_years']}年，维护/折旧{policy['maintenance_to_depreciation']:.2%}，归母现金比例{self.parent_fraction:.2%}。"
+        )
+        self.notes.append(
+            "股东现金为融资后可分配金额，不是公司派息承诺；利润仍为净利率代理，权益按利润、分配及融资衔接；EPS/BVPS不参与核电现金估值。"
+        )
+        self.notes.append(
+            "合营/联营等投资现金收益单列，按最新年度不增长延续至在运资产剩余经济期；未把投资利润直接当现金。"
+        )
+        self.notes.append(
+            "建设支出与经营现金均先用合并口径，项目权益不再重复乘；合并现金流按归母权益/总权益比例估计归母份额（非逐项目少数股东分配）；新配套融资单独归母。"
+        )
+        self.notes.append("可用资金默认全部账面现金，可覆盖；未核实受限资金。配套融资先留作建设储备，不立即当分红；寿命末未用储备只释放一次。")
+        self.cash = policy.get("available_cash_fin", latest.cash)
+        if self.cash < 0:
+            raise ValueError("可用现金不得为负")
+        self.debt = latest.debt
+        self.initial_principal = latest.debt / policy["repayment_years"]
+        self.new_loans = []
+        self.units = deepcopy(units)
+        self.disclosures = []
+        self.capex = []
+        for unit in self.units:
+            cod = month_index(unit.get("commercial_date"))
+            future = unit.get("status") != "operating" or (cod and cod >= self.start)
+            tech = ref["technologies"].get(unit.get("reactor_type")) or {}
+            disclosed = (
+                unit.get("construction_months") is not None
+                and unit.get("operating_life_years") is not None
+                and (
+                    unit.get("static_cost_cny") is not None
+                    or unit.get("remaining_capex_cny") is not None
+                )
+            )
+            if future and not tech and not disclosed:
+                raise ValueError(
+                    f"核电项目 {unit['id']} 缺少型号，无法选择同型号建设估算"
+                )
+            if future:
+                if unit.get("commercial_date") and cod is None:
+                    raise ValueError(
+                        f"{unit['id']} 非法投产日期 {unit['commercial_date']}"
+                    )
+                months = int(
+                    unit.get("construction_months", tech.get("construction_months"))
+                )
+                begin = month_index(unit.get("construction_start"))
+                if cod is None:
+                    begin = self.start if begin is None else begin
+                    cod = begin + months
+                    unit["commercial_date"] = month_text(cod)
+                    self.notes.append(f"{unit['id']} 投产月按开工+{months}个月估算")
+                if begin is None:
+                    begin = cod - months
+                life = int(
+                    unit.get("operating_life_years", tech.get("operating_life_years"))
+                )
+                unit["retirement_year"] = int(
+                    unit.get("retirement_year", cod // 12 + life)
+                )
+                ownership = float(unit.get("ownership_pct", 100)) / 100.0
+                if not 0 <= ownership <= 1:
+                    raise ValueError(f"{unit['id']} 权益比例超出0..100")
+                if months <= 0 or life <= 0:
+                    raise ValueError(f"{unit['id']} 工期和运营年限必须为正")
+                static = unit.get("static_cost_cny")
+                basis = "披露静态投资"
+                if static is None and unit.get("remaining_capex_cny") is None:
+                    cost_mw = tech["cost_cny_per_mw"]
+                    if tech.get("includes_interest"):
+                        # Uniform draws: average construction debt is half the
+                        # financed budget. Strip estimated IDC before adding
+                        # explicit interest in the annual financing bridge.
+                        cost_mw /= (
+                            1
+                            + policy["loan_rate"]
+                            * policy["debt_fraction"]
+                            * months
+                            / 24
+                        )
+                    static = cost_mw * unit["capacity_mw"]
+                    basis = "同型号造价估算（动态造价剔除估算建设期利息）"
+                remaining = unit.get("remaining_capex_cny")
+                snapshot = month_index(unit.get("capex_as_of"))
+                if remaining is not None:
+                    if snapshot is None:
+                        raise ValueError(f"{unit['id']} 剩余投资缺少基准日期")
+                    begin = snapshot + 1
+                    budget = remaining if ownership > 0 else 0
+                    basis = "披露剩余建设支出；披露后按剩余月份均摊"
+                else:
+                    budget = static if ownership > 0 else 0
+                if budget < 0:
+                    raise ValueError(f"{unit['id']} 剩余建设支出不能为负")
+                denominator = cod - begin
+                if denominator <= 0 and cod >= self.start:
+                    raise ValueError(f"{unit['id']} 建设起止日期无效")
+                self.capex.append(
+                    (begin, cod, budget / denominator if denominator > 0 else 0)
+                )
+                self.disclosures.append(
+                    {
+                        "id": unit["id"],
+                        "type": unit.get("reactor_type"),
+                        "commercial_date": unit["commercial_date"],
+                        "basis": basis,
+                        "source": unit.get("cost_source")
+                        or tech.get("source")
+                        or "项目输入披露（需附来源）",
+                        "remaining_capex_cny": max(0, cod - max(begin, self.start))
+                        * (budget / denominator if denominator > 0 else 0),
+                    }
+                )
+            else:
+                unit["retirement_year"] = int(
+                    unit.get(
+                        "retirement_year",
+                        self.base_year + policy["existing_remaining_years"],
+                    )
+                )
+        self.end_year = max(u["retirement_year"] for u in self.units)
+        self.last_cod_year = max(
+            [self.base_year] + [end // 12 for _, end, _ in self.capex]
+        )
+        base_revenue = sum(revenue_at(u, self.base_year, 1.0, 1.0) for u in self.units)
+        if base_revenue <= 0:
+            raise ValueError(
+                "核电运营现金流代理缺少已投产机组基准；需提供项目经营现金流"
+            )
+        self.operating_cost_margin = 1 - latest.cfo / base_revenue
+        self.maintenance_margin = (
+            latest.depreciation / base_revenue * policy["maintenance_to_depreciation"]
+        )
+        self.transaction = panel.get("tier2", {}).get("transaction") or {}
+        self.rows = []
+        self.notes.append(
+            "核电：经营现金按当前CFO与项目基准收入校准净经营现金成本；成本随发电量而非电价变化；维护资本开支以披露更新支出/折旧比例估算，非逐台维护预算。"
+        )
+        self.notes.append(
+            "建设期支出按月份均摊；融资缺口按配置比例借款，余款先用可用现金、再假设增发；不要求原股东补资，不假定无限贷款。"
+        )
+        self.notes.append(
+            "经营现金成本含税费和营运资本的历史净效应；利息按融资现金流口径单列，未建逐台燃料/税务模型。"
+        )
+        self.notes.append(
+            "按有限运营期折现，含付息还本；不再扣第二次净债务、不使用历史负FCF转化率或DPS替代。"
+        )
+        self.notes.append(
+            "在运归并项目剩余寿命、借款比例及还款期限为可覆盖研究假设；未逐台审计退役准备金。"
+        )
+
+    def year(
+        self,
+        year: int,
+        revenue: float,
+        maintenance_revenue: float,
+        consolidation: float = 1.0,
+        utilization: float = 1.0,
+        *,
+        issue_price: float,
+    ) -> float:
+        p = self.policy
+        cfo = revenue - maintenance_revenue * utilization * self.operating_cost_margin
+        investment = (
+            self.investment_cash * consolidation
+            if year < self.base_year + p["existing_remaining_years"]
+            else 0.0
+        )
+        maintenance = maintenance_revenue * self.maintenance_margin
+        construction = (
+            sum(
+                max(0, min((year + 1) * 12, end) - max(year * 12, begin)) * monthly
+                for begin, end, monthly in self.capex
+            )
+            * consolidation
+        )
+        opening_debt = self.debt
+        placement = 0.0
+        placement_date = month_index(self.transaction.get("placement_listing_date"))
+        if placement_date is not None and placement_date // 12 == year:
+            placement = float(self.transaction.get("placement_raise_cny_bn") or 0) * 1e9
+        principal = min(
+            opening_debt,
+            (
+                self.initial_principal
+                if year <= self.base_year + p["repayment_years"]
+                else 0
+            )
+            + sum(
+                amount / p["repayment_years"]
+                for start, amount in self.new_loans
+                if start <= year < start + p["repayment_years"]
+            ),
+        )
+        last_debt_year = max(
+            [self.base_year + p["repayment_years"]]
+            + [start + p["repayment_years"] - 1 for start, _ in self.new_loans]
+        )
+        if year >= last_debt_year:
+            principal = opening_debt  # contractual final payment clears float residue
+        interest = opening_debt * p["loan_rate"]
+        gap = max(
+            0.0,
+            construction
+            + maintenance
+            + interest
+            + principal
+            - cfo
+            - investment
+            - self.cash
+            - (placement / self.parent_fraction if self.parent_fraction else 0),
+        )
+        borrowing = min(gap, construction * p["debt_fraction"])
+        # Mid-year draw assumption: half a year's interest on new loans.
+        interest += borrowing * p["loan_rate"] / 2
+        if borrowing:
+            self.new_loans.append((max(year + 1, self.last_cod_year + 1), borrowing))
+        self.debt += borrowing - principal
+        free_cash = (
+            cfo
+            + investment
+            - maintenance
+            - construction
+            - interest
+            - principal
+            + borrowing
+        )
+        funding = fund_cash(free_cash * self.parent_fraction,
+                            self.cash * self.parent_fraction + placement, issue_price)
+        equity_cash = funding["distribution"]
+        # Unspent reserves are released once at the finite asset's end.
+        release = funding["closing_cash"] if year == self.end_year else 0.0
+        funding["closing_cash"] -= release
+        equity_cash += release
+        self.rows.append(
+            {
+                "year": year,
+                "operating_cash": cfo,
+                "investment_cash": investment,
+                "parent_cash_fraction": self.parent_fraction,
+                "maintenance_capex": maintenance,
+                "construction_capex": construction,
+                "interest": interest,
+                "debt_repayment": principal,
+                "new_borrowing": borrowing,
+                **funding,
+                "opening_cash": self.cash * self.parent_fraction,
+                "reserve_release": release,
+                "placement_cash": placement,
+                "funding_gap": gap,
+                "equity_cash_flow": equity_cash,
+                "closing_debt": self.debt,
+            }
+        )
+        self.cash = funding["closing_cash"] / self.parent_fraction if self.parent_fraction else 0.0
+        return equity_cash

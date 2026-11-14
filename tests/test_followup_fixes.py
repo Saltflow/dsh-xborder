@@ -36,7 +36,7 @@ def test_platform_bridge_uses_disclosed_share_tranches_and_dates():
     assert bridge["placement_listing_date"] == "2026-06-10"
     assert bridge["closing_date"] == "2026-01"
     # No 31.263bn double dilution: final shares are the disclosed 18.317bn.
-    assert projection.years[-1].shares == pytest.approx(18.316524953e9)
+    assert projection.years[-1].shares - sum(r["new_shares"] for r in bridge["cash_flow_schedule"][:7]) == pytest.approx(18.316524953e9)
     # 2026 EPS uses a weighted count between the two listing dates.
     assert 17.37 < bridge["period_shares_bn"] < 18.32
 
@@ -48,21 +48,11 @@ def test_platform_first_year_share_count_ignores_closing_date():
     assert first.shares > 17.37e9  # purchase shares listed 2026-01-13
 
 
-def test_insurance_yield_is_equity_scaled_contribution_rate():
+def test_insurance_group_proxy_is_explicit():
     _, model = _insurance_model()
-    base = model["projections"]["base"]
-    bridge = base.bridge
-    assert bridge["investment_base"] == "equity"
-    assert bridge["investment_rate_on_equity"] == pytest.approx(
-        model["scenarios"]["base"]["drivers"]["investment_yield"]
-    )
-    warnings = "\n".join(model["warnings"])
-    assert "分母是股东权益" in warnings
-    assert "不是投资资产" in warnings
-    assert "校准公式闭合" in warnings
-    # The cross-scenario label no longer calls it an investment-asset yield.
-    cross_labels = " ".join(item["label"] for item in model["cross"].values())
-    assert "权益投资贡献率" in cross_labels
+    assert "集团ROE" in model["profile_label"]
+    assert "子公司财险COR" in " ".join(model["warnings"])
+    assert model["projections"]["base"].terminal_mode == "equity_reinvestment"
 
 
 def test_peers_accept_curated_only_ticker_through_unified_resolver():

@@ -115,6 +115,9 @@ def generic_history() -> CompanyHistory:
 def test_a1_quote_prices_are_converted_from_financial_currency():
     history = generic_history()
     history.company = company("generic", "HKD")
+    for year in history.years:
+        year.dps = year.eps * 0.4
+        year.payout = 0.4
     history.current_price = 21.465
     history.fx_current = 0.9
     history.current_price_fin = 21.465 * 0.9
