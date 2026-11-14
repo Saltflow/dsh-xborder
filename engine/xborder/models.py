@@ -353,6 +353,13 @@ class Projection:
     # deducted), "dps" for financials / data-limited companies.
     cash_flow_basis: str = "dps"
     net_debt: float = 0.0
+    # "perpetual" (Gordon terminal) or "exhaustible" (finite reserve tail).
+    terminal_mode: str = "perpetual"
+    reserve_start_mmboe: float | None = None
+    reserve_life_years: float | None = None
+    reserve_end_mmboe: float | None = None
+    reserve_tail_years: float = 0.0
+    reserve_tail_cash_flow: float = 0.0
 
 
 @dataclass

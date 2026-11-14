@@ -41,6 +41,13 @@ companies:
           - {period: "2023", value: 678.0, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2024/0402/2024040202011_c.pdf"}
           - {period: "2024", value: 726.8, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0408/2025040800614_c.pdf"}
           - {period: "2025", value: 777.3, source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900765_c.pdf"}
+      proved_reserves_mmboe:
+        label: 探明储量
+        unit: mmboe
+        points:
+          - {period: "2025", value: 7770.0, source: "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/202603/t20260326_120621.html"}
+        notes:
+          - "2025 年末净探明储量 77.7 亿 BOE；仅登记已披露的 2025 年点，不补造历史序列。"
       realized_gas_price_usd_mcf:
         label: 实现气价
         unit: USD/mcf

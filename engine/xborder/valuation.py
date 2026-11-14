@@ -18,7 +18,11 @@ from copy import deepcopy
 from statistics import median
 from typing import Callable
 
-from .cashflow import resolve_cash_flow, should_fallback_to_dps
+from .cashflow import (
+    resolve_cash_flow,
+    should_fallback_to_dps,
+    terminal_value_at_horizon,
+)
 from .config import Settings
 from .diagnostics import growth_diagnostics
 from .drivers import build_driver_model
@@ -482,16 +486,9 @@ def project(
 
 
 def perpetual_terminal_value(projection: Projection, hurdle: float) -> float | None:
-    """Gordon terminal value of the final projected cash flow."""
+    """Terminal value: Gordon for going concerns, finite reserve tail otherwise."""
 
-    if not projection.years:
-        return None
-    final = projection.years[-1]
-    cash = final.fcf if projection.cash_flow_basis == "fcff" else final.dps
-    growth = projection.perpetual_growth
-    if not cash or cash <= 0 or hurdle <= growth or growth <= -1:
-        return None
-    return cash * (1.0 + growth) / (hurdle - growth)
+    return terminal_value_at_horizon(projection, hurdle)
 
 
 def price_for_hurdle(projection: Projection, hurdle: float) -> float:
@@ -537,7 +534,12 @@ def solve_irr(price: float, projection: Projection) -> float | None:
     def f(rate: float) -> float:
         return price_for_hurdle(projection, rate) - price
 
-    low, high = max(-0.95, projection.perpetual_growth + 1e-6), 1.50
+    low = (
+        -0.95
+        if projection.terminal_mode == "exhaustible"
+        else max(-0.95, projection.perpetual_growth + 1e-6)
+    )
+    high = 1.50
     f_low, f_high = f(low), f(high)
     if f_low == 0:
         return low

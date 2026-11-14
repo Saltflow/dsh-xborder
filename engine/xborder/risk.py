@@ -252,4 +252,10 @@ def risks_for(company: Company) -> list[str]:
 
 
 def model_failure_conditions(company: Company) -> list[str]:
-    return list(GENERIC_MODEL_FAILURE)
+    rows = list(GENERIC_MODEL_FAILURE)
+    if company.subsector == "oil_gas":
+        rows[0] = (
+            "油气储量是有限存量：结算价/成本、储量替代率与 R/P 寿命决定终值；"
+            "模型不用 2.5% 永续增长掩盖储量耗尽。"
+        )
+    return rows

@@ -178,6 +178,10 @@ def _bundle_json(bundle: ReportBundle) -> dict:
                 "perpetual_growth": result.projection.perpetual_growth,
                 "cash_flow_basis": result.projection.cash_flow_basis,
                 "net_debt": result.projection.net_debt,
+                "terminal_mode": result.projection.terminal_mode,
+                "reserve_life_years": result.projection.reserve_life_years,
+                "reserve_start_mmboe": result.projection.reserve_start_mmboe,
+                "reserve_end_mmboe": result.projection.reserve_end_mmboe,
                 "assumptions": result.projection.assumptions,
                 "warnings": result.warnings,
                 "years": [

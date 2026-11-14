@@ -562,6 +562,7 @@ function summarize(bundle) {
         ? `FCFF 永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`
         : `DPS 永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`,
     cashFlowBasis: base.cash_flow_basis ?? null,
+    terminalMode: base.terminal_mode ?? null,
     warnings: base.warnings ?? [],
   }
 }

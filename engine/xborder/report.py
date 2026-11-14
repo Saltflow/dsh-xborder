@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .cashflow import terminal_value_at_horizon
 from .history import (
     capital_allocation,
     central_price_series,
@@ -93,7 +94,8 @@ def _model_text(bundle: ReportBundle) -> list[str]:
         return [
             "**能源模型**：收入视为“产量/发电量 × 实现价格/电价”的合并结果；"
             "正常化净利率吸收全口径成本；用 (CFO − Capex)/净利润 检验资本开支后的现金转化；"
-            "第 7 年后用 FCFF 永续增长（g=2.5%），无退出 PE。",
+            "油气子模型按探明储量做有限期 DCF，储量耗尽后不再永续增长；"
+            "其余能源子模型才使用 FCFF 永续增长，且无退出 PE。",
             "**不做的部分**：没有把煤炭、电力、铁路、煤化工逐项 SOTP。结构化数据不含分部产量/价格，"
             "强行拆分会产生伪精确；分部信息只在风险与缺失数据中提示。",
         ]
@@ -804,6 +806,27 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
     projection = base.projection
     growth = projection.perpetual_growth
     final = projection.years[-1] if projection.years else None
+    if projection.terminal_mode == "exhaustible":
+        tail_value = terminal_value_at_horizon(projection, 0.07) or 0.0
+        table = md_table(
+            ["项目", "数值", "含义"],
+            [
+                ["现金流口径", "FCFF", "企业自由现金流；扣净债务后为股权价值"],
+                ["终值口径", "有限储量", "储量耗尽后不再永续增长"],
+                ["探明储量", f"{projection.reserve_start_mmboe:,.0f} mmboe" if projection.reserve_start_mmboe else "—", "2025 年末净探明储量"],
+                ["R/P", f"{projection.reserve_life_years:.1f} 年" if projection.reserve_life_years else "—", "探明储量 / 年产量"],
+                ["7 年末剩余储量", f"{projection.reserve_end_mmboe:,.0f} mmboe" if projection.reserve_end_mmboe is not None else "—", "显式期后仍需开采的储量"],
+                ["剩余储量年金", _money(projection.reserve_tail_cash_flow, bundle.target.company.financial_currency) if projection.reserve_tail_cash_flow else "—", f"按最后一年现金流的 {projection.reserve_tail_years:.1f} 年不增长年金"],
+                ["7% 折现的储量终值", _money(tail_value, bundle.target.company.financial_currency) if tail_value else "—", "剩余储量年金在预测期末的现值"],
+                ["净债务" if projection.net_debt >= 0 else "净现金", _money(abs(projection.net_debt), bundle.target.company.financial_currency) if projection.net_debt else "—", "有息负债 - 现金；净现金加回股权价值"],
+                ["当前价隐含 IRR", _pct(base.current_irr) if base.current_irr is not None else "—", "按同一有限储量 DCF 反解"],
+            ],
+        )
+        text = (
+            "油气储量是有限存量：显式期后只按剩余储量计算不增长年金，耗尽后不再有 Gordon 永续终值。"
+            "未分配 FCFF 已包含在现金流折现中，不在终值里重复加回；低派息只改变现金留存，不创造永续增长。"
+        )
+        return table, text
     if projection.cash_flow_basis == "fcff":
         final_cf = final.fcf if final else None
         terminal = (
@@ -1074,7 +1097,8 @@ def _estimated_items(bundle: ReportBundle) -> list[str]:
     items = [
         "正常化净利率/FCF转化率取最近7个财年去极值均值（7年以上去2高2低，5–6年去1高1低）；"
         "银行ROE取最近3年均值；派息率取最近3年中位数。"
-        "第 7 年后按现金流口径（FCFF 或 DPS）以 g=2.5% 永续增长；无退出 PE/PB。这是**假设**，不是公司指引。",
+        "第 7 年后普通标的按现金流口径（FCFF 或 DPS）永续增长；"
+                    "油气按探明储量耗尽后转不增长年金；无退出 PE/PB。这是**假设**，不是公司指引。",
         "收入增长不使用单一7年CAGR：先看最近2年与最新报告期同比，"
         "若历史CAGR为正但近期为负，基准增长降为0%，不自动假设均值回归；"
         "并购只计入已公告且可量化的部分。",
@@ -1371,7 +1395,8 @@ def _driver_section(bundle: ReportBundle) -> str:
         "行业 KPI 模型用 7/10 年历史分布生成悲观/基准/乐观情景；"
         "无行业 KPI 的 statement 模型统一使用 growth_diagnostics"
         "（近期同比 + 去极值增长，并限制在近期+2pp 内）；"
-        "第 7 年后 FCFF/DPS 永续增长，不再用净利率 ±1pp 冒充业务情景。"
+        "第 7 年后普通标的 FCFF/DPS 永续增长；油气按探明储量做有限期，"
+        "不再用净利率 ±1pp 冒充业务情景。"
     )
     lines.append("")
     cross = bundle.cross_check or {}
@@ -2066,7 +2091,7 @@ def render_report(bundle: ReportBundle) -> str:
             ["当前价对应基准 IRR", _current_irr(base)],
             ["判断", status],
             ["距 7% 买入价", gap_text],
-            ["误差边界", "±15%–20%（永续增长率与正常化利润率是主要误差源）"],
+            ["误差边界", "±15%–20%（终值/储量寿命、正常化利润率与折现率是主要误差源）"],
         ]
     if not unavailable and company.price_currency != company.financial_currency:
         rows.insert(
@@ -2292,13 +2317,51 @@ def render_report(bundle: ReportBundle) -> str:
         )
         lines.append("")
     elif driver_active and not bundle.cross_check:
-        lines.append("## 4. 三情景假设：默认不生成 generic 对照")
+        lines.append("## 4. 三情景假设：业务驱动模型")
         lines.append("")
         lines.append(
-            "默认报告只使用业务驱动模型（见 2.6）；企业 generic 对照已停用，"
-            "不再展示第二套假设、七年预测或 generic 价格。ETF 另行使用指数"
-            " PE/PB 聚合口径，不使用企业 generic 模型。"
+            "主估值使用业务驱动模型（见 2.6）；企业 generic 对照已停用，"
+            "不展示第二套假设。以下预测、hurdle 价、终值和隐含指标均来自"
+            "同一条业务驱动链。ETF 另行使用指数 PE/PB 聚合口径。"
         )
+        lines.append("")
+        lines.append("### 4.1 基准情景七年预测")
+        lines.append("")
+        lines.append(_projection_table(bundle))
+        lines.append("")
+        final_row = base.projection.years[-1] if base.projection.years else None
+        if base.projection.terminal_mode == "exhaustible":
+            endpoint = final_row.fcf if final_row else None
+            endpoint_note = "油气标的按探明储量有限期，储量耗尽后不永续；无退出 PE/PB。"
+        elif base.projection.cash_flow_basis == "fcff":
+            endpoint = final_row.fcf if final_row else None
+            endpoint_note = "普通标的按 FCFF 永续增长；无退出 PE/PB。"
+        else:
+            endpoint = final_row.dps if final_row else None
+            endpoint_note = "金融/净债务不可得按 DPS 永续；无退出 PE/PB。"
+        lines.append(
+            f"基准情景终点现金流：**{_price(endpoint, company.financial_currency)}**；" + endpoint_note
+        )
+        lines.append("")
+        lines.append("## 5. Hurdle 估值：5% / 7% / 9%")
+        lines.append("")
+        lines.append(_hurdle_table(bundle))
+        lines.append("")
+        lines.append(
+            "价格为对应 hurdle 下、剩余现金流的贴现值；不是目标价，"
+            "而是“在这个价格买入，长期年化回报约等于该 hurdle”的上限。"
+        )
+        lines.append("")
+        terminal_table, terminal_text = _terminal_cross_check(bundle)
+        lines.append("### 5.1 终值口径与当前价隐含 IRR")
+        lines.append("")
+        lines.append(terminal_table)
+        lines.append("")
+        lines.append(terminal_text)
+        lines.append("")
+        lines.append("## 6. 当前市价隐含的盈利与增长预期")
+        lines.append("")
+        lines.append(_implied_table(bundle))
         lines.append("")
     else:
         lines.append(
@@ -2337,11 +2400,24 @@ def render_report(bundle: ReportBundle) -> str:
             lines.append("")
         lines.append(_projection_table(bundle))
         lines.append("")
-        lines.append(
-            f"基准情景第 7 年末 DPS：**{_price(base.projection.years[-1].dps if base.projection.years else None, company.financial_currency)}**，"
-            f"之后按 g={base.projection.perpetual_growth * 100:.1f}% 永续增长；"
-            "不再使用第 7 年退出 PE/PB 目标价。"
-        )
+        if base.projection.terminal_mode == "exhaustible":
+            lines.append(
+                f"基准情景第 7 年末 FCFF：**{_price(base.projection.years[-1].fcf if base.projection.years else None, company.financial_currency)}**；"
+                f"之后按剩余储量 {base.projection.reserve_tail_years:.1f} 年不增长年金，"
+                "储量耗尽后终值为零；不再使用第 7 年退出 PE/PB 目标价。"
+            )
+        elif base.projection.cash_flow_basis == "fcff":
+            lines.append(
+                f"基准情景第 7 年末 FCFF：**{_price(base.projection.years[-1].fcf if base.projection.years else None, company.financial_currency)}**，"
+                f"之后按 g={base.projection.perpetual_growth * 100:.1f}% 永续增长；"
+                "不再使用第 7 年退出 PE/PB 目标价。"
+            )
+        else:
+            lines.append(
+                f"基准情景第 7 年末 DPS：**{_price(base.projection.years[-1].dps if base.projection.years else None, company.financial_currency)}**，"
+                f"之后按 g={base.projection.perpetual_growth * 100:.1f}% 永续增长；"
+                "不再使用第 7 年退出 PE/PB 目标价。"
+            )
         lines.append("")
         if (
             bundle.target.current_shares
@@ -2371,7 +2447,7 @@ def render_report(bundle: ReportBundle) -> str:
         )
         lines.append("")
         terminal_table, terminal_text = _terminal_cross_check(bundle)
-        lines.append("### 5.1 永续增长与当前价隐含 IRR")
+        lines.append("### 5.1 终值口径与当前价隐含 IRR")
         lines.append("")
         lines.append(terminal_table)
         lines.append("")

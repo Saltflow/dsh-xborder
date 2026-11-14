@@ -20,7 +20,11 @@ from datetime import date
 from statistics import median
 from typing import Any
 
-from .cashflow import resolve_cash_flow, should_fallback_to_dps
+from .cashflow import (
+    resolve_cash_flow,
+    should_fallback_to_dps,
+    terminal_value_at_horizon,
+)
 from .models import (
     PERPETUAL_GROWTH,
     Assumptions,
@@ -615,12 +619,7 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]
     count = len(years)
     if count == 0 or rate <= -1:
         return []
-    terminal = 0.0
-    final = years[-1]
-    cash_final = final.fcf if projection.cash_flow_basis == "fcff" else final.dps
-    growth = projection.perpetual_growth
-    if cash_final and cash_final > 0 and rate > growth and growth > -1:
-        terminal = cash_final * (1.0 + growth) / (rate - growth)
+    terminal = terminal_value_at_horizon(projection, rate) or 0.0
     start_year = years[0].year - 1
     points: list[dict[str, float | int]] = []
     for horizon in range(0, count + 1):
@@ -928,6 +927,12 @@ def _project(
     warnings: list[str] = []
     bridge: dict[str, Any] = {}
     driver_values = driver.drivers
+    terminal_mode = "perpetual"
+    reserve_start_mmboe: float | None = None
+    reserve_life_years: float | None = None
+    reserve_end_mmboe: float | None = None
+    reserve_tail_years = 0.0
+    reserve_tail_cash_flow = 0.0
 
     # The branches are kept explicit for auditability.
     if profile == "coal":
@@ -986,8 +991,18 @@ def _project(
         price0 = _latest(panel, "realized_oil_price_usd_bbl") or 0.0
         cost0 = _latest(panel, "lifting_cost_usd_boe") or 0.0
         production0 = _latest(panel, "net_production_mmboe") or 0.0
+        reserves0 = _latest(panel, "proved_reserves_mmboe") or 0.0
         if price0 <= 0 or cost0 <= 0 or price0 <= cost0 or production0 <= 0:
             raise ValueError("oil model needs price, cost and production")
+        if reserves0 <= 0:
+            raise ValueError(
+                "oil model needs proved reserves (mmboe); refusing perpetual growth"
+            )
+        terminal_mode = "exhaustible"
+        reserve_start_mmboe = float(reserves0)
+        reserve_life_years = float(reserves0) / production0
+        remaining_reserves = float(reserves0)
+        last_production = 0.0
         base_levy = special_levy_per_bbl(price0)
         base_gross_cny_mm = (
             production0 * (price0 - cost0 - base_levy) * USD_CNY
@@ -1005,7 +1020,12 @@ def _project(
                 * driver_values["cost_factor"]
                 * (1.02 ** max(0, index - 1))
             )
-            production = production0 * (1.0 + driver_values["volume_growth"]) ** index
+            desired_production = (
+                production0 * (1.0 + driver_values["volume_growth"]) ** index
+            )
+            production = min(desired_production, max(0.0, remaining_reserves))
+            remaining_reserves -= production
+            last_production = production
             levy = special_levy_per_bbl(price)
             gross_profit_usd_mm = production * (price - cost - levy)
             gross_profit_cny_mm = gross_profit_usd_mm * USD_CNY
@@ -1043,9 +1063,17 @@ def _project(
             )
             equity += net_income * (1.0 - payout)
         bridge = bridge_year or {}
+        reserve_end_mmboe = max(0.0, remaining_reserves)
+        # last_production is tracked on the actual (reserve-constrained) path.
+        if remaining_reserves > 0 and last_production > 0:
+            reserve_tail_years = remaining_reserves / last_production
+            reserve_tail_cash_flow = float(rows[-1].fcf or 0.0)
         warnings.append(
-            "油气链：产量来自年报净产量；油价/成本为 7 年水平；"
-            "特别收益金按 65 美元起征、5 级超额累进（含速算扣除数）计算；"
+            "油气链：产量来自年报净产量；探明储量来自 2025 年报，"
+            f"R/P≈{reserve_start_mmboe / production0:.1f} 年；"
+            "储量耗尽后终值为剩余储量年金（不增长），不再使用永续增长；"
+            "油价/成本为 7 年水平；特别收益金按 65 美元起征、"
+            "5 级超额累进（含速算扣除数）计算；"
             f"USD/CNY 使用 {USD_CNY:.2f}，需手工复核。"
         )
 
@@ -1393,6 +1421,12 @@ def _project(
         ),
         cash_flow_basis=cash_flow_basis,
         net_debt=net_debt,
+        terminal_mode=terminal_mode,
+        reserve_start_mmboe=reserve_start_mmboe,
+        reserve_life_years=reserve_life_years,
+        reserve_end_mmboe=reserve_end_mmboe,
+        reserve_tail_years=reserve_tail_years,
+        reserve_tail_cash_flow=reserve_tail_cash_flow,
     )
 
 

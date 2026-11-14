@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 
 import pytest
+from xborder.cashflow import terminal_value_at_horizon
 from xborder.drivers import build_driver_model, dcf_path, special_levy_per_bbl
 from xborder.models import Assumptions, Company, CompanyHistory, FiscalYear
 from xborder.valuation import price_for_hurdle
@@ -67,6 +68,7 @@ def panel(profile: str) -> dict:
             "realized_oil_price_usd_bbl": [60, 40, 70, 90, 80, 75, 65],
             "lifting_cost_usd_boe": [30, 28, 29, 30, 29, 28, 28],
             "net_production_mmboe": [500, 520, 550, 580, 620, 660, 700],
+            "proved_reserves_mmboe": [7000, 7100, 7200, 7300, 7400, 7500, 8000],
         }
     elif profile == "insurance":
         metrics = {"combined_ratio": [0.99, 0.98, 0.97, 0.98, 0.99, 0.98, 0.97]}
@@ -187,9 +189,39 @@ def test_oil_special_levy_brackets_and_bridge():
     assert bridge["gross_profit_usd_mm"] > 0
 
 
-def test_dcf_path_discounts_dividends_and_terminal_value():
+def test_oil_reserve_model_is_exhaustible():
     c = company("00883.HK", "energy", "oil_gas")
     model = build_driver_model(history(c), panel("oil_gas"), assumptions(), 7)
+    assert model and model["status"] == "ok"
+    projection = model["projections"]["base"]
+    assert projection.terminal_mode == "exhaustible"
+    assert projection.reserve_life_years == pytest.approx(8000 / 700)
+    assert projection.reserve_start_mmboe == pytest.approx(8000.0)
+    assert projection.reserve_end_mmboe is not None
+    assert projection.reserve_end_mmboe < projection.reserve_start_mmboe
+    assert projection.reserve_tail_years > 0
+    assert projection.reserve_tail_cash_flow > 0
+
+
+def test_oil_without_reserves_is_unavailable_not_perpetual():
+    c = company("00883.HK", "energy", "oil_gas")
+    missing = panel("oil_gas")
+    for metric in missing["tier2"]["metrics"]:
+        if metric["key"] == "proved_reserves_mmboe":
+            missing["tier2"]["metrics"].remove(metric)
+            break
+    model = build_driver_model(history(c), missing, assumptions(), 7)
+    assert model
+    assert model["status"] == "unavailable"
+    assert "proved reserves" in model["reason"]
+
+
+def test_dcf_path_discounts_dividends_and_terminal_value():
+    c = company("00883.HK", "energy", "oil_gas")
+    h = history(c)
+    h.latest.debt = 100.0
+    h.latest.cash = 0.0
+    model = build_driver_model(h, panel("oil_gas"), assumptions(), 7)
     assert model and model["status"] == "ok"
     projection = model["projections"]["base"]
     path = dcf_path(projection, 0.07)
@@ -197,11 +229,10 @@ def test_dcf_path_discounts_dividends_and_terminal_value():
     assert path[0]["value"] == pytest.approx(
         price_for_hurdle(projection, 0.07)
     )
-    assert path[-1]["value"] == pytest.approx(
-        projection.years[-1].dps
-        * (1.0 + projection.perpetual_growth)
-        / (0.07 - projection.perpetual_growth)
-    )
+    terminal = terminal_value_at_horizon(projection, 0.07) or 0.0
+    shares = projection.years[-1].shares
+    expected_end = (terminal - projection.net_debt) / shares if shares else 0.0
+    assert path[-1]["value"] == pytest.approx(expected_end)
 
 
 def test_oil_cross_scenario_paths_include_price_cost_volume_mix():

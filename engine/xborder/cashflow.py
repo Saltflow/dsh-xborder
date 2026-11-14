@@ -7,7 +7,7 @@ valuation so the basis cannot diverge between the projection and the DCF.
 
 from __future__ import annotations
 
-from .models import CompanyHistory
+from .models import CompanyHistory, Projection
 from .policy import FCF_FALLBACK_HURDLE
 
 FINANCIAL_PROFILES = frozenset({"bank", "insurance"})
@@ -72,3 +72,42 @@ def should_fallback_to_dps(
         net_debt=net_debt,
     )
     return equity is None or equity <= 0
+
+
+def reserve_tail_value(projection: Projection, hurdle: float) -> float:
+    """PV at the forecast horizon of the remaining finite reserve tail.
+
+    The tail is an annuity of the last projected annual cash flow for the
+    remaining reserve life, with no growth; the final partial year is
+    included.  This replaces the Gordon perpetuity for exhaustible assets.
+    """
+
+    annual = float(projection.reserve_tail_cash_flow or 0.0)
+    years = float(projection.reserve_tail_years or 0.0)
+    if annual <= 0 or years <= 0 or hurdle <= -1:
+        return 0.0
+    full_years = int(years)
+    fraction = years - full_years
+    value = sum(annual / ((1.0 + hurdle) ** index) for index in range(1, full_years + 1))
+    if fraction > 0:
+        value += (
+            annual
+            * fraction
+            / ((1.0 + hurdle) ** (full_years + 1))
+        )
+    return value
+
+
+def terminal_value_at_horizon(projection: Projection, hurdle: float) -> float | None:
+    """Terminal value at the end of the explicit forecast."""
+
+    if projection.terminal_mode == "exhaustible":
+        return reserve_tail_value(projection, hurdle)
+    if not projection.years:
+        return None
+    final = projection.years[-1]
+    cash = final.fcf if projection.cash_flow_basis == "fcff" else final.dps
+    growth = projection.perpetual_growth
+    if not cash or cash <= 0 or hurdle <= growth or growth <= -1:
+        return None
+    return cash * (1.0 + growth) / (hurdle - growth)

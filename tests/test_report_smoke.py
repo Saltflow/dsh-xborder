@@ -53,7 +53,7 @@ def test_energy_report_renders_without_error():
     assert "# 跨市场投研报告" in markdown
     assert "价格纪律" in markdown
     assert "7% hurdle" in markdown
-    assert "永续增长与当前价隐含 IRR" in markdown
+    assert "终值口径与当前价隐含 IRR" in markdown
 
 
 def test_financial_report_renders_without_revenue():
