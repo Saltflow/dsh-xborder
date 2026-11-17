@@ -1,7 +1,6 @@
 from datetime import date
 
 import pytest
-from xborder.config import settings_for
 from xborder.models import (
     Assumptions,
     Company,
@@ -11,7 +10,6 @@ from xborder.models import (
 )
 from xborder.valuation import (
     apply_overrides,
-    build_heatmap,
     price_discipline,
     price_for_hurdle,
     project,
@@ -215,23 +213,6 @@ def test_apply_overrides_shifts_all_scenarios():
     assert assumptions.high["terminal_pe"] == 13.0
 
 
-def test_heatmap_shape_and_base_cell():
-    history = _history("financial")
-    assumptions = Assumptions(
-        sector="financial",
-        base={"roe": 0.10, "payout": 0.50, "terminal_pb": 1.0},
-        low={"roe": 0.06, "payout": 0.40, "terminal_pb": 0.8},
-        high={"roe": 0.14, "payout": 0.60, "terminal_pb": 1.2},
-        fixed={"buyback": 0.0, "forecast_years": 7.0},
-    )
-    heat = build_heatmap(history, assumptions, settings_for())
-    assert len(heat["x_values"]) == 7
-    assert len(heat["y_values"]) == 7
-    assert len(heat["values"]) == 7
-    assert all(len(row) == 7 for row in heat["values"])
-    base_projection = project(history, assumptions, "base")
-    expected = price_for_hurdle(base_projection, 0.07)
-    assert heat["values"][3][3] == pytest.approx(expected, rel=1e-3)
 
 
 def test_price_discipline_directions():

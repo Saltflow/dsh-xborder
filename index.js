@@ -6,7 +6,7 @@
  * in a temporary directory, reads the generated JSON + Markdown, and returns a
  * compact summary plus the full report.  No market data is hardcoded here.
  */
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { spawn } from 'node:child_process'
 import {
   existsSync,
@@ -26,7 +26,9 @@ export const inject = ['webServer']
 
 const PACKAGE_DIR = dirname(fileURLToPath(import.meta.url))
 const RESEARCH_PATH = '/xborder/research'
-const MAX_BODY_BYTES = 16 * 1024
+const RECALCULATE_PATH = '/xborder/recalculate'
+// Portable fixed snapshots include financial histories and project tables.
+const MAX_BODY_BYTES = 4 * 1024 * 1024
 const STDERR_TAIL_BYTES = 5000
 const DEFAULT_TIMEOUT_MS = 300_000
 const activeResearch = new Map()
@@ -408,7 +410,6 @@ function centralSeries(history, financial) {
 function forecastSeries(bundle, key, financial) {
   const result = bundle?.valuations?.[key]
   if (!result) return []
-  const scenarioRoe = number(result.assumptions?.roe)
   return (result.years || []).map((year) => ({
     year: year.year,
     revenue: number(year.revenue),
@@ -417,7 +418,7 @@ function forecastSeries(bundle, key, financial) {
     dps: number(year.dps),
     bvps: number(year.bvps),
     fcf: number(year.fcf),
-    roe: financial ? scenarioRoe : null,
+    roe: financial ? number(year.roe) : null,
   }))
 }
 
@@ -499,7 +500,6 @@ function summarize(bundle) {
       high: forecastSeries(bundle, 'high', financial),
     },
     central: hostCentral(bundle?.central) ?? centralSeries(target, financial),
-    heatmap: bundle?.heatmap ?? null,
     assumptions: bundle?.assumptions?.base ?? {},
     rationale: bundle?.assumptions?.rationale ?? {},
     fixed: bundle?.assumptions?.fixed ?? {},
@@ -559,7 +559,7 @@ function summarize(bundle) {
       growth: number(base.implied_growth),
       roe: number(base.implied_roe),
     },
-    terminalBasis: base.terminal_mode === 'nuclear_lifecycle' ? '核电投产表 · 有限期股东现金流（含融资估算）' : `${base.cash_flow_basis === 'fcff' ? 'FCFF 代理' : 'DPS'} ${
+    terminalBasis: base.terminal_mode === 'nuclear_lifecycle' ? '核电投产表 · 有限期股东现金流（含融资估算）' : `${base.cash_flow_basis === 'fcff' ? 'FCFF 代理' : base.cash_flow_basis === 'fcfe' ? 'FCFE 代理' : 'DPS'} ${
       base.terminal_mode === 'exhaustible'
         ? '有限储量 DCF'
         : `永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`
@@ -584,7 +584,7 @@ function readableError(stderr, fallback) {
   return preferred.replace(/^ERROR:\s*/i, '').slice(0, 500)
 }
 
-function runResearch(settings, symbol, refresh = false, signal = null) {
+function runResearch(settings, symbol, refresh = false, signal = null, experiment = null) {
   return new Promise((resolvePromise) => {
     const enginePackage = join(settings.engineDir, 'xborder', '__main__.py')
     if (!existsSync(enginePackage)) {
@@ -609,14 +609,15 @@ function runResearch(settings, symbol, refresh = false, signal = null) {
       '--json',
       jsonPath,
     ]
-    if (refresh) args.push('--refresh')
+    if (experiment) args.splice(2, 2, 'recalculate', '--input', '-')
+    if (refresh && !experiment) args.push('--refresh')
 
     let child
     try {
       child = spawn(settings.pythonCommand, args, {
         cwd: settings.engineDir,
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: [experiment ? 'pipe' : 'ignore', 'pipe', 'pipe'],
         env: {
           ...process.env,
           PYTHONUTF8: '1',
@@ -646,6 +647,10 @@ function runResearch(settings, symbol, refresh = false, signal = null) {
       resolvePromise(value)
     }
 
+    if (experiment) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(JSON.stringify(experiment))
+    }
     child.stdout.setEncoding('utf8')
     child.stdout.on('data', (chunk) => {
       stdout = (stdout + chunk).slice(-STDERR_TAIL_BYTES)
@@ -679,11 +684,12 @@ function runResearch(settings, symbol, refresh = false, signal = null) {
         const markdown = readFileSync(markdownPath, 'utf8')
         const success = {
           ok: true,
-          summary: summarize(bundle),
+          summary: bundle.defaults ? null : summarize(bundle),
+          workbench: bundle.defaults || bundle.workbench || null,
           report: markdown,
           generatedAt: new Date().toISOString(),
         }
-        recordResearch(settings, success)
+        if (!experiment) recordResearch(settings, success)
         finish(success)
       } catch (error) {
         finish({
@@ -791,16 +797,16 @@ async function readWebBody(request) {
   return new TextDecoder().decode(merged)
 }
 
-function createResearchJob(settings, symbol, refresh) {
+function createResearchJob(settings, symbol, refresh, experiment = null, jobKey = symbol) {
   const controller = new AbortController()
   const job = {
     subscribers: 0,
     controller,
     promise: null,
   }
-  job.promise = runResearch(settings, symbol, refresh, controller.signal)
+  job.promise = runResearch(settings, symbol, refresh, controller.signal, experiment)
   job.promise.finally(() => {
-    if (activeResearch.get(symbol) === job) activeResearch.delete(symbol)
+    if (activeResearch.get(jobKey) === job) activeResearch.delete(jobKey)
   })
   return job
 }
@@ -945,11 +951,12 @@ export function apply(ctx, config) {
     'xborder.cached-route',
   )
 
+  for (const routePath of [RESEARCH_PATH, RECALCULATE_PATH]) {
   ctx.effect(
     () =>
       webServer.register({
         kind: 'exact',
-        path: RESEARCH_PATH,
+        path: routePath,
         handler: async (request, response) => {
           if (!trusted(request, hostOrigin(webServer))) {
             sendJson(response, 403, { ok: false, error: 'forbidden' })
@@ -989,7 +996,11 @@ export function apply(ctx, config) {
             })
             return
           }
-          const symbol = String(body?.symbol ?? '').trim()
+          const experiment = routePath === RECALCULATE_PATH ? body : null
+          const symbol = experiment ? 'snapshot' : String(body?.symbol ?? '').trim()
+          const jobKey = experiment
+            ? `experiment:${createHash('sha256').update(JSON.stringify(body)).digest('hex')}`
+            : `${symbol}:${body?.refresh === true}`
           if (!/^[A-Za-z0-9.\-]{1,20}$/.test(symbol)) {
             sendJson(response, 400, {
               ok: false,
@@ -1002,7 +1013,7 @@ export function apply(ctx, config) {
           logger.info?.(
             `xborder: researching ${symbol}${refresh ? ' (refresh)' : ''}`,
           )
-          let job = activeResearch.get(symbol)
+          let job = activeResearch.get(jobKey)
           if (!job && activeResearch.size >= 2) {
             sendJson(response, 429, {
               ok: false,
@@ -1012,8 +1023,8 @@ export function apply(ctx, config) {
             return
           }
           if (!job) {
-            job = createResearchJob(settings, symbol, refresh)
-            activeResearch.set(symbol, job)
+            job = createResearchJob(settings, symbol, refresh, experiment, jobKey)
+            activeResearch.set(jobKey, job)
           }
           job.subscribers += 1
           let aborted = false
@@ -1049,6 +1060,7 @@ export function apply(ctx, config) {
           }
         },
       }),
-    'xborder.research-route',
+    `xborder.route.${routePath}`,
   )
+  }
 }

@@ -20,6 +20,7 @@ from .cashflow import (
     terminal_value_at_horizon,
     valuation_years,
 )
+from .model_specs import annual
 from .models import (
     PERPETUAL_GROWTH,
     Assumptions,
@@ -226,7 +227,7 @@ def _history_summary(
         ]
         return {
             "revenue_growth": _range_summary(growth),
-            "gross_margin": _range_summary(margins),
+            "net_margin": _range_summary(margins),
             "payout": _range_summary(payouts),
         }
     keys = {
@@ -869,7 +870,11 @@ def _project(
     equity = equity0
     warnings: list[str] = []
     bridge: dict[str, Any] = {}
-    driver_values = driver.drivers
+    operating_path = []
+    source_values = driver.drivers
+    driver_values = annual(source_values, 0)
+    payout = driver_values.get("payout", payout)
+    fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
     terminal_mode = "perpetual"
     reserve_start_mmboe: float | None = None
     reserve_life_years: float | None = None
@@ -887,16 +892,22 @@ def _project(
         base_spread = price0 - cost0
         if base_spread <= 0:
             raise ValueError("coal model needs positive price-cost spread")
+        volume_scale = 1.0
         for index in range(1, forecast_years + 1):
+            driver_values = annual(source_values, index - 1)
+            payout = driver_values.get("payout", payout)
+            fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
             price = price0 * driver_values["price_factor"]
             cost = cost0 * driver_values["cost_factor"]
+            volume_scale *= 1.0 + driver_values["volume_growth"]
             revenue = (
                 revenue0
-                * (1.0 + driver_values["volume_growth"]) ** index
+                * volume_scale
                 * (price / price0)
             )
             margin_ratio = (price - cost) / base_spread
             net_income = net_income0 * (revenue / revenue0) * margin_ratio
+            operating_path.append(dict(year=latest.year+index, price=price, cost=cost, volume_scale=volume_scale, spread_ratio=margin_ratio, revenue=revenue, net_income=net_income, fcf_conversion=fcf_conversion))
             if not bridge:
                 bridge = {
                     "year": latest.year + index,
@@ -962,7 +973,11 @@ def _project(
             raise ValueError("增量所得税率须在0–100%内")
         base_levy = special_levy_per_bbl(price0)
         bridge_year = None
+        volume_scale = 1.0
         for index in range(1, forecast_years + 1):
+            driver_values = annual(source_values, index - 1)
+            payout = driver_values.get("payout", payout)
+            fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
             price = price0 * driver_values["price_factor"]
             cost = cost0 * driver_values["cost_factor"]
             desired_production = (
@@ -971,6 +986,7 @@ def _project(
             production = min(desired_production, max(0.0, remaining_reserves))
             remaining_reserves -= production
             last_production = production
+            tax_rate = driver_values["incremental_tax_rate"]
             levy = special_levy_per_bbl(price)
             scale = production / production0
             oil_delta = oil_revenue * (driver_values["price_factor"] - 1)
@@ -981,6 +997,7 @@ def _project(
                 net_income0 / 1e6 + (oil_delta + gas_delta - cost_delta - levy_delta) * (1-tax_rate)
             )
             net_income = net_income_cny_mm * 1e6
+            operating_path.append(dict(year=latest.year+index, price=price, cost=cost, production=production, remaining_reserves=remaining_reserves, oil_delta=oil_delta, gas_delta=gas_delta, cost_delta=cost_delta, levy_delta=levy_delta, tax_rate=tax_rate, usd_cny=fx, net_income=net_income, fcf_conversion=fcf_conversion))
             revenue = scale * (revenue0 + (oil_delta + gas_delta) * 1e6)
             if bridge_year is None:
                 bridge_year = {
@@ -1033,9 +1050,14 @@ def _project(
         if payout < 0:
             raise ValueError("派息率不能为负；资本追加须单独建模")
         path = []
+        volume_scale = 1.0
         for index in range(1, forecast_years + 1):
+            driver_values = annual(source_values, index - 1)
+            payout = driver_values.get("payout", payout)
+            fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
             if equity <= 0:
                 raise ValueError("保险集团资本耗尽，缺少增资方案，不能继续外推盈利")
+            roe = driver_values["roe"]
             opening = equity
             net_income = opening * roe
             dividend = max(net_income, 0.0) * payout
@@ -1066,13 +1088,18 @@ def _project(
         if equity0 <= 0:
             raise ValueError("bank model needs positive equity")
         loan_proxy0 = equity0 * BANK_LOANS_TO_EQUITY
+        volume_scale = 1.0
         for index in range(1, forecast_years + 1):
+            driver_values = annual(source_values, index - 1)
+            payout = driver_values.get("payout", payout)
+            fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
             asset_growth = driver_values["asset_growth"]
             if asset_growth <= -1.0:
                 raise ValueError("bank asset_growth must be greater than -100%")
             nim = driver_values["nim"]
             provision = driver_values["provision_ratio"]
-            scale = (1.0 + asset_growth) ** index
+            volume_scale *= 1.0 + asset_growth
+            scale = volume_scale
             revenue = revenue0 * (nim / nim0) * scale
             # The historical net income is already after credit cost and tax.
             # Scale it with NIM and asset growth as an after-tax baseline,
@@ -1086,6 +1113,7 @@ def _project(
             extra_provision_pretax = max(0.0, provision - prov0) * loan_proxy
             pretax = base_pretax - extra_provision_pretax
             net_income = pretax * (1.0 - TAX_RATE)
+            operating_path.append(dict(year=latest.year+index, nim=nim, provision_ratio=provision, asset_scale=scale, loan_proxy=loan_proxy, extra_provision=extra_provision_pretax, tax_rate=TAX_RATE, net_income=net_income, payout=payout))
             roe = net_income / equity if equity > 0 else None
             if not bridge:
                 bridge = {
@@ -1169,6 +1197,7 @@ def _project(
         for unit in units:
             warnings.extend(_nuclear_unit_notes(unit, latest.year + 1))
         for index in range(1, nuclear_cash.end_year - latest.year + 1):
+            driver_values = annual(source_values, index - 1)
             year = latest.year + index
             utilization_factor = driver_values["utilization_factor"]
             tariff_factor = driver_values["tariff_factor"]
@@ -1290,23 +1319,27 @@ def _project(
         warnings.append("融资缺口按情景发行价增发，不要求原股东补资；假设缺口当年年初融资，年末现金按期末股数分配。EPS仍按披露交易日期加权。")
     elif profile == "statement":
         rows, bridge, path_warnings = statement_path(
-            history, driver_values, assumptions, forecast_years, shares
+            history, source_values, assumptions, forecast_years, shares
         )
         warnings.extend(path_warnings)
+        driver_values = annual(source_values, forecast_years - 1)
         terminal_mode = "equity_reinvestment"
 
 
+    if operating_path:
+        bridge["operating_path"] = operating_path
+    bridge["parameter_path"] = [dict(year=row.year, **annual(source_values, i)) for i, row in enumerate(rows)]
     if not rows:
         raise ValueError("driver model produced no rows")
     if terminal_mode == "equity_reinvestment":
-        g = float(assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH))
+        g = float(driver_values.get("perpetual_growth", assumptions.scenario(scenario).get("perpetual_growth", PERPETUAL_GROWTH)))
         roe = driver_values["reinvestment_roe"]
-        bridge["steady_retention"] = g / roe if roe > 0 else None
+        bridge["steady_retention"] = (g / roe if profile == "insurance" else max(g, 0) / (roe * (1 + g))) if roe > 0 and g > -1 else None
         bridge["steady_cash_per_share"] = steady_equity_cash(
             rows[-1], roe, g, financial=profile == "insurance"
         )
-        warnings.append(f"终值研究假设g={g:.2%}、再投资ROE={roe:.2%}；稳态留存g/ROE，"
-                        "剩余盈利全部可分配；稳态不再新增融资，要求盈利非负且g≤ROE，等号允许零终值。并非公司分红指引；未建偿付能力模型。")
+        warnings.append(f"终值研究假设g={g:.2%}、再投资ROE={roe:.2%}；终值投资按当前模型公式，"
+                        "剩余盈利全部可分配；稳态不再新增融资，要求盈利非负且g≤ROE。并非公司分红指引；未建偿付能力模型。")
     if bridge:
         bridge = {
             key: value
@@ -1316,7 +1349,7 @@ def _project(
         bridge.update(
             {
                 "perpetual_growth": float(
-                    assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
+                    driver_values.get("perpetual_growth", assumptions.scenario(scenario).get("perpetual_growth", PERPETUAL_GROWTH))
                 ),
             }
         )
@@ -1351,7 +1384,7 @@ def _project(
         bridge=bridge,
         warnings=warnings,
         perpetual_growth=float(
-            assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
+            driver_values.get("perpetual_growth", assumptions.scenario(scenario).get("perpetual_growth", PERPETUAL_GROWTH))
         ),
         cash_flow_basis=cash_flow_basis,
         net_debt=net_debt,
@@ -1389,8 +1422,9 @@ def _apply_overrides(
                     f"unknown driver {driver_key!r} for {scenario_key}; "
                     f"valid: {', '.join(scenarios[scenario_key].drivers)}"
                 )
-            scenarios[scenario_key].drivers[driver_key] = float(value)
-            applied.append(f"{scenario_key}.{driver_key}={float(value):g}")
+            scenarios[scenario_key].drivers[driver_key] = value if isinstance(value, list) else float(value)
+            text = str(value) if isinstance(value, list) else f"{value:g}"
+            applied.append(f"{scenario_key}.{driver_key}={text}")
     return scenarios, applied
 
 
@@ -1400,6 +1434,7 @@ def build_driver_model(
     assumptions: Assumptions,
     forecast_years: int,
     overrides: dict[str, float] | None = None,
+    project_overrides: dict | None = None,
 ) -> dict[str, Any] | None:
     requested_profile = panel["profile"]
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
@@ -1417,8 +1452,22 @@ def build_driver_model(
                     policy = {**references()["policy"], **(panel.get("tier2", {}).get("cashflow_policy") or {})}
                     item.drivers.update(loan_rate=policy["loan_rate"], debt_fraction=policy["debt_fraction"])
                 item.assumptions["funding"] = "2026-11-14研究假设：可用现金后缺口增发，发行价默认现价；可按情景覆盖"
+        for name, item in scenarios.items():
+            assumption = assumptions.scenario(name)
+            if profile in ("coal", "oil_gas"):
+                basis, _, _ = resolve_cash_flow(history, profile)
+                key = "fcf_conversion" if basis == "fcff" else "payout"
+                item.drivers[key] = assumption[key]
+            if profile == "bank":
+                item.drivers["payout"] = assumption["payout"]
+            if profile not in ("oil_gas", "nuclear", "nuclear_platform"):
+                item.drivers["perpetual_growth"] = assumption.get("perpetual_growth", PERPETUAL_GROWTH)
+            if profile == "statement":
+                item.drivers["transition_years"] = assumptions.fixed.get("transition_years", 3)
         scenarios, applied_overrides = _apply_overrides(scenarios, overrides)
         for scenario, driver in scenarios.items():
+            scenario_panel = deepcopy(panel)
+            scenario_panel.setdefault("tier2", {}).update((project_overrides or {}).get(scenario, {}))
             projections[scenario] = _project(
                 history,
                 profile,
@@ -1426,7 +1475,7 @@ def build_driver_model(
                 driver,
                 assumptions,
                 forecast_years,
-                panel,
+                scenario_panel,
             )
     except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
         return {
@@ -1438,7 +1487,7 @@ def build_driver_model(
         }
     cross: dict[str, dict[str, Any]] = {}
     cross_skipped: list[str] = []
-    for name, label, drivers, calibration in _cross_specs(profile, scenarios):
+    for name, label, drivers, calibration in ([] if any(isinstance(v, list) for item in scenarios.values() for v in item.drivers.values()) else _cross_specs(profile, scenarios)):
         driver = DriverScenario(label, drivers, calibration)
         try:
             projection = _project(
@@ -1467,6 +1516,7 @@ def build_driver_model(
     lookback = min(len(history.years), max(metric_lengths) if metric_lengths else 0)
     return {
         "profile": profile,
+        "project_overrides": project_overrides or {},
         "profile_label": PROFILE_DRIVER_LABELS.get(profile, profile),
         "status": "ok",
         "lookback_years": lookback,

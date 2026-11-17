@@ -22,7 +22,6 @@ from .repository import ResearchRepository
 from .risk import model_failure_conditions, risks_for
 from .valuation import (
     apply_overrides,
-    build_heatmap,
     classify_price,
     derive_assumptions,
     evaluate,
@@ -568,13 +567,6 @@ def build_bundle(
                 },
             }
             sens = sensitivity(
-                target,
-                assumptions,
-                settings,
-                driver_model=driver_model,
-                industry_panel=industry,
-            )
-            heatmap = build_heatmap(
                 target,
                 assumptions,
                 settings,

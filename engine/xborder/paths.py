@@ -1,6 +1,7 @@
 """Explicit equity-cash proxies; policy assumptions are visible in the bridge."""
 
 from .funding import fund_cash
+from .model_specs import annual
 from .models import ProjectionYear
 
 # Research policy 2026-11-14, not company guidance: transition over three
@@ -17,10 +18,12 @@ def statement_path(history, drivers, assumptions, years, shares):
     if revenue is None or revenue <= 0 or profit is None:
         raise ValueError("财务路径缺少同口径收入/归母净利润")
     margin = profit / revenue
+    source_values = drivers
+    drivers = annual(source_values, 0)
     roe = drivers["reinvestment_roe"]
     if roe <= 0:
         raise ValueError("增长所需再投资无法估计：再投资ROE须为正；亏损仍保留在路径中")
-    transition = assumptions.fixed.get("transition_years", TRANSITION_YEARS)
+    transition = drivers.get("transition_years", assumptions.fixed.get("transition_years", TRANSITION_YEARS))
     if transition < 1 or not float(transition).is_integer():
         raise ValueError("transition_years 必须为正整数")
     recent = assumptions.diagnostics.get("recent_growth")
@@ -37,13 +40,22 @@ def statement_path(history, drivers, assumptions, years, shares):
     previous_profit = profit
     rows, path = [], []
     for i in range(years):
+        drivers = annual(source_values, i)
+        roe = drivers["reinvestment_roe"]
+        issue_price = drivers.get("issue_price_fin", issue_price)
+        if roe <= 0:
+            raise ValueError("再投资ROE须为正")
         weight = 1.0 if transition == 1 else min(i / (transition - 1), 1.0)
         growth = recent + weight * (drivers["revenue_growth"] - recent)
+        if isinstance(source_values["revenue_growth"], list):
+            growth = drivers["revenue_growth"]
         if growth < -1:
             raise ValueError("收入增速低于-100%，输入无效")
         if i:
             revenue *= 1 + growth
         current_margin = margin + weight * (drivers["net_margin"] - margin)
+        if isinstance(source_values["net_margin"], list):
+            current_margin = drivers["net_margin"]
         income = revenue * current_margin
         retained = max(income - previous_profit, 0.0) / roe
         funding = fund_cash(income - retained, available_cash, issue_price)
@@ -69,6 +81,7 @@ def statement_path(history, drivers, assumptions, years, shares):
             dict(
                 year=latest.year + i + 1,
                 revenue_growth=growth if i else None,
+                reinvestment_roe=roe,
                 net_margin=current_margin,
                 net_income=income,
                 reinvestment=retained,

@@ -143,7 +143,11 @@ def _driver_payload(model: dict | None) -> dict:
 
 
 def _bundle_json(bundle: ReportBundle) -> dict:
+    from .workbench import prepare
+    if not bundle.workbench and bundle.driver_model:
+        bundle.workbench = prepare(bundle)
     return {
+        "workbench": bundle.workbench,
         "schema_version": 2,
         "engine_version": __version__,
         "generated_at": bundle.generated_at.isoformat(),
@@ -200,8 +204,10 @@ def _bundle_json(bundle: ReportBundle) -> dict:
                         "fcf": year.fcf,
                         "shares": year.shares,
                         "equity": year.equity,
+                        "roe": (year.net_income / opening.equity
+                                if opening.equity and year.net_income is not None else None),
                     }
-                    for year in result.projection.years
+                    for opening, year in zip([bundle.target.latest, *result.projection.years[:-1]], result.projection.years)
                 ],
             }
             for scenario, result in bundle.valuations.items()
@@ -212,7 +218,6 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         "model_failure": bundle.model_failure,
         "dual_listing": bundle.dual_listing,
         "sensitivity": bundle.sensitivity,
-        "heatmap": bundle.heatmap,
         "events": bundle.events,
         "diagnostics": bundle.diagnostics,
         "cache_manifest": bundle.cache_manifest,
@@ -261,6 +266,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         overrides=overrides,
         driver_overrides=driver_overrides,
     )
+    payload = _bundle_json(bundle)
     markdown = render_report(bundle)
     out_path = (
         Path(args.out)
@@ -274,7 +280,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         json_path = Path(args.json)
         json_path.parent.mkdir(parents=True, exist_ok=True)
         json_path.write_text(
-            json.dumps(_bundle_json(bundle), ensure_ascii=False, indent=2),
+            json.dumps(payload, ensure_ascii=False, indent=2),
             encoding="utf-8",
         )
         print(f"json:   {json_path}")
@@ -398,6 +404,22 @@ def cmd_list(_: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_recalculate(args):
+    import sys
+
+    from .workbench import calculate
+    raw = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8")
+    request = json.loads(raw)
+    result = calculate(request)
+    if isinstance(result, dict):
+        payload, markdown = {"defaults": result}, ""
+    else:
+        payload, markdown = _bundle_json(result), render_report(result)
+    Path(args.json).write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")
+    Path(args.out).write_text(markdown, encoding="utf-8")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="xborder",
@@ -405,6 +427,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    recalc = sub.add_parser("recalculate", help="offline valuation on a fixed snapshot")
+    recalc.add_argument("--input", required=True, help="recipe JSON path, or - for stdin")
+    recalc.add_argument("--out", required=True)
+    recalc.add_argument("--json", required=True)
+    recalc.set_defaults(func=cmd_recalculate)
 
     report = sub.add_parser("report", help="generate a Markdown research report")
     report.add_argument("company", help="e.g. 601088, 600036, D05.SI, 8306.T")

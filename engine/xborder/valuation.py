@@ -29,6 +29,7 @@ from .config import Settings
 from .diagnostics import growth_diagnostics
 from .drivers import build_driver_model
 from .events import EventSet
+from .model_specs import LABELS, SPECS
 from .models import (
     PERPETUAL_GROWTH,
     SHARE_ANOMALY_MARKER,
@@ -557,42 +558,8 @@ _GROWTH_DRIVER_LABELS: dict[str, str] = {
 }
 
 # x key, y key, x step, y step for the driver-chain heatmap / sensitivity.
-_HEATMAP_AXES: dict[str, tuple[str, str, float, float]] = {
-    "statement": ("net_margin", "revenue_growth", 0.01, 0.02),
-    "coal": ("price_factor", "cost_factor", 0.05, 0.05),
-    "oil_gas": ("price_factor", "cost_factor", 0.05, 0.05),
-    "bank": ("nim", "provision_ratio", 0.002, 0.002),
-    "insurance": ("roe", "payout", 0.01, 0.05),
-    "nuclear": ("tariff_factor", "utilization_factor", 0.05, 0.05),
-    "nuclear_platform": ("tariff_factor", "utilization_factor", 0.05, 0.05),
-}
 
-_AXIS_LABELS: dict[str, str] = {
-    "price_factor": "售价因子",
-    "cost_factor": "成本因子",
-    "volume_growth": "销量/产量增速",
-    "net_margin": "净利率",
-    "revenue_growth": "收入增速",
-    "nim": "净息差（NIM）",
-    "provision_ratio": "拨贷比",
-    "roe": "集团归母ROE",
-    "payout": "派息率",
-    "investment_yield": "权益隐含投资贡献率（旧模型）",
-    "cor": "综合成本率（COR）",
-    "tariff_factor": "电价因子",
-    "utilization_factor": "利用小时因子",
-}
 
-_AXIS_FLOORS: dict[str, float] = {
-    "price_factor": 0.01,
-    "cost_factor": 0.01,
-    "utilization_factor": 0.01,
-    "tariff_factor": 0.01,
-    "provision_ratio": 0.0,
-    "nim": 0.0,
-    "cor": 0.0,
-    "investment_yield": 0.0,
-}
 
 
 class _UnavailableProjection(Exception):
@@ -643,7 +610,7 @@ class ProjectionChain:
     def base_drivers(self) -> dict[str, float]:
         scenarios = self.driver_model.get("scenarios") or {}
         base = (scenarios.get("base") or {}).get("drivers") or {}
-        return {str(key): float(value) for key, value in base.items()}
+        return {str(key): value for key, value in base.items()}
 
     def projections(self) -> dict[str, Projection]:
         if self.driver_active:
@@ -709,26 +676,26 @@ class ProjectionChain:
         if assumptions_overrides:
             chain_assumptions = deepcopy(self.assumptions)
             apply_overrides(chain_assumptions, assumptions_overrides)
+        saved = {
+            f"{name}.{key}": value
+            for name, item in (self.driver_model.get("scenarios") or {}).items()
+            for key, value in item["drivers"].items()
+        }
+        saved.update({f"{scenario}.{k}": v for k, v in (driver_overrides or {}).items()})
+        saved.update({f"{scenario}.{k}": v for k, v in (assumptions_overrides or {}).items() if f"{scenario}.{k}" in saved})
         rebuilt = build_driver_model(
             self.history,
             self.industry_panel,
             chain_assumptions,
             self.settings.forecast_years,
-            overrides=driver_overrides,
+            overrides=saved,
+            project_overrides=self.driver_model.get("project_overrides"),
         )
         if not rebuilt or rebuilt.get("status") != "ok":
             return None
         return (rebuilt.get("projections") or {}).get(scenario)
 
 
-def _axis_values(base: float, step: float, floor: float | None = None) -> list[float]:
-    values: list[float] = []
-    for offset in (-3, -2, -1, 0, 1, 2, 3):
-        value = round(base + offset * step, 6)
-        if floor is not None:
-            value = max(floor, value)
-        values.append(value)
-    return values
 
 
 def _solve_price(
@@ -768,6 +735,8 @@ def _implied_metrics(
                 "隐含增长率：当前模型无独立的统一收入增长变量，"
                 "无法用单一增长变量反解，已置空（未使用通用模型）。"
             )
+        elif isinstance(chain.base_drivers().get(growth_key), list):
+            notes.append("逐年增长路径不反解单一增长率；保留当前路径计算的各折现率价格。")
         elif chain.industry_panel is None:
             notes.append(
                 "隐含增长率：当前调用未提供行业 panel，无法在同一驱动链上反解，"
@@ -936,143 +905,10 @@ def evaluate(
     return results
 
 
-def _generic_heatmap(
-    chain: ProjectionChain,
-) -> dict[str, object] | None:
-    """Legacy seven-by-seven grid on the generic projection chain."""
-
-    assumptions = chain.assumptions
-    settings = chain.settings
-    if assumptions.sector == "financial":
-        x_key, y_key = "perpetual_growth", "roe"
-        x_label, y_label = "永续增长 g", "正常化ROE"
-        base_x = assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
-        base_y = assumptions.base["roe"]
-        x_values = [round(base_x + delta, 4) for delta in (-0.015, -0.010, -0.005, 0.0, 0.005, 0.010, 0.015)]
-        y_values = [round(base_y + delta, 4) for delta in (-0.040, -0.0267, -0.0133, 0.0, 0.0133, 0.0267, 0.040)]
-    else:
-        x_key, y_key = "perpetual_growth", "net_margin"
-        x_label, y_label = "永续增长 g", "净利率"
-        base_x = assumptions.base.get("perpetual_growth", PERPETUAL_GROWTH)
-        base_y = assumptions.base["net_margin"]
-        x_values = [round(base_x + delta, 4) for delta in (-0.015, -0.010, -0.005, 0.0, 0.005, 0.010, 0.015)]
-        y_values = [round(base_y + delta, 4) for delta in (-0.030, -0.020, -0.010, 0.0, 0.010, 0.020, 0.030)]
-
-    values: list[list[float]] = []
-    for y_value in y_values:
-        row: list[float] = []
-        for x_value in x_values:
-            price = chain.hurdle_price(
-                assumptions_overrides={x_key: x_value, y_key: y_value}
-            )
-            if price is None:
-                return None
-            row.append(price)
-        values.append(row)
-
-    # The highlighted base cell is the headline price of the *same* chain.
-    base_price = chain.hurdle_price()
-    if base_price is None:
-        return None
-    values[3][3] = base_price
-
-    return {
-        "sector": assumptions.sector,
-        "chain": "generic",
-        "profile": None,
-        "x_key": x_key,
-        "x_label": x_label,
-        "x_kind": "multiple",
-        "x_values": x_values,
-        "y_key": y_key,
-        "y_label": y_label,
-        "y_kind": "pct",
-        "y_values": y_values,
-        "values": values,
-        "base_x": round(base_x, 4),
-        "base_y": round(base_y, 4),
-        "base_price": base_price,
-        "current_price": round(chain.history.current_price_fin, 2),
-        "hurdle": settings.buy_hurdle,
-        "unit": chain.history.company.financial_currency,
-    }
 
 
-def _driver_heatmap(
-    chain: ProjectionChain, profile: str | None = None
-) -> dict[str, object] | None:
-    """Seven-by-seven grid rebuilt from the same business-driver chain."""
-
-    profile = profile or chain.profile or ""
-    axis = _HEATMAP_AXES.get(profile, _HEATMAP_AXES["statement"])
-    x_key, y_key, x_step, y_step = axis
-    base_drivers = chain.base_drivers()
-    if x_key not in base_drivers or y_key not in base_drivers:
-        return None
-    base_x = base_drivers[x_key]
-    base_y = base_drivers[y_key]
-    x_values = _axis_values(base_x, x_step, _AXIS_FLOORS.get(x_key))
-    y_values = _axis_values(base_y, y_step, _AXIS_FLOORS.get(y_key))
-
-    values: list[list[float]] = []
-    for y_value in y_values:
-        row: list[float] = []
-        for x_value in x_values:
-            price = chain.hurdle_price(
-                driver_overrides={x_key: x_value, y_key: y_value}
-            )
-            if price is None:
-                return None
-            row.append(price)
-        values.append(row)
-
-    # Strict single-chain contract: the centre cell is the headline 7% price.
-    base_price = chain.hurdle_price()
-    if base_price is None:
-        return None
-    values[3][3] = base_price
-
-    return {
-        "sector": chain.assumptions.sector,
-        "chain": "driver",
-        "profile": profile,
-        "x_key": x_key,
-        "x_label": _AXIS_LABELS.get(x_key, x_key),
-        "x_kind": "pct",
-        "x_values": x_values,
-        "y_key": y_key,
-        "y_label": _AXIS_LABELS.get(y_key, y_key),
-        "y_kind": "pct",
-        "y_values": y_values,
-        "values": values,
-        "base_x": round(base_x, 4),
-        "base_y": round(base_y, 4),
-        "base_price": base_price,
-        "current_price": round(chain.history.current_price_fin, 2),
-        "hurdle": chain.settings.buy_hurdle,
-        "unit": chain.history.company.financial_currency,
-    }
 
 
-def build_heatmap(
-    history: CompanyHistory,
-    assumptions: Assumptions,
-    settings: Settings,
-    *,
-    driver_model: dict[str, object] | None = None,
-    industry_panel: dict[str, object] | None = None,
-) -> dict[str, object]:
-    """Seven-by-seven 7% hurdle price grid on the headline valuation chain."""
-
-    chain = ProjectionChain(history, assumptions, settings, driver_model, industry_panel)
-    if chain.driver_active:
-        heatmap = _driver_heatmap(chain)
-        if heatmap is not None:
-            return heatmap
-        # Do not mix chains: if the driver grid cannot be rebuilt, report empty.
-        return {}
-    heatmap = _generic_heatmap(chain)
-    return heatmap or {}
 
 
 def _sensitivity_row(
@@ -1131,21 +967,21 @@ def _driver_sensitivity_rows(
     chain: ProjectionChain, base_price: float
 ) -> list[dict[str, object]]:
     profile = chain.profile or ""
-    axis = _HEATMAP_AXES.get(profile, _HEATMAP_AXES["statement"])
+    axis = SPECS[profile]["axes"]
     x_key, y_key, x_step, y_step = axis
     base_drivers = chain.base_drivers()
     tests: list[tuple[str, str, float, str]] = []
     for key, step in ((x_key, x_step), (y_key, y_step)):
-        if key not in base_drivers:
+        if key not in base_drivers or isinstance(base_drivers[key], list):
             continue
-        label = _AXIS_LABELS.get(key, key)
+        label = LABELS.get(key, key)
         size = int(round(step * 100))
         tests.append((label, key, -step, f"-{size}pp {label}"))
         tests.append((label, key, step, f"+{size}pp {label}"))
     # Explicit perturbations, not caps: expose the new capital-efficiency and
     # gas-price inputs on the same projection chain as the headline.
     for key, label in (("reinvestment_roe", "再投资ROE"), ("gas_price_factor", "气价因子")):
-        if key in base_drivers:
+        if key in base_drivers and not isinstance(base_drivers[key], list):
             step = abs(base_drivers[key]) * .1
             tests.extend([(label, key, -step, "-10% " + label),
                           (label, key, step, "+10% " + label)])

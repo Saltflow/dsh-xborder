@@ -17,7 +17,6 @@ from xborder.pipeline import build_bundle
 from xborder.report import render_report
 from xborder.repository import ResearchRepository
 from xborder.valuation import (
-    build_heatmap,
     derive_assumptions,
     evaluate,
     price_for_hurdle,
@@ -73,7 +72,7 @@ def _industry(panel: dict, profile: str, label: str) -> dict:
 
 
 @pytest.mark.parametrize("kind,sector,financial,x_key,y_key", DRIVER_CASES)
-def test_driver_heatmap_and_sensitivity_match_headline(
+def test_driver_sensitivity_matches_headline(
     kind: str, sector: str, financial: bool, x_key: str, y_key: str
 ) -> None:
     history, panel, assumptions, model = _driver_case(kind, sector, financial)
@@ -81,15 +80,6 @@ def test_driver_heatmap_and_sensitivity_match_headline(
     settings = Settings()
     valuations = evaluate(history, assumptions, settings, model, industry_panel=panel)
     headline = valuations["base"].hurdle_prices[0.07]
-
-    heatmap = build_heatmap(
-        history, assumptions, settings, driver_model=model, industry_panel=panel
-    )
-    assert heatmap["chain"] == "driver"
-    assert (heatmap["x_key"], heatmap["y_key"]) == (x_key, y_key)
-    # Strict single-chain contract: the centre cell is the headline 7% price.
-    assert heatmap["values"][3][3] == headline
-    assert heatmap["base_price"] == headline
 
     rows = sensitivity(
         history, assumptions, settings, driver_model=model, industry_panel=panel
@@ -105,16 +95,12 @@ def test_driver_heatmap_and_sensitivity_match_headline(
 
 
 @pytest.mark.parametrize("sector", ["energy", "financial"])
-def test_generic_heatmap_and_sensitivity_match_headline(sector: str) -> None:
+def test_generic_sensitivity_matches_headline(sector: str) -> None:
     history = generic_history(sector)
     settings = settings_for()
     assumptions = derive_assumptions(history, settings)
     valuations = evaluate(history, assumptions, settings)
     headline = valuations["base"].hurdle_prices[0.07]
-
-    heatmap = build_heatmap(history, assumptions, settings)
-    assert heatmap["chain"] == "generic"
-    assert heatmap["values"][3][3] == headline
 
     rows = sensitivity(history, assumptions, settings)
     assert rows
@@ -258,11 +244,10 @@ def test_pipeline_driver_bundle_keeps_one_chain(monkeypatch) -> None:
     assert bundle.valuation_basis == "model"
     assert bundle.driver_model["status"] == "ok"
     headline = bundle.valuations["base"].hurdle_prices[0.07]
-    assert bundle.heatmap["chain"] == "driver"
-    assert bundle.heatmap["values"][3][3] == headline
+    assert bundle.heatmap == {}
     assert bundle.sensitivity[0]["price"] == headline
     # Default report uses one model only: no generic cross-check prices.
     assert bundle.cross_check == {}
     markdown = render_report(bundle)
-    assert "9.3 7% hurdle 敏感性矩阵" in markdown
-    assert "业务驱动模型（与主估值同一链）" in markdown
+    assert "敏感性矩阵" not in markdown
+    assert "业务驱动模型（主模型）" in markdown

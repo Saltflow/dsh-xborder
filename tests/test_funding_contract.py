@@ -54,8 +54,10 @@ def test_loss_cannot_flip_to_positive_terminal_and_zero_retention_is_valid():
     assert terminal_value_at_horizon(p, .07) is None
     assert price_for_hurdle(p, .07) is None
     zero = terminal_projection(10, .025)
-    assert terminal_value_at_horizon(zero, .07) == 0
-    assert price_for_hurdle(zero, .07) == pytest.approx(sum(10/1.07**i for i in range(1, 8)))
+    assert terminal_value_at_horizon(zero, .07) == pytest.approx(
+        (10 * 1.025 - 10 * .025 / .025) / (.07 - .025))
+    assert price_for_hurdle(zero, .07) == pytest.approx(
+        sum(10/1.07**i for i in range(1, 8)) + .25 / (.07-.025) / 1.07**7)
     assert steady_equity_cash(replace(zero.years[-1], net_income=0), .10, .025) == 0
 
 

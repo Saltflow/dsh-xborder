@@ -416,6 +416,7 @@ class ReportBundle:
     driver_model: dict[str, object] = field(default_factory=dict)
     cross_check: dict[str, object] = field(default_factory=dict)
     etf_metrics: dict[str, object] = field(default_factory=dict)
+    workbench: dict[str, object] = field(default_factory=dict)
     valuation_basis: str = "model"
 
 

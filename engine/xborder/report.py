@@ -32,6 +32,8 @@ def _money(value: float | None, currency: str, digits: int = 1) -> str:
 
 
 def _pct(value: float | None, digits: int = 1) -> str:
+    if isinstance(value, list):
+        return " → ".join(fmt_pct(v, digits) for v in value)
     return fmt_pct(value, digits)
 
 
@@ -1318,41 +1320,6 @@ def _chart_data_section(bundle: ReportBundle) -> str:
         )
     )
     lines.append("")
-    if bundle.valuation_basis != "pre_listing_appraisal" and bundle.heatmap:
-        heat = bundle.heatmap
-        x_values = [float(value) for value in heat.get("x_values", [])]
-        y_values = [float(value) for value in heat.get("y_values", [])]
-        values = heat.get("values", [])
-        x_label = str(heat.get("x_label", "X"))
-        y_label = str(heat.get("y_label", "Y"))
-        x_kind = str(heat.get("x_kind") or "multiple")
-        y_kind = str(heat.get("y_kind") or "pct")
-        headers = [f"{y_label} \\ {x_label}"] + [
-            _axis_text(value, x_kind) for value in x_values
-        ]
-        heat_rows = []
-        for index in range(len(y_values) - 1, -1, -1):
-            row_values = values[index] if index < len(values) else []
-            heat_rows.append(
-                [_axis_text(y_values[index], y_kind)]
-                + [_price(float(value), company.financial_currency) for value in row_values]
-            )
-        lines.append("### 9.3 7% hurdle 敏感性矩阵")
-        lines.append("")
-        lines.append(md_table(headers, heat_rows))
-        lines.append("")
-        chain_label = (
-            "业务驱动模型（与主估值同一链）"
-            if heat.get("chain") == "driver"
-            else "通用模型（与主估值同一链）"
-        )
-        lines.append(
-            f"矩阵使用{chain_label}，单元格为 7% hurdle 买入价"
-            f"（{company.financial_currency}）；中心格严格等于主估值 7% 买入价。"
-            f"基准假设为 {x_label}={_axis_text(float(heat.get('base_x', 0)), x_kind)}、"
-            f"{y_label}={_axis_text(float(heat.get('base_y', 0)), y_kind)}。"
-        )
-        lines.append("")
     diagnostics = bundle.diagnostics or {}
     if diagnostics:
         lines.append("### 9.4 增长质量桥数据")
@@ -1422,8 +1389,7 @@ def _driver_section(bundle: ReportBundle) -> str:
         "行业 KPI 模型用 7/10 年历史分布生成悲观/基准/乐观情景；"
         "无行业 KPI 的 statement 模型统一使用 growth_diagnostics"
         "（近期同比 + 去极值增长，不设硬顶，原始值直接进入估值）；"
-        "第 7 年后普通标的 FCFF/DPS 永续增长；油气按探明储量做有限期，"
-        "不再用净利率 ±1pp 冒充业务情景。"
+        "手工假设可替换默认值；终值按当前模型处理，核电按生命周期、油气按储量有限期。"
     )
     lines.append("")
     cross = bundle.cross_check or {}
@@ -1476,7 +1442,7 @@ def _driver_section(bundle: ReportBundle) -> str:
                     [
                         scenario.get("label") or key,
                         "；".join(
-                            f"{name}={value:.4g}" for name, value in drivers.items()
+                            f"{name}={value}" for name, value in drivers.items()
                         ),
                         "；".join(
                             f"{name}:{value}" for name, value in calibration.items()
@@ -2441,7 +2407,7 @@ def render_report(bundle: ReportBundle) -> str:
         if (
             bundle.target.ttm_revenue
             and latest.revenue
-            and company.sector != "financial"
+            and profile == "statement"
             and abs(bundle.target.ttm_revenue / latest.revenue - 1) > 0.03
         ):
             lines.append(
@@ -2453,24 +2419,10 @@ def render_report(bundle: ReportBundle) -> str:
             lines.append("")
         lines.append(_projection_table(bundle))
         lines.append("")
-        if base.projection.terminal_mode == "exhaustible":
-            lines.append(
-                f"基准情景第 7 年末 FCFF：**{_price(base.projection.years[-1].fcf if base.projection.years else None, company.financial_currency)}**；"
-                f"之后按剩余储量 {base.projection.reserve_tail_years:.1f} 年不增长年金，"
-                "储量耗尽后终值为零；不再使用第 7 年退出 PE/PB 目标价。"
-            )
-        elif base.projection.cash_flow_basis == "fcff":
-            lines.append(
-                f"基准情景第 7 年末 FCFF：**{_price(base.projection.years[-1].fcf if base.projection.years else None, company.financial_currency)}**，"
-                f"之后按 g={base.projection.perpetual_growth * 100:.1f}% 永续增长；"
-                "不再使用第 7 年退出 PE/PB 目标价。"
-            )
-        else:
-            lines.append(
-                f"基准情景第 7 年末 DPS：**{_price(base.projection.years[-1].dps if base.projection.years else None, company.financial_currency)}**，"
-                f"之后按 g={base.projection.perpetual_growth * 100:.1f}% 永续增长；"
-                "不再使用第 7 年退出 PE/PB 目标价。"
-            )
+        lines.append(
+            f"现金流口径：{base.projection.cash_flow_basis}；期后处理：{base.projection.terminal_mode}。"
+            "当前参数及完整折现明细见末尾模型附录；第七年末剩余价值不是寿命末终值。"
+        )
         lines.append("")
         if (
             bundle.target.current_shares
@@ -2495,7 +2447,7 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(_hurdle_table(bundle))
         lines.append("")
         lines.append(
-            "价格为对应 hurdle 下、未来股息与第 7 年后永续增长现金流的贴现值；不是目标价，"
+            "价格为当前模型逐年现金及期后价值在对应 hurdle 下的折现值；不是目标价，"
             "而是“在这个价格买入，长期年化回报约等于该 hurdle”的上限。"
         )
         lines.append("")
@@ -2685,27 +2637,32 @@ def render_report(bundle: ReportBundle) -> str:
             f"对应{'减仓/卖出' if current > sell_price else '持有/可买'}区间。"
         )
         lines.append(
-            "- 价格应作为区间与纪律使用，误差边界约 ±15%–20%；永续增长率和正常化利润率是最大误差源。"
+            "- 价格是所列假设的条件结果，未估计统计误差区间；用参数调整查看不同假设的结果。"
         )
         lines.append("")
 
-    lines.append("## 附录：公式与口径")
-    lines.append("")
-    lines.append("```text")
-    lines.append("非金融：EV_h = Σ_{t=1..7} FCFF_t/(1+h)^t + TV_7/(1+h)^7")
-    lines.append("        股权价值 = EV_h - 净债务；每股 = 股权价值 / 期末股本")
-    lines.append("金融/净债务不可得：P_h = Σ_{t=1..7} DPS_t/(1+h)^t + TV_7/(1+h)^7")
-    lines.append("TV_7 = 最终年现金流 × (1+g) / (h - g)   # 永续增长，g=2.5%")
-    lines.append("EPS_t = Revenue_t × net_margin / shares_t")
-    lines.append("shares_t = shares_0 × (1 - buyback)^t")
-    lines.append("BVPS_t = (BVPS_0 + Σ EPS_t × (1-payout)) / (1-buyback)^t  （近似）")
-    lines.append("当前价隐含折现率：求解 r，使 P_r = 当前价（二分法）")
-    lines.append("```")
-    lines.append("")
-    lines.append(
-        "口径：所有金额为财报币种；价格按期末/当前汇率折算。股息为税前现金股息，"
-        "未扣预提税、交易成本和资本利得税。回购通过股本下降进入每股指标，不重复计入现金流。"
-    )
+    if bundle.workbench:
+        workspace = bundle.workbench
+        lines.extend(["## 当前模型、假设与计算口径", "",
+            f"模型：{workspace['model']['name']}；版本：{workspace['recipe']['model_version']}",
+            f"资料快照：{workspace['recipe']['snapshot']['id']}；结果：{workspace['result_id']}", ""])
+        lines.extend("- " + formula for formula in workspace["model"]["formulas"])
+        lines.append("参数为小数原值；逐年列表按预测年份排列；末期条件延续到生命周期尾部。")
+        lines.append(md_table(["参数", "悲观", "基准", "乐观"], [
+            [p["label"], *(str(workspace["recipe"]["parameters"][s].get(p["key"]))
+                          for s in ("low", "base", "high"))]
+            for p in workspace["model"]["parameters"]]))
+        lines.append(md_table(["情景", "折现率", "报价币价值"], [
+            [s, str(rate), str(value)] for s, result in bundle.valuations.items()
+            for rate, value in result.hurdle_prices_quote.items()]))
+        for scenario, result in workspace["traces"].items():
+            lines.extend([f"### {scenario} 逐年推导（财报币）", result["equation"],
+                md_table(["年", "收入", "利润", "股本", "每股现金"], [
+                    [str(row[k]) for k in ("year", "revenue", "net_income", "shares", "cash_per_share")]
+                    for row in result["years"]]),
+                f"期后价值现值：{result['terminal_pv']}；净现金调整/股：{result['net_cash_per_share']}"])
+    else:
+        lines.append("模型公式见当前计算口径；不使用统一的通用公式替代行业模型。")
     lines.append("")
     lines.append("---")
     lines.append(

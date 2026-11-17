@@ -84,7 +84,9 @@ def steady_equity_cash(final, roe, growth, *, financial=False):
     if roe <= 0 or final.shares <= 0 or growth <= -1 or growth > roe or anchor < 0:
         return None
     income = anchor * roe if financial else anchor * (1 + growth)
-    return income * (1 - growth / roe) / final.shares
+    cash = (income * (1 - growth / roe) if financial else
+            income - max(income - anchor, 0.0) / roe)
+    return cash / final.shares
 
 
 def terminal_value_at_horizon(projection: Projection, hurdle: float) -> float | None:

@@ -63,7 +63,7 @@ def test_reinvestment_and_equity_cash_reconcile_and_terminal_costs_growth():
         )
         assert cash["cash_before_funding"] == pytest.approx(row.net_income - cash["reinvestment"])
     r = p.years[-1]
-    expected = r.net_income * 1.025 * (1 - 0.025 / 0.2) / r.shares / (0.07 - 0.025)
+    expected = (r.net_income * 1.025 - r.net_income * 0.025 / 0.2) / r.shares / (0.07 - 0.025)
     assert terminal_value_at_horizon(p, 0.07) == pytest.approx(expected)
     assert price_for_hurdle(replace(p, net_debt=1e9), 0.07) == price_for_hurdle(p, 0.07)
 

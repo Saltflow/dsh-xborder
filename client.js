@@ -534,6 +534,7 @@ window.__ModuleLoader__.load({
     }
 
     function finite(value) {
+      if (value === null || value === undefined || value === '') return null
       const parsed = Number(value)
       return Number.isFinite(parsed) ? parsed : null
     }
@@ -1761,154 +1762,6 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function HeatmapChart({ summary, t }) {
-      const heat = summary.heatmap
-      if (!heat || !Array.isArray(heat.values) || !heat.values.length) return null
-      const xValues = (heat.x_values || []).map(finite)
-      const yValues = (heat.y_values || []).map(finite)
-      const rows = heat.values.map((row) => row.map(finite))
-      const all = rows.flat().filter((value) => value !== null)
-      if (!all.length) return null
-      const min = Math.min(...all)
-      const max = Math.max(...all)
-      const current = finite(summary.currentPriceFin)
-      const baseX = finite(heat.base_x)
-      const baseY = finite(heat.base_y)
-      const nearestIndex = (values, target) => {
-        let best = 0
-        let distance = Infinity
-        values.forEach((value, index) => {
-          const next = Math.abs(value - target)
-          if (next < distance) {
-            best = index
-            distance = next
-          }
-        })
-        return best
-      }
-      const baseXi = nearestIndex(xValues, baseX)
-      const baseYi = nearestIndex(yValues, baseY)
-      const cell = 58
-      const cellH = 34
-      const pad = { left: 62, right: 18, top: 20, bottom: 42 }
-      const width = pad.left + xValues.length * cell + pad.right
-      const height = pad.top + yValues.length * cellH + pad.bottom
-      const colorFor = (value) => {
-        const ratio = (value - min) / Math.max(1e-9, max - min)
-        return `rgba(77,107,254,${0.08 + ratio * 0.55})`
-      }
-      return h(
-        ChartFrame,
-        {
-          title: t('chartHeatTitle'),
-          question: t('chartHeatQuestion', {
-            price: price(summary.buyPrice, summary.priceCurrency),
-          }),
-          note: t('chartHeatNote', {
-            current: price(current, heat.unit),
-            x: `${heat.x_label} ${multiple(baseX)}`,
-            y: `${heat.y_label} ${pct(baseY)}`,
-          }),
-          wide: true,
-        },
-        h(
-          'svg',
-          { viewBox: `0 0 ${width} ${height}`, className: 'xb-svg', role: 'img', 'aria-label': t('chartHeatTitle') },
-          yValues
-            .slice()
-            .reverse()
-            .map((yValue, displayIndex) => {
-              const sourceIndex = yValues.length - 1 - displayIndex
-              return h(
-                'text',
-                {
-                  key: `y-${yValue}`,
-                  x: pad.left - 8,
-                  y: pad.top + displayIndex * cellH + cellH / 2,
-                  textAnchor: 'end',
-                  dominantBaseline: 'middle',
-                  className: 'xb-axis-text',
-                },
-                pct(yValue),
-              )
-            }),
-          xValues.map((xValue, index) =>
-            h(
-              'text',
-              {
-                key: `x-${xValue}`,
-                x: pad.left + index * cell + cell / 2,
-                y: height - 22,
-                textAnchor: 'middle',
-                className: 'xb-axis-text',
-              },
-              multiple(xValue),
-            ),
-          ),
-          rows
-            .slice()
-            .reverse()
-            .map((row, displayIndex) =>
-              row.map((value, xIndex) => {
-                const sourceY = yValues.length - 1 - displayIndex
-                const isBase = xIndex === baseXi && sourceY === baseYi
-                const meets = current !== null && value >= current
-                return h(
-                  'g',
-                  { key: `cell-${displayIndex}-${xIndex}` },
-                  h('rect', {
-                    x: pad.left + xIndex * cell + 1,
-                    y: pad.top + displayIndex * cellH + 1,
-                    width: cell - 2,
-                    height: cellH - 2,
-                    rx: 3,
-                    fill: colorFor(value),
-                    stroke: isBase ? '#f2b45c' : 'transparent',
-                    strokeWidth: isBase ? 2.5 : 0,
-                  }),
-                  h('title', null, `${heat.x_label} ${multiple(xValues[xIndex])} / ${heat.y_label} ${pct(yValues[sourceY])}: ${price(value, heat.unit)}；${meets ? t('meetsHurdle') : t('belowHurdle')}`),
-                  h(
-                    'text',
-                    {
-                      x: pad.left + xIndex * cell + cell / 2,
-                      y: pad.top + displayIndex * cellH + cellH / 2 + 3,
-                      textAnchor: 'middle',
-                      className: 'xb-heat-value',
-                      fill: (value - min) / Math.max(1e-9, max - min) > 0.62 ? '#fff' : 'currentColor',
-                    },
-                    compact(value, 1),
-                  ),
-                  h('circle', {
-                    cx: pad.left + xIndex * cell + cell - 8,
-                    cy: pad.top + displayIndex * cellH + 8,
-                    r: 2.6,
-                    fill: meets ? '#22a06b' : '#d9534f',
-                  }),
-                )
-              }),
-            ),
-          h(
-            'text',
-            {
-              x: width / 2,
-              y: height - 5,
-              textAnchor: 'middle',
-              className: 'xb-axis-label',
-            },
-            heat.x_label,
-          ),
-        ),
-        h(
-          'div',
-          { className: 'xb-heat-legend' },
-          h('span', null, `${t('lower')} ${price(min, heat.unit)}`),
-          h('span', { className: 'xb-heat-gradient' }),
-          h('span', null, `${t('higher')} ${price(max, heat.unit)}`),
-          h('span', { className: 'xb-muted' }, t('heatDots')),
-        ),
-      )
-    }
-
     function NavIcon({ size = 16 }) {
       return h(
         'svg',
@@ -2010,7 +1863,7 @@ window.__ModuleLoader__.load({
       return h(
         'section',
         { className: 'xb-growth-warning' },
-        h('strong', null, t('growthWarning')),
+        h('strong', null, `${t('growthWarning')}（历史默认诊断；当前参数见工作台）`),
         h('p', null, reasons),
         h(
           'p',
@@ -2249,24 +2102,25 @@ window.__ModuleLoader__.load({
     }
 
     function KpiLineChart({ points, unit, label }) {
-      const clean = (points || []).filter((point) => Number.isFinite(Number(point.value)))
-      if (clean.length < 2) return null
+      const clean = points || []
+      const valid = clean.filter(point => finite(point.value) !== null)
+      if (valid.length < 2) return null
       const width = 720
       const height = 170
-      const pad = { left: 42, right: 16, top: 18, bottom: 26 }
-      const values = clean.map((point) => Number(point.value))
+      const pad = { left: 52, right: 30, top: 18, bottom: 34 }
+      const values = valid.map((point) => Number(point.value))
       const min = Math.min(...values)
       const max = Math.max(...values)
       const span = max - min || Math.abs(max) || 1
-      const x = (index) =>
-        pad.left + (index * (width - pad.left - pad.right)) / (clean.length - 1)
+      const numericX = clean.every(point => finite(point.x) !== null)
+      const xs = clean.map((point, index) => numericX ? point.x : index)
+      const xmin = Math.min(...xs), xmax = Math.max(...xs)
+      const x = index => pad.left + (xs[index] - xmin) * (width - pad.left - pad.right) / (xmax - xmin || 1)
       const y = (value) =>
         pad.top + ((max - value) / span) * (height - pad.top - pad.bottom)
-      const path = clean
-        .map((point, index) => `${index === 0 ? 'M' : 'L'}${x(index).toFixed(1)},${y(Number(point.value)).toFixed(1)}`)
-        .join(' ')
+      const path = linePath(clean.map((point, index) => ({ x: x(index), y: finite(point.value) === null ? NaN : y(Number(point.value)) })))
       const display = (value) =>
-        unit === '%' ? `${(Number(value) * 100).toFixed(1)}%` : Number(value).toFixed(2)
+        finite(value) === null ? '—' : unit === '%' ? `${(Number(value) * 100).toFixed(1)}%` : Number(value).toFixed(2)
       return h(
         'svg',
         {
@@ -2279,7 +2133,7 @@ window.__ModuleLoader__.load({
         h('line', { x1: pad.left, y1: pad.top, x2: pad.left, y2: height - pad.bottom }),
         h('path', { d: path, className: 'xb-kpi-line' }),
         clean.map((point, index) =>
-          h('circle', {
+          finite(point.value) === null ? null : h('circle', {
             key: `${point.period}-${index}`,
             cx: x(index),
             cy: y(Number(point.value)),
@@ -2288,13 +2142,13 @@ window.__ModuleLoader__.load({
           }),
         ),
         h('text', { x: pad.left, y: 12, className: 'xb-kpi-axis' }, display(max)),
-        h('text', { x: pad.left, y: height - 8, className: 'xb-kpi-axis' }, display(min)),
-        h('text', { x: width - pad.right, y: height - 8, className: 'xb-kpi-axis', textAnchor: 'end' }, clean[clean.length - 1].period),
+        h('text', { x: pad.left, y: height - pad.bottom - 6, className: 'xb-kpi-axis' }, display(min)),
+        numericX ? clean.map((point, index) => h('text', { key: index, x: x(index), y: height - 8, textAnchor: 'middle', className: 'xb-kpi-axis' }, point.period)) : h('text', { x: width - pad.right, y: height - 8, className: 'xb-kpi-axis', textAnchor: 'end' }, clean[clean.length - 1].period),
         h(
           'text',
           {
             x: x(clean.length - 1),
-            y: Math.max(12, y(Number(clean[clean.length - 1].value)) - 7),
+            y: finite(clean[clean.length - 1].value) === null ? 12 : Math.max(12, y(Number(clean[clean.length - 1].value)) - 7),
             className: 'xb-kpi-last',
             textAnchor: 'end',
           },
@@ -3009,7 +2863,7 @@ window.__ModuleLoader__.load({
         net_income_cny_mm: '净利润 CNY mm',
         fcff_cny_mm: 'FCFF CNY mm',
         reinvestment_roe: '再投资ROE',
-        steady_retention: '终值留存g/ROE',
+        steady_retention: '终值再投资占下一期盈利比例',
         steady_cash_per_share: '稳态每股可分配现金',
         transition_years: '过渡期（年）',
         price_cny_t: '综合售价',
@@ -3141,7 +2995,7 @@ window.__ModuleLoader__.load({
         ) : null,
         bridges.base?.annual_path?.length ? h('details', { className: 'xb-industry-note' },
           h('summary', null, '逐年盈利、再投资与现金桥（财报币百万）'),
-          h('p', null, `首年起点：${bridges.base.anchor || '归母权益'}；终值留存g/ROE：${metricValue('payout', bridges.base.steady_retention)}；稳态剩余盈利可分配是研究假设，非分红指引。`),
+          h('p', null, `首年起点：${bridges.base.anchor || '归母权益'}；终值再投资比例：${metricValue('payout', bridges.base.steady_retention)}；稳态剩余盈利可分配是研究假设，非分红指引。`),
           h('div', { style: { overflowX: 'auto' } }, h('table', { className: 'xb-table xb-table-compact' },
             h('thead', null, h('tr', null, ...['年', '收入增速', '净利率', '归母利润', '再投资', '融资前现金', '使用储备', '增发金额', '新增百万股', '期末百万股', '可分配现金', '股息', '期初权益', '期末权益'].map((x) => h('th', { key: x }, x)))),
             h('tbody', null, ...bridges.base.annual_path.map((r) => h('tr', { key: r.year },
@@ -3168,6 +3022,247 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const editNumber = value => Number.isFinite(Number(value)) ? String(Number(Number(value).toPrecision(6))) : ''
+    // Presentation conversion only; the Python recipe retains its original units.
+    function parameterView(spec, model, summary) {
+      const units = model === 'oil_gas' ? {
+        price_factor: ['realized_oil_price_usd_bbl', '原油实现价', 'USD/bbl', 0],
+        gas_price_factor: ['realized_gas_price_usd_mcf', '天然气实现价', 'USD/mcf', 0],
+        cost_factor: ['lifting_cost_usd_boe', '桶油主要成本', 'USD/boe', 0],
+        volume_growth: ['net_production_mmboe', '油气总产量', '百万 boe', 1],
+      } : model === 'coal' ? {
+        price_factor: ['comprehensive_price_cny_t', '煤炭综合售价', 'CNY/吨', 0],
+        cost_factor: ['self_produced_cost_cny_t', '自产煤单位成本', 'CNY/吨', 0],
+      } : {}
+      const binding = units[spec.key]
+      const metric = summary?.industry?.tier2?.metrics?.find(m => m.key === binding?.[0])
+      if (binding && finite(metric?.latest) > 0) return { ...spec, label: binding[1], unit: binding[2],
+        scale: Number(metric.latest), offset: binding[3], reference: metric }
+      return { ...spec, scale: spec.unit === '%' ? 100 : 1, offset: 0 }
+    }
+    const toDisplay = (value, view) => (value + view.offset) * view.scale
+    const fromDisplay = (value, view) => value / view.scale - view.offset
+    // UI travel only: extend one default-span on each side. No calculator bound;
+    // exact inputs remain unrestricted and out-of-range values expand the track.
+    function sliderTravel(values, current) {
+      const low = Math.min(...values), high = Math.max(...values)
+      const span = high - low || Math.abs(low) || 1
+      return { min: Math.min(low - span, current), max: Math.max(high + span, current) }
+    }
+
+    // The editor never evaluates formulas; it sends a fixed-snapshot recipe.
+    function ValuationWorkbench({ workspace, summary, onResult, onDirty, disabled = false }) {
+      const [editor, setEditor] = useState(workspace)
+      const [inputs, setInputs] = useState({})
+      const [active, setActive] = useState('base')
+      const [pathModes, setPathModes] = useState({})
+      const [rates, setRates] = useState('5, 7, 9')
+      const [pending, setPending] = useState(null)
+      const [projects, setProjects] = useState(workspace.recipe.project_inputs || {})
+      const [message, setMessage] = useState('')
+      const [working, setWorking] = useState(false)
+      const request = useRef(null)
+      const sequence = useRef(0)
+      const scenarios = ['low', 'base', 'high']
+      const names = { low: '悲观', base: '基准', high: '乐观' }
+      const format = (value, spec) => (Array.isArray(value) ? value : [value])
+        .map(v => editNumber(toDisplay(v, parameterView(spec, editor.recipe.model_id, summary)))).join(', ')
+      const load = (next, parameters = next.recipe.parameters) => {
+        setEditor(next)
+        setProjects(next.recipe.project_inputs || {})
+        setInputs(Object.fromEntries(scenarios.map(sc => [sc, Object.fromEntries(
+          next.model.parameters.map(p => [p.key, (Array.isArray(parameters[sc][p.key]) ? parameters[sc][p.key] : [parameters[sc][p.key]]).map(v => editNumber(toDisplay(v, parameterView(p, next.recipe.model_id, summary)))).join(', ')]))])))
+        setRates(next.recipe.hurdles.map(r => editNumber(r * 100)).join(', '))
+        setPathModes({})
+      }
+      useEffect(() => { load(workspace); setPending(null); onDirty(false) }, [workspace.result_id])
+      useEffect(() => () => { sequence.current++; request.current?.abort() }, [])
+      const changed = () => {
+        sequence.current++; request.current?.abort(); setWorking(false); onDirty(true)
+      }
+      const recipe = () => {
+        const parameters = Object.fromEntries(scenarios.map(sc => [sc, Object.fromEntries(
+          editor.model.parameters.map(p => {
+            const parts = String(inputs[sc]?.[p.key] ?? '').split(/[,，]/).map(x => x.trim())
+            if (parts.some(x => x === '' || !Number.isFinite(Number(x)))) throw new Error(`${names[sc]} ${p.label} 缺少有效数值`)
+            const original = editor.recipe.parameters[sc][p.key]
+            if (inputs[sc]?.[p.key] === format(original, p)) return [p.key, original]
+            if (inputs[sc]?.[p.key] === format(editor.defaults[sc][p.key], p)) return [p.key, editor.defaults[sc][p.key]]
+            const view = parameterView(p, editor.recipe.model_id, summary)
+            const values = parts.map(x => fromDisplay(Number(x), view))
+            return [p.key, values.length === 1 ? values[0] : values]
+          }))]))
+        const parts = rates.split(/[,，]/).map(x => x.trim())
+        if (parts.some(x => !x || !Number.isFinite(Number(x)))) throw new Error('请填写有效折现率')
+        return { ...editor.recipe, project_inputs: projects, parameters, hurdles: parts.map(x => Number(x) / 100) }
+      }
+      const send = async payload => {
+        request.current?.abort()
+        const controller = new AbortController(); request.current = controller
+        const id = ++sequence.current
+        setWorking(true); setMessage('')
+        try {
+          const response = await fetch('/xborder/recalculate', {
+            method: 'POST', credentials: 'same-origin', cache: 'no-store',
+            headers: { 'content-type': 'application/json', 'x-xborder-client': 'web' },
+            body: JSON.stringify(payload), signal: controller.signal,
+          })
+          const body = await response.json()
+          if (!response.ok || !body.ok) throw new Error(body.message || body.error)
+          if (id !== sequence.current) return
+          if (payload.action === 'defaults') {
+            setPending(body.workbench)
+            setMessage('默认假设已生成。点击“采用这组默认值”才会替换编辑区；现有结果不变。')
+          } else {
+            onResult(body); onDirty(false); setMessage('全部价格、图表与报告已更新到本次计算。')
+          }
+        } catch (error) {
+          if (id === sequence.current && error.name !== 'AbortError') setMessage(`未更新结果：${error.message}`)
+        } finally { if (id === sequence.current) setWorking(false) }
+      }
+      const calculate = () => { try { void send(recipe()) } catch (e) { setMessage(e.message) } }
+      const defaults = model => void send({ ...editor.recipe, model_id: model, action: 'defaults' })
+      const download = () => {
+        try {
+          const blob = new Blob([JSON.stringify(recipe(), null, 2)], { type: 'application/json' })
+          const url = URL.createObjectURL(blob); const a = document.createElement('a')
+          a.href = url; a.download = `${summary.symbol}-valuation.json`; a.click(); URL.revokeObjectURL(url)
+        } catch (e) { setMessage(e.message) }
+      }
+      const importFile = async event => {
+        try {
+          const file = event.target.files?.[0]; if (!file) return
+          const imported = JSON.parse(await file.text())
+          if (imported.model_version !== editor.recipe.model_version) throw new Error('模型版本不一致，请重新研究')
+          // Server validation before adoption; importing computes the exported experiment.
+          changed(); await send(imported)
+        } catch (e) { setMessage(`导入失败：${e.message}`) }
+      }
+      const editProject = (scenario, unitIndex, key, text) => {
+        changed()
+        setProjects(old => {
+          const next = JSON.parse(JSON.stringify(old))
+          const target = unitIndex === null ? next[scenario].transaction : next[scenario].units[unitIndex]
+          const isDate = key.includes('date') || key === 'construction_start' || key === 'capex_as_of'
+          if (text === '') delete target[key]
+          else target[key] = isDate ? text : (Number.isFinite(Number(text)) ? Number(text) : text)
+          return next
+        })
+      }
+      const projectFields = [
+        ['commercial_date', '投产日期'], ['construction_start', '开工日期'],
+        ['remaining_capex_cny', '剩余建设支出 CNY'], ['capex_as_of', '支出基准月'],
+        ['tariff_cny_kwh', '电价 CNY/kWh'], ['utilization_hours', '利用小时'],
+      ]
+      const transactionFields = [
+        ['closing_date', '交割日期'], ['purchase_listing_date', '购买资产股份上市日'],
+        ['placement_listing_date', '配套融资上市日'], ['purchase_shares_bn', '购买资产发行十亿股'],
+        ['placement_shares_bn', '配套发行十亿股'], ['placement_raise_cny_bn', '配套融资十亿CNY'],
+      ]
+      const output = workspace
+      const currency = summary.priceCurrency
+      const displayedRates = output.recipe.hurdles
+      const table = (headers, rows) => h('div', { style: { overflowX: 'auto' } },
+        h('table', { className: 'xb-table' },
+          h('thead', null, h('tr', null, ...headers.map((x,i) => h('th', { key: i }, x)))),
+          h('tbody', null, ...rows.map((row,i) => h('tr', { key: i }, ...row.map((x,j) => h('td', { key: j }, x)))))))
+      const advanced = new Set(['incremental_tax_rate','fcf_conversion','issue_price_fin','available_cash_fin','transition_years','perpetual_growth','loan_rate','debt_fraction'])
+      const parameterCard = p => {
+          const view = parameterView(p, editor.recipe.model_id, summary)
+          const value = inputs[active]?.[p.key] ?? ''
+          const pathMode = pathModes[`${active}.${p.key}`] ?? value.includes(',')
+          const update = value => { changed(); setInputs(old => ({ ...old, [active]: { ...old[active], [p.key]: value } })) }
+          const defaults = scenarios.flatMap(sc => {
+            const v = editor.defaults[sc][p.key]; return (Array.isArray(v) ? v : [v]).map(x => toDisplay(x, view))
+          }).filter(Number.isFinite)
+          const travel = sliderTravel(defaults, Number(value) || 0)
+          const years = editor.recipe.snapshot.data.forecast_years
+          return h('div', { className: 'xb-parameter', key: p.key },
+            h('div', { className: 'xb-param-title' }, h('strong', null, view.label), h('span', null, view.unit),
+              h('small', null, value === format(editor.defaults[active][p.key], p) ? '默认' : '手工')),
+            h('div', { className: 'xb-param-control' },
+              !pathMode && !value.includes(',') ? h('input', { type: 'range', ...travel, step: p.key === 'transition_years' ? 1 : 'any',
+                value: Number(value) || 0, 'aria-label': `${names[active]} ${view.label} 滑块`,
+                onChange: e => update(editNumber(e.target.value)) }) : null,
+              !value.includes(',') ? h('input', { type: 'text', inputMode: 'decimal', value, className: 'xb-exact-input',
+                'aria-label': `${names[active]} ${view.label}`, onChange: e => update(e.target.value) }) : h('span', null, `已配置 ${years} 年路径`),
+              h('button', { onClick: () => update(format(editor.defaults[active][p.key], p)) }, '恢复默认')),
+            p.path ? h('button', { className: 'xb-path-toggle', 'aria-pressed': pathMode,
+              onClick: () => { setPathModes(old => ({ ...old, [`${active}.${p.key}`]: !pathMode }));
+                if (!pathMode && !value.includes(',')) update(Array(years).fill(value).join(', ')) } },
+              pathMode ? '收起逐年输入' : '编辑逐年路径') : null,
+            pathMode ? h('div', { className: 'xb-annual-grid' }, ...Array.from({ length: years }, (_, i) => {
+              const year = workspace.traces[active]?.years[i]?.year ?? `第${i+1}期`
+              const values = value.split(',').map(v => v.trim())
+              return h('label', { key: i }, String(year), h('input', { inputMode: 'decimal',
+                value: values[i] ?? '', 'aria-label': `${names[active]} ${view.label} ${year}`,
+                onChange: e => { const next = [...values]; next[i] = e.target.value; update(next.join(', ')) } }))
+            })) : null,
+            pathMode ? h('p', { className: 'xb-industry-note' }, `按预测期顺序填写 ${years} 年；尾部延续末年条件。收起保留路径；恢复默认可恢复原假设。`) : null,
+            view.reference ? h('p', { className: 'xb-reference' }, `基期实际 ${editNumber(view.reference.latest)} ${view.unit} · ${view.reference.points?.at(-1)?.period || ''}`) : null,
+            h('details', { className: 'xb-reference' }, h('summary', null, '历史参考与默认依据'),
+              ...scenarios.map(sc => h('p', { key: `default-${sc}` }, `${names[sc]}：${format(editor.defaults[sc][p.key], p)} ${view.unit}`)),
+              h('pre', null, JSON.stringify(editor.origins, null, 2))),
+          )
+      }
+      return h('fieldset', { className: 'xb-section xb-workbench', disabled, style: { border: 0, padding: 0, minWidth: 0 } },
+        h('h2', null, '估值工作台'),
+        editor.missing ? h('p', { role: 'alert' }, `当前模型缺少输入：${editor.missing}；可以手工选择其他模型，未自动替换。`) : null,
+        h('p', null, `已计算：${workspace.model.name} · 版本 ${workspace.recipe.model_version} · 资料 ${workspace.recipe.snapshot.id.slice(0, 12)}`),
+        h('div', { className: 'xb-toolbar' },
+          h('select', { value: editor.recipe.model_id, onChange: e => defaults(e.target.value), 'aria-label': '估值模型' },
+            ...Object.values(editor.catalog).map(m => h('option', { key: m.id, value: m.id }, m.name))),
+          h('button', { onClick: () => defaults(editor.recipe.model_id), disabled: working }, '生成三场景默认假设'),
+          h('button', { onClick: calculate, disabled: working }, working ? '计算中…' : '计算并更新全部图表'),
+          h('button', { onClick: download }, '导出假设 JSON'),
+          h('label', null, '导入并计算 ', h('input', { type: 'file', accept: '.json', onChange: importFile }))),
+        pending ? h('div', { className: 'xb-industry-note' },
+          h('strong', null, `待采用：${pending.model.name}`),
+          table(['参数', ...scenarios.map(sc => names[sc])], pending.model.parameters.map(p =>
+            [p.label, ...scenarios.map(sc => format(pending.defaults[sc][p.key], p))])),
+          h('button', { onClick: () => { changed(); load(pending, pending.defaults); setPending(null) } }, '采用这组默认值'),
+          h('button', { onClick: () => setPending(null) }, '保留原编辑')) : null,
+        h('p', { role: 'status' }, message),
+        h('details', { className: 'xb-formulas' }, h('summary', null, `${editor.model.name}：公式与口径`),
+          ...editor.model.formulas.map((formula,i) => h('p', { key: i }, formula)),
+          h('p', null, `所需输入：${editor.model.required}`)),
+        h('div', { className: 'xb-scenario-tabs', role: 'tablist', 'aria-label': '编辑情景' },
+          ...scenarios.map(sc => h('button', { key: `edit-${sc}`, role: 'tab', 'aria-selected': active === sc,
+            onClick: () => setActive(sc) }, names[sc]))),
+        h('p', { className: 'xb-industry-note' }, '滑块用于快速调整，数值框可输入范围外的假设。修改后点击计算；不会自动排序或改变其他情景。'),
+        h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => !advanced.has(p.key)).map(parameterCard)),
+        h('details', { className: 'xb-advanced' }, h('summary', null, '高级假设 · 税费、融资与终值'),
+          h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => advanced.has(p.key)).map(parameterCard))),
+        ...Object.entries(projects).filter(([sc]) => sc === active).map(([sc, data]) => h('details', { key: `project-${sc}`, className: 'xb-project-editor' },
+          h('summary', null, `${names[sc]}：项目投产与融资时间表（修改值作为研究假设）`),
+          table(['项目', ...projectFields.map(([,label]) => label)], data.units.map((unit, i) =>
+            [unit.id || unit.project || i, ...projectFields.map(([key]) => h('input', {
+              value: unit[key] ?? '', 'aria-label': `${names[sc]} ${unit.id} ${key}`,
+              onChange: e => editProject(sc, i, key, e.target.value),
+            }))])),
+          table(['交易字段', '假设值'], transactionFields.filter(([key]) => key in data.transaction).map(([key, label]) =>
+            [label, h('input', { value: data.transaction[key] ?? '', 'aria-label': `${names[sc]} ${key}`,
+              onChange: e => editProject(sc, null, key, e.target.value) })])),
+        )),
+        h('label', null, '折现率 hurdle（%，逗号分隔） ', h('input', { value: rates, onChange: e => { changed(); setRates(e.target.value) } })),
+        h('h3', null, `已计算的今日价值（${currency}）`),
+        h('p', null, `市场现价 ${price(summary.currentPrice, currency)}。所有下方结果对应上次成功计算。${output.traces.base?.basis === 'fcff' ? '企业现金流代理折现率，不是股东IRR。' : '按模型每股股东现金流折现。'}`),
+        table(['情景', ...displayedRates.map(r => `${(r*100).toFixed(2)}%`)], scenarios.map(sc =>
+          [names[sc], ...displayedRates.map(r => price(workspace.prices?.[sc]?.[String(r)], currency))])),
+        ...output.chart_notes.map((note,i) => h('p', { key: `note-${i}`, className: 'xb-industry-note' }, note)),
+        ...scenarios.map(sc => h('details', { key: `trace-${sc}` }, h('summary', null, `${names[sc]}：折现率曲线与逐年推导`),
+          h(KpiLineChart, { label: `${names[sc]} hurdle / 今日价值`, unit: currency,
+            points: [...displayedRates].sort((a,b) => a-b).map(r => ({ x: r, period: `${editNumber(r*100)}%`, value: output.prices?.[sc]?.[String(r)] })) }),
+          h('h4', null, '逐年每股现金（财报币，含生命周期尾部）'),
+          h(KpiLineChart, { label: `${names[sc]} 每股现金`, unit: summary.currency, points: (output.traces[sc]?.years || []).map(row => ({ period: row.year, value: row.cash_per_share })) }),
+          table(['年', '收入', '利润', '股本', '每股现金'], (output.traces[sc]?.years || []).map(r =>
+            [r.year, ...['revenue','net_income','shares','cash_per_share'].map(k => r[k] == null ? '—' : Number(r[k]).toLocaleString(undefined, { maximumFractionDigits: 3 }))])),
+          h('p', null, output.traces[sc]?.equation),
+          h('details', null, h('summary', null, '实际代入参数及计算明细'), h('pre', null, JSON.stringify(output.traces[sc]?.years.map(row => ({ year: row.year, inputs: row.inputs, calculation: row.calculation })), null, 2))),
+          h('pre', null, JSON.stringify({ terminal_pv: output.traces[sc]?.terminal_pv, net_cash_per_share: output.traces[sc]?.net_cash_per_share }, null, 2)))),
+      )
+    }
+
     function Page(props) {
       const { locale } = props || {}
       const t = useI18n(locale)
@@ -3182,6 +3277,8 @@ window.__ModuleLoader__.load({
       const [showForecast, setShowForecast] = useState(true)
       const [peerMarket, setPeerMarket] = useState('ALL')
       const [cached, setCached] = useState([])
+      const [experimentDirty, setExperimentDirty] = useState(false)
+      const [researchEpoch, setResearchEpoch] = useState(0)
       const aliveRef = useRef(true)
       const requestRef = useRef(null)
 
@@ -3222,10 +3319,10 @@ window.__ModuleLoader__.load({
           const controller = new AbortController()
           requestRef.current = controller
           setSymbol(value)
+          setResearchEpoch(old => old + 1)
           setStatus('running')
           setError(null)
           setErrorDetail(null)
-          setResult(null)
           try {
             const response = await fetch(RESEARCH_PATH, {
               method: 'POST',
@@ -3246,7 +3343,8 @@ window.__ModuleLoader__.load({
               failure.detail = body?.detail || null
               throw failure
             }
-            if (!aliveRef.current) return
+            if (!aliveRef.current || requestRef.current !== controller) return
+            setExperimentDirty(false)
             setResult(body)
             setStatus('done')
             void loadCached()
@@ -3462,6 +3560,11 @@ window.__ModuleLoader__.load({
                     ),
                   ),
                 ),
+                result.workbench?.recipe ? h(ValuationWorkbench, {
+                  key: `${result.workbench.recipe.snapshot.id}:${researchEpoch}`, workspace: result.workbench, summary, disabled: busy,
+                  onResult: setResult, onDirty: setExperimentDirty,
+                }) : null,
+                experimentDirty ? h('p', { role: 'status', className: 'xb-warning' }, '尚未计算：下方价格、图表、PDF仍对应上次成功计算的假设。') : null,
                 h(Verdict, { summary, t, language }),
                 valuationUnavailable
                   ? h(
@@ -3648,11 +3751,6 @@ window.__ModuleLoader__.load({
                         })
                       : null,
                     h(TsrWaterfall, { summary, t }),
-                    summary.driverModel?.status === 'ok' ||
-                    valuationUnavailable ||
-                    summary.valuationBasis === 'etf_index'
-                      ? null
-                      : h(HeatmapChart, { summary, t }),
                   ),
                 ),
                 h(PeerComparison, { summary, t, marketFilter: peerMarket }),
@@ -3700,6 +3798,35 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
+.xb-workbench { color: inherit; }
+.xb-workbench .xb-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:16px 0; }
+.xb-workbench button, .xb-workbench select, .xb-workbench input:not([type=range]) {
+  font:inherit; color:inherit; border:1px solid var(--border-color,#dce1e8); border-radius:8px; padding:8px 10px; background:var(--background-color,#fff); box-sizing:border-box;
+}
+.xb-workbench button { cursor:pointer; }
+.xb-workbench button:disabled { opacity:.5; cursor:wait; }
+.xb-workbench button:focus-visible, .xb-workbench input:focus-visible { outline:2px solid #5969e8; outline-offset:2px; }
+.xb-scenario-tabs { display:flex; gap:6px; padding:5px; background:var(--background-secondary,#f3f5f8); border-radius:12px; margin-top:18px; }
+.xb-scenario-tabs button { flex:1; border:0; }
+.xb-scenario-tabs button[aria-selected=true] { background:#21242c; color:#fff; }
+.xb-parameter-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,330px),1fr)); gap:12px; }
+.xb-parameter { border:1px solid var(--border-color,#e3e7ed); border-radius:12px; padding:14px; min-width:0; }
+.xb-param-title { display:flex; flex-wrap:wrap; align-items:baseline; gap:8px; margin-bottom:12px; }
+.xb-param-title span, .xb-reference, .xb-param-title small { font-size:12px; color:var(--text-secondary,#667085); }
+.xb-param-title small { margin-left:auto; }
+.xb-param-control { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+.xb-param-control input[type=range] { flex:1; min-width:90px; accent-color:#5969e8; cursor:pointer; }
+.xb-exact-input { width:130px; }
+.xb-annual-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(100px,1fr)); gap:8px; margin-top:10px; }
+.xb-annual-grid label { font-size:12px; color:#667085; }
+.xb-annual-grid input { width:100%; display:block; margin-top:4px; }
+.xb-workbench .xb-path-toggle { border:0; background:transparent; color:#5262d4; font-size:12px; padding-left:0; margin-top:8px; }
+.xb-workbench details { margin:12px 0; }
+.xb-workbench summary { cursor:pointer; }
+.xb-workbench pre { max-height:240px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
+.xb-project-editor { padding:12px; border:1px solid var(--border-color,#e3e7ed); border-radius:12px; }
+.xb-workbench input[type=file] { max-width:220px; font-size:12px; }
+
 .xb-page {
   height: 100%; min-height: 0; overflow: auto; overflow-x: hidden; box-sizing: border-box;
   padding: 20px clamp(14px, 3vw, 32px) 36px;
@@ -4009,13 +4136,17 @@ window.__ModuleLoader__.load({
       apply,
       __test: {
         Page,
+        parameterView, toDisplay, fromDisplay, sliderTravel,
+        ValuationWorkbench,
+        KpiLineChart,
+        DriverPanel,
+        DriverDcfBeamChart,
         ChartFrame,
         PriceChart,
         MetricForecastChart,
         BvpsDpsChart,
         TsrWaterfall,
         PeerScatter,
-        HeatmapChart,
         GrowthWarning,
         GrowthQuality,
         PeerComparison,
