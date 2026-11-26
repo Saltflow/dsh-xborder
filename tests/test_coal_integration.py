@@ -137,3 +137,46 @@ def test_per_share_dividend_rejects_negative_distribution():
     result = build_driver_model(target, industry, assumptions(), 7)
     assert result["status"] == "unavailable"
     assert "股息" in result["reason"]
+
+
+def test_prior_year_end_without_quote_date_bridge_does_not_reuse_historical_cash():
+    target, industry, _ = build()
+    target.current_price_date = target.current_price_date.replace(year=2026, month=11, day=26)
+    model = build_driver_model(target, industry, assumptions(), 7)
+    assert model["status"] == "unavailable"
+    assert "报价日" in model["reason"]
+
+
+def test_source_required_for_reserve_movements_and_spend_replaces_embedded_cost():
+    target, industry, _ = build()
+    year = industry["tier2"]["coal_reserve_inputs"]["annual_plan"][0]
+    year.update(reserve_additions_tonnes=5, reserve_retirements_tonnes=2, development_cash=9, embedded_development_cash=3)
+    assert build_driver_model(target, industry, assumptions(), 7)["status"] == "unavailable"
+    year["development_source"] = "Acquired reserve, budget 9, calibrated cash already deducts 3"
+    model = build_driver_model(target, industry, assumptions(), 7)
+    row = model["projections"]["base"].bridge["coal_reserves"]["rows"][0]
+    assert row["closing_reserves_tonnes"] == 50 + 5 - 2 - 3
+    assert row["total_cash"] == 3*2 + 10 - (9-3)
+
+
+def test_licence_ceases_midyear_even_after_positive_reserve_revision():
+    from datetime import date
+
+    from xborder.coal_reserves import project_coal_reserves
+    plan = coal_inputs()
+    del plan["reserves_as_of"]
+    del plan["reserves_tonnes"]
+    plan.update(anchor=date(2025,12,31), reserve_basis="license_capacity", expiry="2027-06-30",
+                licensed_annual_capacity=4, capacity_basis="Operating permit; 4 units/year")
+    plan["annual_plan"][0].update(reserve_additions_tonnes=30, development_cash=2, development_source="study")
+    model = project_coal_reserves(**plan)
+    assert model["rows"][1]["production_tonnes"] == pytest.approx(3*181/365)
+    assert model["rows"][2]["production_tonnes"] == 0
+    assert model["rows"][2]["noncoal_cash"] == 10
+    assert model["coal_tail"]["full_years"] == 0
+    # A licence extending beyond seven years can constrain the fractional tail.
+    plan["expiry"] = "2034-06-30"
+    tail = project_coal_reserves(**plan)["coal_tail"]
+    assert tail["annual_production_tonnes"] == 4
+    assert tail["full_years"] == 1
+    assert tail["final_fraction"] == pytest.approx(181/365)

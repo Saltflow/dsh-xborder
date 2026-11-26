@@ -1819,7 +1819,7 @@ window.__ModuleLoader__.load({
       const valuationUnavailable =
         summary.valuationBasis === 'unavailable' || summary.buyPrice == null
       const zone = summary.zone || 'unknown'
-      const label = valuationUnavailable
+      const label = summary.finiteDistributions ? '有限期股息现值' : valuationUnavailable
         ? t('verdictUnavailable')
         : zone === 'buy'
           ? t('verdictBuy')
@@ -1829,8 +1829,8 @@ window.__ModuleLoader__.load({
               ? t('verdictSell')
               : '—'
       const distance = Number(summary.distance)
-      const distanceText =
-        !valuationUnavailable && Number.isFinite(distance)
+      const distanceText = summary.finiteDistributions ? '仅计入情景中的股息和期末分配；其余留存资产未计价。' :
+        !valuationUnavailable && summary.distance != null && Number.isFinite(distance)
           ? summary.distanceKind === 'drop'
             ? t('drop', { n: (distance * 100).toFixed(1) })
             : t('margin', { n: (distance * 100).toFixed(1) })
@@ -1848,7 +1848,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'xb-verdict-price' },
-          h('span', null, t('buy7')),
+          h('span', null, summary.finiteDistributions ? '7% 股息现值' : t('buy7')),
           h('strong', null, price(summary.buyPrice, summary.priceCurrency)),
         ),
       )
@@ -1964,8 +1964,8 @@ window.__ModuleLoader__.load({
                 'tr',
                 null,
                 h('th', null, t('scenario')),
-                h('th', { className: 'xb-num' }, t('buy')),
-                h('th', { className: 'xb-num' }, t('sell')),
+                h('th', { className: 'xb-num' }, summary.finiteDistributions ? '7% 股息现值' : t('buy')),
+                h('th', { className: 'xb-num' }, summary.finiteDistributions ? '5% 股息现值' : t('sell')),
                 h('th', { className: 'xb-num' }, t('sensitivity')),
               ),
             ),
@@ -2508,7 +2508,8 @@ window.__ModuleLoader__.load({
         }
         if (profile === 'coal') {
           const row = bridge.coal_reserves?.rows?.[0]
-          return `${key} · 首年煤炭现金 ${row?.coal_cash_per_tonne?.toFixed(2) ?? '—'} 元/吨`
+          return bridge.coal_reserves?.basis === 'dps_per_share' ? `${key} · 首年每股分配 ${row?.total_cash?.toFixed(3) ?? '—'}`
+            : `${key} · 首年煤炭现金 ${row?.coal_cash_per_tonne?.toFixed(2) ?? '—'} 元/吨`
         }
         if (profile === 'insurance') {
           return `${key} · 集团ROE ${(bridge.roe * 100)?.toFixed?.(1) ?? '—'}% / 派息 ${(bridge.payout * 100)?.toFixed?.(1) ?? '—'}%`
@@ -3023,7 +3024,12 @@ window.__ModuleLoader__.load({
               h('td', null, r.year), ...['revenue_growth', 'net_margin'].map((k) => h('td', { key: k }, metricValue(k, r[k]))),
               ...['net_income', 'reinvestment', 'cash_before_funding', 'cash_used', 'equity_raised', 'new_shares', 'closing_shares', 'fcfe', 'dividends', 'opening_equity', 'closing_equity'].map((k) => h('td', { key: k }, r[k] == null ? '—' : (r[k] / 1e6).toFixed(1)))))))),
         ) : null,
-        bridges.base?.coal_reserves ? h('details', { className: 'xb-industry-note' },
+        bridges.base?.oil_reserves ? h('details', { className: 'xb-industry-note' },
+          h('summary', null, '报价日油气储量、增储投入与其他业务现金'),
+          h('pre', null, JSON.stringify(bridges.base.oil_reserves, null, 2))) : null,
+        bridges.base?.mineral_reserve_inputs ? h('details', { className: 'xb-industry-note' },
+          h('summary', null, '各矿种储量与现金推导'),
+          h('pre', null, JSON.stringify(bridges.base.coal_reserves, null, 2))) : bridges.base?.coal_reserves ? h('details', { className: 'xb-industry-note' },
           h('summary', null, '煤炭有限储量与非煤现金推导（基准情景）'),
           h('p', null, `基准日 ${bridges.base.coal_reserves.reserves_as_of} · 可采储量 ${bridges.base.coal_reserves.reserves_tonnes} 吨 · 基期产量 ${bridges.base.coal_reserves.base_production_tonnes} 吨 · 现金口径 ${bridges.base.coal_reserves.basis} · ${bridges.base.coal_reserves.currency}`),
           h('p', null, '煤炭现金按实际产量线性缩放；非煤尾值是预测期末的一次性约定价值，不是自动永续。'),
@@ -3057,6 +3063,10 @@ window.__ModuleLoader__.load({
     const editNumber = value => Number.isFinite(Number(value)) ? String(Number(Number(value).toPrecision(6))) : ''
     // Presentation conversion only; the Python recipe retains its original units.
     function parameterView(spec, model, summary) {
+      if (spec.display && Number.isFinite(spec.display.scale) && spec.display.scale > 0) {
+        const { label, unit, scale, offset, reference } = spec.display
+        return { ...spec, label, unit, scale, offset, reference: { latest: scale, unit, period: reference } }
+      }
       const units = model === 'oil_gas' ? {
         price_factor: ['realized_oil_price_usd_bbl', '原油实现价', 'USD/bbl', 0],
         gas_price_factor: ['realized_gas_price_usd_mcf', '天然气实现价', 'USD/mcf', 0],
@@ -3156,8 +3166,8 @@ window.__ModuleLoader__.load({
           try { roicInputs = JSON.parse(roicDraft) } catch { throw new Error('ROIC 数据 JSON 格式不正确') }
         }
         let projectInputs = JSON.parse(JSON.stringify(projects))
-        if (editor.recipe.model_id === 'coal') {
-          try { projectInputs = JSON.parse(coalDraft) } catch { throw new Error('煤炭分部输入 JSON 格式不正确') }
+        if (solid) {
+          try { projectInputs = JSON.parse(coalDraft) } catch { throw new Error(solidLabel + '分部输入 JSON 格式不正确') }
         } else if (['nuclear', 'nuclear_platform'].includes(editor.recipe.model_id)) {
           projectInputs = projectInputsWithReturns()
         }
@@ -3215,7 +3225,7 @@ window.__ModuleLoader__.load({
       const defaults = model => {
         const sameModel = model === editor.recipe.model_id
         void send({ ...editor.recipe, model_id: model, action: 'defaults',
-          project_inputs: sameModel && model !== 'coal' ? editor.recipe.project_inputs : {},
+          project_inputs: sameModel && !['coal', 'mineral_mining'].includes(model) ? editor.recipe.project_inputs : {},
           roic_inputs: sameModel && model === 'statement' ? editor.recipe.roic_inputs : null })
       }
       const download = () => {
@@ -3272,17 +3282,21 @@ window.__ModuleLoader__.load({
         h('table', { className: 'xb-table' },
           h('thead', null, h('tr', null, ...headers.map((x,i) => h('th', { key: i }, x)))),
           h('tbody', null, ...rows.map((row,i) => h('tr', { key: i }, ...row.map((x,j) => h('td', { key: j }, x)))))))
+      const mineral = editor.recipe.model_id === 'mineral_mining'
+      const solid = mineral || editor.recipe.model_id === 'coal'
+      const reserveKey = mineral ? 'mineral_reserve_inputs' : 'coal_reserve_inputs'
+      const solidLabel = mineral ? '矿产' : '煤炭'
       const coalFields = () => {
         let plans
         try { plans = JSON.parse(coalDraft) } catch { return null }
-        const plan = plans?.[active]?.coal_reserve_inputs
+        const plan = plans?.[active]?.[reserveKey]
         if (!Array.isArray(plan?.annual_plan) || plan.annual_plan.some(row => !row || typeof row !== 'object')) return null
         const perShare = plan.basis === 'dps_per_share'
         const currency = plan.currency || summary.currency
         const cashUnit = perShare ? `${currency}/股` : `亿 ${currency}`
         const cashScale = perShare ? 1 : 1e8
         const unitCash = perShare ? `${currency}/股/吨` : `${currency}/吨`
-        const field = (row, key, label, scale, provenance) => h('input', {
+        const field = (row, key, label, scale, provenance, owner = plan) => h('input', {
           type: 'number', step: 'any', className: 'xb-exact-input',
           'aria-label': `${names[active]} ${label}`,
           value: row[key] == null ? '' : row[key] / scale,
@@ -3290,13 +3304,53 @@ window.__ModuleLoader__.load({
             const raw = e.target.value
             row[key] = raw === '' ? null : Number(raw) * scale
             const note = '用户调整；原依据：'
-            plan.sources ||= {}
-            if (!String(plan.sources[provenance] || '').startsWith(note))
-              plan.sources[provenance] = note + (plan.sources[provenance] || '未提供')
+            if (provenance === 'development_source') {
+              if (!String(row[provenance] || '').startsWith(note))
+                row[provenance] = note + (row[provenance] || '手工情景')
+            } else {
+              owner.sources ||= {}
+              if (!String(owner.sources[provenance] || '').startsWith(note))
+                owner.sources[provenance] = note + (owner.sources[provenance] || '未提供')
+            }
             changed(); setCoalDraft(JSON.stringify(plans, null, 2))
           },
         })
+        const development = (deposit, unit, scale) => h('details', null,
+          h('summary', null, '储量变动和开发支出'),
+          table(['年', '新增储量（' + unit + '）', '核减储量（' + unit + '）', '计划开发支出（' + cashUnit + '）', '单位现金已含开发款（' + cashUnit + '）'],
+            deposit.annual_plan.map(row => [row.year,
+              field(row, 'reserve_additions_tonnes', row.year + ' 新增储量', scale, 'development_source', deposit),
+              field(row, 'reserve_retirements_tonnes', row.year + ' 核减储量', scale, 'development_source', deposit),
+              field(row, 'development_cash', row.year + ' 计划开发支出', cashScale, 'development_source', deposit),
+              field(row, 'embedded_development_cash', row.year + ' 已含开发款', cashScale, 'development_source', deposit)])))
+        if (mineral) {
+          const deposits = Array.isArray(plan.deposits) ? plan.deposits : [plan]
+          const unitCashBasis = perShare ? currency + '/股' : currency
+          return h('div', null, ...deposits.map((deposit, i) => {
+            if (!deposit || !Array.isArray(deposit.annual_plan) || deposit.annual_plan.some(r => !r || typeof r !== 'object')) return null
+            const unit = deposit.unit_label || '待填单位'
+            const licensed = deposit.reserve_basis === 'license_capacity'
+            const stockLabel = licensed ? '许可证期内估计可产量' : '可采储量'
+            return h('section', { key: i }, h('h5', null, deposit.id || '采矿分部'),
+              licensed ? h('div', null,
+                h('p', null, '许可有效期内的产量预算。年度预算和截止日期均参与计算。'),
+                h('label', null, '有效期至', h('input', {type:'date', value:deposit.expiry || '', onChange:e => {
+                  deposit.expiry = e.target.value
+                  deposit.capacity_basis = '用户调整到期日；' + (deposit.capacity_basis || '')
+                  changed(); setCoalDraft(JSON.stringify(plans, null, 2))
+                }})),
+                h('label', null, '年产能力（' + unit + '/年）', field(deposit, 'licensed_annual_capacity', '许可年产能力 ' + unit, 1, 'base_production', deposit)))
+                : h('label', null, stockLabel + '（' + unit + '）', field(deposit, 'reserves_tonnes', stockLabel + ' ' + unit, 1, 'reserves', deposit)),
+              table(['年', '采量（' + unit + '）', '单位现金（' + unitCashBasis + '/' + unit + '）'],
+                deposit.annual_plan.map(row => [row.year, field(row, 'production_tonnes', row.year + ' 采量 ' + unit, 1, 'base_production', deposit),
+                  field(row, 'coal_cash_per_tonne', row.year + ' 单位采矿现金', 1, 'coal_cash', deposit)])),
+              development(deposit, unit, 1))
+          }), table(['年', '其他分部现金（' + cashUnit + '）'], plan.annual_plan.map(row =>
+            [row.year, field(row, 'noncoal_cash', row.year + ' 其他分部现金', cashScale, 'noncoal_cash')])),
+          h('label', null, '其他分部期末价值（' + cashUnit + '）', field(plan, 'noncoal_tail_value', '其他分部期末价值', cashScale, 'noncoal_tail')))
+        }
         return h('div', null,
+          development(plan, '百万吨', 1e6),
           h('p', null, `${names[active]} · 储量基准日 ${plan.reserves_as_of} · 现金口径 ${plan.basis}`),
           h('label', null, '可采储量（百万吨）', field(plan, 'reserves_tonnes', '可采储量（百万吨）', 1e6, 'reserves')),
           table(['预测期', '产量（百万吨）', `单位煤炭现金（${unitCash}）`, `非煤现金（${cashUnit}）`],
@@ -3378,12 +3432,12 @@ window.__ModuleLoader__.load({
         h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => !advanced.has(p.key)).map(parameterCard)),
         h('details', { className: 'xb-advanced' }, h('summary', null, '高级假设 · 税费、融资与终值'),
           h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => advanced.has(p.key)).map(parameterCard))),
-        editor.recipe.model_id === 'coal' ? h('details', { className: 'xb-project-editor', open: true },
-          h('summary', null, '煤炭有限储量与非煤分部现金计划'),
+        solid ? h('details', { className: 'xb-project-editor', open: true },
+          h('summary', null, solidLabel + '有限储量与其他分部现金计划'),
           coalFields(),
           h('details', null, h('summary', null, '完整分部输入与来源 JSON'),
-            !editor.recipe.project_inputs?.base?.coal_reserve_inputs && h('button', { onClick: () => { changed(); setCoalDraft(JSON.stringify(editor.coal_template, null, 2)) } }, '生成空白煤炭输入模板'),
-            h('textarea', { value: coalDraft, rows: 12, style: { width: '100%' }, 'aria-label': '煤炭分部资料 JSON',
+            !editor.recipe.project_inputs?.base?.[reserveKey] && h('button', { onClick: () => { changed(); setCoalDraft(JSON.stringify(editor.coal_template, null, 2)) } }, '生成空白' + solidLabel + '输入模板'),
+            h('textarea', { value: coalDraft, rows: 12, style: { width: '100%' }, 'aria-label': solidLabel + '分部资料 JSON',
               onChange: e => { changed(); setCoalDraft(e.target.value) } }))) : null,
         ...Object.entries(projects).filter(([sc, data]) => sc === active && Array.isArray(data.units)).map(([sc, data]) => h('details', { key: `project-${sc}`, className: 'xb-project-editor' },
           h('summary', null, `${names[sc]}：项目投产与融资时间表（修改值作为研究假设）`),
@@ -3477,8 +3531,8 @@ window.__ModuleLoader__.load({
               return [names[sc], ...displayedRates.map(r => price(v?.after_domestic_prices_quote?.[String(r)], currency)), pct(v?.after_domestic_irr)] }))
             : h('p', null, taxResult?.reason || '尚未计算税后情景。')) : null,
         hasCompanyPrices ? h('div', { className: 'xb-company-valuation' },
-        h('h3', null, `已计算的今日价值（${currency}）`),
-        h('p', null, `市场现价 ${price(summary.currentPrice, currency)}。所有下方结果对应上次成功计算。${output.traces.base?.basis === 'fcff' ? '企业现金流代理折现率，不是股东IRR。' : '按模型每股股东现金流折现。'}`),
+        h('h3', null, `${summary.finiteDistributions ? '有限期股息现值' : '已计算的今日价值'}（${currency}）`),
+        h('p', null, `市场现价 ${price(summary.currentPrice, currency)}。所有下方结果对应上次成功计算。${summary.finiteDistributions ? '仅折现计划分配的现金；未计其余留存资产。' : output.traces.base?.basis === 'fcff' ? '企业现金流代理折现率，不是股东IRR。' : '按模型每股股东现金流折现。'}`),
         table(['情景', ...displayedRates.map(r => `${(r*100).toFixed(2)}%`)], scenarios.map(sc =>
           [names[sc], ...displayedRates.map(r => price(workspace.prices?.[sc]?.[String(r)], currency))])),
         ...output.chart_notes.map((note,i) => h('p', { key: `note-${i}`, className: 'xb-industry-note' }, note)),
@@ -3845,21 +3899,21 @@ window.__ModuleLoader__.load({
                       : undefined,
                   }),
                   h(Metric, {
-                    label: t('buy7'),
+                    label: summary.finiteDistributions ? '7% 股息现值' : t('buy7'),
                     value: price(summary.buyPrice, summary.priceCurrency),
-                    tone: valuationUnavailable ? undefined : 'buy',
+                    tone: valuationUnavailable || summary.finiteDistributions ? undefined : 'buy',
                   }),
                   h(Metric, {
-                    label: t('sell5'),
+                    label: summary.finiteDistributions ? '5% 股息现值' : t('sell5'),
                     value: price(summary.sellPrice, summary.priceCurrency),
-                    tone: valuationUnavailable ? undefined : 'sell',
+                    tone: valuationUnavailable || summary.finiteDistributions ? undefined : 'sell',
                   }),
                   h(Metric, {
-                    label: t('irr'),
+                    label: summary.finiteDistributions ? '仅按计划股息反解的折现率' : t('irr'),
                     value: pct(summary.impliedDiscountRate),
                     hint: summary.cashFlowBasis === 'fcff' ? t('proxyRate') : undefined,
                     tone:
-                      summary.impliedDiscountRate == null
+                      summary.impliedDiscountRate == null || summary.finiteDistributions
                         ? undefined
                         : Number(summary.impliedDiscountRate) >= 0.07
                           ? 'buy'
@@ -3868,7 +3922,7 @@ window.__ModuleLoader__.load({
                             : 'sell',
                   }),
                 ),
-                valuationUnavailable
+                valuationUnavailable || ['coal_finite','exhaustible'].includes(summary.terminalMode)
                   ? null
                   : h('p', { className: 'xb-implied' }, impliedText),
                 h(

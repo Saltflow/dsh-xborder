@@ -425,12 +425,13 @@ def test_a_share_flags_ah_margin_definition_and_bad_share_field(
     years, notes = provider.fetch_a(known_company("600938.SS"))
     latest = years[-1]
 
-    assert latest.shares == pytest.approx(A_SHARE_CAPITAL_FIELD)
+    assert latest.shares == pytest.approx(CURRENT_SHARES)
+    assert "BPS" in latest.sources["shares"]
     assert float(notes["current_shares"]) == pytest.approx(CURRENT_SHARES)
     joined = "\n".join(latest.flags)
     assert "毛利率尚未完全调节一致" in joined
     assert "期末股本字段" in joined
-    assert "EPS 隐含加权股本" in joined
+    assert "EPS 隐含加权股本" not in joined
 
 
 def test_repository_share_fallback_and_ah_alignment(tmp_path, monkeypatch):
@@ -449,13 +450,12 @@ def test_repository_share_fallback_and_ah_alignment(tmp_path, monkeypatch):
         h_years, float(h_notes.get("current_shares") or h_years[-1].shares)
     )
 
-    assert a_flags and "保留原值" in a_flags[-1] and ">20%" in a_flags[-1]
+    assert not a_flags
     assert not h_flags
     # The original year-end value is preserved; current shares never overwrite it.
-    assert a_years[-1].shares == pytest.approx(A_SHARE_CAPITAL_FIELD)
+    assert a_years[-1].shares == pytest.approx(CURRENT_SHARES)
     assert h_years[-1].shares == pytest.approx(CURRENT_SHARES)
-    assert a_years[-1].shares != pytest.approx(h_years[-1].shares)
-    assert any("股本口径异常" in flag for flag in a_years[-1].flags)
+    assert a_years[-1].shares == pytest.approx(h_years[-1].shares)
 
     # One formula, two statement definitions: the A/H margins stay separate but
     # each history carries its definition and the cross-market warning.

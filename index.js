@@ -452,7 +452,9 @@ function summarize(bundle) {
   if (mode === 'nuclear_lifecycle' && basis === 'fcfe') {
     terminalBasis = '核电投产表 · 有限期股东现金流（含融资估算）'
   } else if (mode === 'coal_finite') {
-    terminalBasis = `${basisLabels[basis]} 煤炭有限储量 DCF（含非煤约定尾值）`
+    terminalBasis = bundle?.driver_model?.profile === 'mineral_mining'
+      ? `${basisLabels[basis]} 分矿种有限储量 DCF（含其他业务约定尾值）`
+      : `${basisLabels[basis]} 煤炭有限储量 DCF（含非煤约定尾值）`
   } else if (mode === 'exhaustible') {
     terminalBasis = `${basisLabels[basis]} 有限储量 DCF`
   } else if (mode === 'perpetual' || mode === 'equity_reinvestment') {
@@ -507,6 +509,7 @@ function summarize(bundle) {
   return {
     schemaVersion: bundle?.schema_version ?? null,
     engineVersion: bundle?.engine_version ?? null,
+    finiteDistributions: mode === 'coal_finite' && basis === 'dps',
     generatedAt: bundle?.generated_at ?? null,
     symbol: target.company ?? null,
     name: target.name ?? null,

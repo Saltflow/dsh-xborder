@@ -16,6 +16,7 @@ from typing import Any
 from .cache import Cache, DataUnavailable
 from .config import Settings
 from .identity import known_company
+from .mineral import resource_activity
 from .models import Company
 from .providers.etf import EtfProvider
 from .universe import etf_listing_key, is_a_share_etf_code
@@ -94,6 +95,10 @@ def _is_hk_input(raw: str) -> bool:
 
 def _classify(industry: str) -> tuple[str, str]:
     text = industry or ""
+    leaf = text.split("-")[-1]
+    activity = resource_activity(leaf)
+    if activity in ("mineral_mining", "resource_downstream"):
+        return "generic", leaf
     if "电力设备" in text or text.startswith(GENERIC_PREFIXES):
         return "generic", text.split("-")[-1] or "other"
     if any(tag in text for tag in FINANCIAL_TAGS):
@@ -586,7 +591,8 @@ class AutoProvisioner:
             fiscal_year_end="12-31",
             yahoo=f"{code}{'.SS' if exchange == 'SSE' else '.SZ'}",
             eastmoney=secucode.replace(".SH", ".SH").replace(".SZ", ".SZ"),
-            description=f"{industry or '行业未分类'}（自动识别；业务描述待人工复核）",
+            description=str(profile.get("MAIN_BUSINESS") or profile.get("MAINBUSINESS")
+                            or industry or "行业未分类")[:320],
             business_tags=tuple(part for part in re.split(r"[-/]", industry) if part),
         )
         board_code = self._industry_board(secucode)
@@ -664,6 +670,14 @@ def resolve_target(raw: str, settings: Settings) -> tuple[Company, list[Company]
         company = known_company(raw)
         if company is not None:
             return company, []
+        from .industry import curated_company_entry
+        from .universe import resolve_company
+
+        entry = curated_company_entry(raw)
+        if entry and entry.get("financial_currency"):
+            company = resolve_company(raw)
+            if company is not None:
+                return company, []
         raise ValueError("company discovery required")
     except ValueError:
         cache = Cache(offline=settings.offline, force=settings.force_refresh)

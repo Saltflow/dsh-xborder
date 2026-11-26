@@ -6,6 +6,49 @@ companies:
   "0883.HK":
     profile: oil_gas
     label: 中国海洋石油
+    oil_disclosures:
+      reserve_date: "2025-12-31"
+      reserves_mmboe: 7773.1
+      replacement_evidence:
+        period: "FY2025"
+        aggregate_prior_mmboe: 7270.6
+        aggregate_production_mmboe: 777.3
+        scope: "总储量含权益法企业。以下明细只覆盖合并实体，第148页按油、天然气、合成油、沥青四栏排列。"
+        units: [mmbbl, bcf, mmbbl, mmbbl]
+        purchases_net_of_disposals: [-41, -7, 0, 0]
+        discoveries_extensions: [435, 1530, 0, 6]
+        improved_recovery: [110, 13, 0, 0]
+        revisions: [394, 393, 19, 5]
+        production: [-555, -984, -7, -27]
+      production_target: {year: 2026, mmboe: [780, 790, 800]}
+      operations_date: "2026-09-30"
+      published: "2026-10-30"
+      production_mmboe: 593.7
+      domestic_oil_mmbbl: 309.7
+      oil_price: 86.32
+      gas_price: 8.13
+      oil_revenue_mm: 265358
+      gas_revenue_mm: 39996
+      revenue_mm: 355574
+      cfo_mm: 199586
+      cash_capex_mm: 81699
+      exploration_spend_mm: 14333
+      total_accrued_capex_mm: 89899
+      owner_profit_mm: 119118
+      group_profit_mm: 119208
+      cash_mm: 164797
+      debt_components_mm: [4014, 4308, 50839, 7543]
+      shares: 47529953984
+      usd_cny: 7.1429
+      payments: [{paid: "2026-10-16", amount_mm: 38558}]
+      sources:
+        reserves: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900764.pdf#page=11"
+        production_target: "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/202608/t20260826_122439.html"
+        quarterly: "https://ltd.cnooc.com.cn/tzzgx/dqbg/jb/202610/P020261030624515059877.pdf#page=3"
+        dividend: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0826/2026082600545_c.pdf"
+        shares: "https://static.cninfo.com.cn/finalpage/2026-08-27/1225512987.PDF"
+        fx: "https://www.stats.gov.cn/english/PressRelease/202602/t20260228_1962661.html"
+      basis: "2025年报经营概要第9页含权益法净探明量，第148页按合并实体拆分发现、扩边、提高采收率、修订及出售。2026年前三季经营按日均速率推算，油气各自收入调整。现金资本开支按实际购建现金，勘探占预算支出的比例用于拆出勘探现金代理。未将开发投资全部返还。期后股息用季末应付股利估计，汇率沿用2025全年均价。"
     status: ok
     metrics:
       lifting_cost_usd_boe:
@@ -70,7 +113,7 @@ companies:
         label: 探明储量
         unit: mmboe
         points:
-          - {period: "2025", value: 7770.0, source: "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/202603/t20260326_120621.html"}
+          - {period: "2025", value: 7773.1, source: "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/202603/t20260326_120621.html"}
         notes:
           - "2025 年末净探明储量 77.7 亿 BOE；仅登记已披露的 2025 年点，不补造历史序列。"
       realized_gas_price_usd_mcf:
@@ -87,6 +130,100 @@ companies:
     notes:
       - "桶油成本含作业费用、折旧折耗摊销、弃置费、销售及管理费、除所得税外其他税金；不含所得税与财务费用。"
       - "实现油价为石油液体平均实现价；2019–2022 年报列名略有差异，口径一致。"
+  "0857.HK":
+    profile: oil_gas
+    label: 中国石油
+    status: partial
+    oil_disclosures:
+      reserve_date: "2025-12-31"
+      reserves_mmboe: 18235.8
+      replacement_evidence:
+        period: "FY2025"
+        scope: "合并集团，第103–104页。另有权益法储量221.4百万桶，未汇入集团生产底表。"
+        unit: mmboe
+        prior: 18318.7
+        acquisitions_disposals: 0
+        discoveries_extensions: 1533.8
+        improved_recovery: 177.8
+        revisions: 47.4
+        production: -1841.9
+      production_target: {year: 2026, mmboe: [1853.4, 1853.4, 1853.4]}
+      operations_date: "2026-09-30"
+      published: "2026-10-28"
+      production_mmboe: 1376.8
+      oil_mmbbl: 698.6
+      domestic_oil_mmbbl: 590.4
+      domestic_gas_bcf: 3947.2
+      oil_price: 77.65
+      gas_price: 9.40
+      revenue_mm: 2321064
+      cfo_mm: 373539
+      cash_capex_mm: 159463
+      expensed_exploration_mm: 8900
+      noncash_dry_holes_mm: 3257
+      pretax_profit_mm: 217188
+      owner_profit_mm: 155776
+      group_profit_mm: 171977
+      cash_mm: 263862
+      debt_components_mm: [63086, 15107, 178771, 148751]
+      segment_profit_mm: {upstream: 152023, refining: 23132, marketing: 14500, gas_sales: 33293, head_office: -14608}
+      shares: 183020977818
+      usd_cny: 7.1429
+      payments: [{paid: "2026-10-26", amount_mm: 5485.714}]
+      sources:
+        reserves: "https://www.hkexnews.hk/listedco/listconews/sehk/2026/0423/2026042301797.pdf"
+        quarterly: "https://www.petrochina.com.cn/petrochina/jdbg/202610/ed4e45a0d81149dab4549bd4cc570db4/files/e054e03d628b46588536bf47673d167f.pdf"
+        dividend: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0918/2026091800441.pdf"
+        hk_shares: "https://www.petrochina.com.cn/petrochina/rdxx/202603/77efc25cfdc14bad83525f05cf092454/files/40b5ebc3882d441397f5203d64652a51.pdf"
+        fx: "https://www.stats.gov.cn/english/PressRelease/202602/t20260228_1962661.html"
+      basis: "2025年报第103–104页集团储量，不含权益法投资；2026三季报第5–6、17–23页产量、资金及分部经营利润。以分部经营利润占比分摊集团归母利润和现金，包含内部转移定价；上游含未单列新能源。原油产量、国内商品气产量作为价格敏感销量代理，未把内部销售计入集团收入。上游成本参考2025年单位操作成本。勘探费用用税后现金代理，开发资本支出继续保留。Q3后只扣H股210.989亿股×0.26元，A股股息已于9月支付。非上游预测期后退出年数默认零，可修改。"
+    metrics:
+      realized_oil_price_usd_bbl: {label: 实现油价, unit: USD/bbl, points: [{period: "2025Q1–Q3", value: 65.55, source: "https://www.petrochina.com.cn/petrochina/jdbg/202610/ed4e45a0d81149dab4549bd4cc570db4/files/e054e03d628b46588536bf47673d167f.pdf"}, {period: "2026Q1–Q3", value: 77.65, source: "https://www.petrochina.com.cn/petrochina/jdbg/202610/ed4e45a0d81149dab4549bd4cc570db4/files/e054e03d628b46588536bf47673d167f.pdf"}]}
+      realized_gas_price_usd_mcf: {label: 国内商品气平均售价, unit: USD/mcf, points: [{period: "2026Q1–Q3", value: 9.40, source: "https://www.petrochina.com.cn/petrochina/jdbg/202610/ed4e45a0d81149dab4549bd4cc570db4/files/e054e03d628b46588536bf47673d167f.pdf"}]}
+      lifting_cost_usd_boe: {label: 单位油气操作成本, unit: USD/boe, points: [{period: "2024", value: 12.05, source: "https://www.hkexnews.hk/listedco/listconews/sehk/2026/0423/2026042301797.pdf"}, {period: "2025", value: 12.04, source: "https://www.hkexnews.hk/listedco/listconews/sehk/2026/0423/2026042301797.pdf"}]}
+      net_production_mmboe: {label: 油气当量产量, unit: mmboe, points: [{period: "2025Q1–Q3", value: 1377.2, source: "https://www.petrochina.com.cn/petrochina/jdbg/202610/ed4e45a0d81149dab4549bd4cc570db4/files/e054e03d628b46588536bf47673d167f.pdf"}, {period: "2026Q1–Q3", value: 1376.8, source: "https://www.petrochina.com.cn/petrochina/jdbg/202610/ed4e45a0d81149dab4549bd4cc570db4/files/e054e03d628b46588536bf47673d167f.pdf"}]}
+  "601898.SS":
+    profile: coal
+    label: 中煤能源
+    coal_disclosures:
+      mode: distributions
+      annual_source: "https://static.cninfo.com.cn/finalpage/2026-03-28/1225047161.PDF"
+      quarterly_source: "https://static.cninfo.com.cn/finalpage/2026-10-24/1225619050.PDF"
+      operations_source: "https://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?id=12708236&stockid=601898"
+      reserve_date: "2025-12-31"
+      quarterly_published: "2026-10-24"
+      operations_published: "2026-11-17"
+      operations_end: "2026-10-31"
+      recoverable_mt: 12905
+      output_unit: "商品煤吨；中国口径可采储量未扣洗选损耗，按一比一换算为商品煤可产量上限"
+      actual_mt: {annual: 135.10, nine_months: 93.38, ten_months: 104.27}
+      cas_eps: {prior_fy: 1.45, fy: 1.35, nine_months: 0.96}
+      annual_distribution_bn: 5.0739822
+      shares_bn: 13.2586634
+      owner_equity_bn: 168.432937
+      own_mining_gross: 317.85
+      total_gross: 407.00
+  "601225.SS":
+    profile: coal
+    label: 陕西煤业
+    coal_disclosures:
+      mode: distributions
+      annual_source: "https://static.cninfo.com.cn/finalpage/2026-04-25/1225178190.PDF"
+      quarterly_source: "https://static.cninfo.com.cn/finalpage/2026-10-28/1225627982.PDF"
+      operations_source: "https://file.finance.sina.com.cn/211.154.219.97%3A9494/MRGG/CNSESH_STOCK/2026/2026-11/2026-11-07/12694169.PDF"
+      reserve_date: "2025-12-31"
+      quarterly_published: "2026-10-28"
+      operations_published: "2026-11-07"
+      operations_end: "2026-10-31"
+      recoverable_mt: 11511
+      output_unit: "煤炭吨；按集团披露煤炭产量一比一耗用中国口径可采储量"
+      actual_mt: {annual: 174.88898762, nine_months: 135.48, ten_months: 150.83}
+      cas_eps: {prior_fy: 2.31, fy: 1.73, nine_months: 1.76}
+      annual_distribution_bn: 9.189
+      shares_bn: 9.695
+      owner_equity_bn: 107.45355362908
+      own_mining_gross: 4118564.20
+      total_gross: 4596464.93
   "601088.SS":
     profile: coal
     label: 中国神华
@@ -98,6 +235,22 @@ companies:
       operations_source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1113/2026111300568.pdf"
       reserve_date: "2026-06-30"
       jorc_marketable_mt: 22590
+      development_project:
+        name: "新街一、二井"
+        schedule_source: "https://dataclouds.cninfo.com.cn/shgonggao/2025/2025-09-26/1bf457a89aae11f095a8fa163e39923a.pdf"
+        budget_source: "https://static.cninfo.com.cn/finalpage/2026-03-31/1225064293.PDF"
+        progress_source: "https://static.cninfo.com.cn/finalpage/2026-08-29/1225531759.PDF"
+        mine_reserve_mt_already_in_group: 940
+        capacity_mt_per_year: 16
+        ownership: 0.60
+        budget_mm: 29710
+        mine_one_budget_mm: 15042
+        mine_one_wip_mm: 1392
+        mine_one_h1_development_mm: 344
+        construction_years: {low: 2030, base: 2029, high: 2029}
+        first_output_month: {low: 12, base: 12, high: 10}
+        displaced_existing_fraction: {low: 1.0, base: 0.5, high: 0.0}
+        ramp_years: {low: 2, base: 1, high: 1}
       quarterly_end: "2026-09-30"
       quarterly_published: "2026-10-23"
       owner_equity_mm: 453033

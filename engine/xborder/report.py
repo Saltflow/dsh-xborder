@@ -94,16 +94,18 @@ _DRIVER_GROWTH_LABELS = {
 
 
 def _coal_model(bundle: ReportBundle) -> bool:
-    return (bundle.driver_model or {}).get("profile") == "coal"
+    return (bundle.driver_model or {}).get("profile") in ("coal", "mineral_mining")
 
 
 def _model_text(bundle: ReportBundle) -> list[str]:
     sector = bundle.target.company.sector
     if _coal_model(bundle):
         return [
-            "**煤炭模型**：每年自产商品煤开采量以期初剩余储量为限，乘每吨采矿现金，再加贸易、电力、运输等其他业务现金。",
+            "**有限矿产储量模型**：各矿种用自己的实物单位滚动储量、开采和单位现金。计入开发支出后，加上独立的其他业务现金。",
             "预测窗口后继续开采剩余储量，末年按余量计现金。其他业务在预测窗口末按情景约定的资产价值计入一次。",
         ]
+    if (bundle.driver_model or {}).get("profile") == "oil_gas":
+        return ["油气现金流按实现油气价格、产量与成本计算；报价日后的开采、增储与有关投入见逐年储量表。"]
     if sector == "energy":
         return [
             "**能源模型**：收入视为“产量/发电量 × 实现价格/电价”的合并结果；"
@@ -556,7 +558,7 @@ def _growth_quality_table(bundle: ReportBundle) -> str:
         [
             "基准收入增长",
             _pct(diagnostics.get("base_growth")),
-            "历史收入诊断参考；煤炭估值按吨数和单位现金计算" if _coal_model(bundle) else "本次预测实际采用值",
+            "历史收入诊断参考；采掘估值使用分矿种实物量与现金" if _coal_model(bundle) else "本次预测实际采用值",
         ],
         [
             "趋势断裂",
@@ -672,7 +674,7 @@ def _growth_quality_text(bundle: ReportBundle) -> str:
             + "。报告不会把缺失值填成 0 或伪造增长。"
         )
     if _coal_model(bundle):
-        return "**增长诊断**：本表用于查看历史收入的可比性。估值使用各情景的产量、每吨采矿现金和其他业务现金。"
+        return "**增长诊断**：本表用于查看历史收入的可比性。估值使用各情景的产量、单位采矿现金和其他业务现金。"
     if diagnostics.get("history_comparable") is False:
         return ("**增长口径判断**：历史口径不可比，停用旧CAGR/利润率正常化；"
                 "近期增速与零增长组成情景，首年用成对TTM/年度数据。"
@@ -763,6 +765,10 @@ def _projection_table(bundle: ReportBundle) -> str:
         coal = projection.bridge["coal_reserves"]
         per_share = coal["basis"] == "dps_per_share"
         fmt = _price if per_share else _money
+        if coal.get("deposits") or bundle.driver_model.get("profile") == "mineral_mining":
+            return md_table(["预测期末年份", "采矿现金", "其他业务现金", "合计现金"],
+                            [[str(row["year"]), *[fmt(row[key], company.financial_currency)
+                              for key in ("coal_cash", "noncoal_cash", "total_cash")]] for row in coal["rows"]])
         return md_table(["预测期末年份", "实际产量（百万吨）", "采矿现金", "其他业务现金", "合计现金"],
                         [[str(row["year"]), f"{row['production_tonnes']/1e6:,.2f}",
                           *[fmt(row[key], company.financial_currency) for key in ("coal_cash", "noncoal_cash", "total_cash")]]
@@ -817,11 +823,11 @@ def _hurdle_table(bundle: ReportBundle) -> str:
                 _price(prices.get(0.07), company.price_currency),
                 _price(prices.get(0.09), company.price_currency),
                 _current_irr(result),
-                _relative_to_buy(current, prices.get(0.07)),
+                "仅计情景分配" if result.projection.terminal_mode == "coal_finite" and result.projection.cash_flow_basis == "dps" else _relative_to_buy(current, prices.get(0.07)),
             ]
         )
     return md_table(
-        ["情景", "5% hurdle", "7% hurdle", "9% hurdle", "当前价隐含折现率", "当前价 vs 7%买入价"],
+        ["情景", "5% hurdle", "7% hurdle", "9% hurdle", "当前价隐含折现率", "与行情对照"],
         rows,
     )
 
@@ -836,6 +842,13 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
         currency = bundle.target.company.financial_currency
         company_total = projection.cash_flow_basis == "fcff"
         terminal = terminal_value_at_horizon(projection, 0.07)
+        if coal.get("deposits") or bundle.driver_model.get("profile") == "mineral_mining":
+            table = md_table(["矿种", "实物单位", "数量口径", "期初", "显式期末"],
+                             [[str(d.get("id", "矿产")), d["unit_label"],
+                               ("许可期估计可产量，截至 " + str(d["expiry"])) if d.get("reserve_basis") == "license_capacity" else "可采储量", _num(d["reserves_tonnes"]),
+                               _num(d["rows"][-1]["closing_reserves_tonnes"])] for d in (coal.get("deposits") or [coal])])
+            residual = _money(terminal, currency) if company_total else _price(terminal, currency)
+            return table, f"7% 折现率下的预测期末剩余价值为 {residual}。各矿按剩余量开采，其他分部期末价值仅计一次。"
         return md_table(["项目", "数值"], [
             ["基准日剩余储量", f"{coal['reserves_tonnes'] / 1e6:,.2f} 百万吨"],
             ["七年末剩余储量", f"{coal['rows'][-1]['closing_reserves_tonnes'] / 1e6:,.2f} 百万吨"],
@@ -862,17 +875,17 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
         ])
         return table, "稳态剩余盈利全部可分配是估值假设，非公司分红指引；不额外加回现金或重复扣债。"
     if projection.terminal_mode == "exhaustible":
-        tail_value = terminal_value_at_horizon(projection, 0.07) or 0.0
+        tail_value = terminal_value_at_horizon(projection, 0.07)
         tail_format = _price if projection.cash_flow_basis == "dps" else _money
         table = md_table(
             ["项目", "数值", "含义"],
             [
                 ["现金流口径", "FCFF 代理" if projection.cash_flow_basis == "fcff" else "DPS", "尾期与显式期使用相同单位：公司总现金流或每股股息"],
                 ["终值口径", "有限储量", "储量耗尽后不再永续增长"],
-                ["探明储量", f"{projection.reserve_start_mmboe:,.0f} mmboe" if projection.reserve_start_mmboe else "—", "2025 年末净探明储量"],
+                ["探明储量", f"{projection.reserve_start_mmboe:,.0f} mmboe" if projection.reserve_start_mmboe else "—", "模型开采起点的净探明储量（百万桶油当量）"],
                 ["R/P", f"{projection.reserve_life_years:.1f} 年" if projection.reserve_life_years else "—", "探明储量 / 年产量"],
                 ["7 年末剩余储量", f"{projection.reserve_end_mmboe:,.0f} mmboe" if projection.reserve_end_mmboe is not None else "—", "显式期后仍需开采的储量"],
-                ["剩余储量年金（每股）" if projection.cash_flow_basis == "dps" else "剩余储量年金（公司总额）", tail_format(projection.reserve_tail_cash_flow, bundle.target.company.financial_currency) if projection.reserve_tail_cash_flow is not None else "—", f"按最后一年现金流的 {projection.reserve_tail_years:.1f} 年不增长年金"],
+                ["剩余储量年金（每股）" if projection.cash_flow_basis == "dps" else "剩余储量年金（公司总额）", tail_format(projection.reserve_tail_cash_flow, bundle.target.company.financial_currency) if projection.reserve_tail_cash_flow is not None else "—", f"尾期按末期条件的年化采矿现金，剩余开采 {projection.reserve_tail_years:.1f} 年"],
                 ["7% 储量终值（每股）" if projection.cash_flow_basis == "dps" else "7% 储量终值（公司总额）", tail_format(tail_value, bundle.target.company.financial_currency) if tail_value is not None else "—", "剩余储量年金在预测期末的现值"],
                 ["净债务" if projection.net_debt >= 0 else "净现金", _money(abs(projection.net_debt), bundle.target.company.financial_currency) if projection.net_debt else "—", "有息负债 - 现金；净现金加回股权价值"],
                 ["当前价隐含折现率", _current_irr(base), "按同一有限储量 DCF 反解"],
@@ -994,7 +1007,7 @@ def _implied_table(bundle: ReportBundle) -> str:
     )
     missing_text = "未生成（同链不可解）" if driver_active else "超出区间"
     rows: list[list[str]] = []
-    if profile == "coal":
+    if profile in ("coal", "mineral_mining"):
         return md_table(["指标", "结果"], [
             ["基准路径对应的当前价隐含折现率", _current_irr(result)],
             ["隐含增长率", "不适用，模型以储量、产量和分部现金计划估值"],
@@ -1182,7 +1195,7 @@ def _data_source_table(bundle: ReportBundle) -> str:
 
 def _estimated_items(bundle: ReportBundle) -> list[str]:
     if _coal_model(bundle):
-        return ["各情景储量基准日、产量、吨煤现金、其他业务现金和尾值的依据见 2.6。"
+        return ["各情景储量基准日、产量、单位采矿现金、其他业务现金和尾值的依据见 2.6。"
                 "归母现金口径按股本换算为每股价值，A/H 再按所选证券的币种和行情比较。"]
     items = [
         "正常化净利率/FCF转化率取最近7个财年去极值均值（7年以上去2高2低，5–6年去1高1低）；"
@@ -1227,8 +1240,8 @@ def _missing_items(bundle: ReportBundle) -> list[str]:
     sector = bundle.target.company.sector
     items: list[str] = []
     if _coal_model(bundle):
-        items.append("固定矿山成本、关闭与修复费用，以及贸易和运输对自产煤的依赖，都需在现金计划和尾值中评估。"
-                     "以集团现金分摊的吨煤现金不能当作单矿披露值。")
+        items.append("固定矿山成本、关闭与修复费用，以及贸易和运输对自产矿的依赖，都需在现金计划和尾值中评估。"
+                     "由集团现金分摊的单位采矿现金不能当作单矿披露值。")
     elif sector == "energy":
         items.append(
             "标准财务表未完整披露能源业务的产量、实现价格、单位成本、储量与资源接续；"
@@ -1386,7 +1399,7 @@ def _chart_data_section(bundle: ReportBundle) -> str:
     lines.append("")
     diagnostics = bundle.diagnostics or {}
     if diagnostics:
-        lines.append("### 9.4 历史收入诊断（煤炭估值独立使用分部现金计划）" if _coal_model(bundle) else "### 9.4 增长质量桥数据")
+        lines.append("### 9.4 历史收入诊断（采掘估值独立使用分部现金计划）" if _coal_model(bundle) else "### 9.4 增长质量桥数据")
         lines.append("")
         rows = [
             ["7年首尾收入CAGR", _pct(diagnostics.get("reported_cagr"))],
@@ -1451,10 +1464,13 @@ def _driver_section(bundle: ReportBundle) -> str:
         )
         lines.append("")
         return "\n".join(lines)
-    if model.get("profile") == "coal":
-        lines.append("煤炭采用三套可编辑的采量、单位现金和其他业务计划。"
-                     "神华的披露默认值用前三季累计数据年化生成基准；将上半年、单三季和前三季分别年化，"
-                     "三个经营变量逐项取低值或高值形成另两套情景。手工计划以其所列来源和假设为准。")
+    if model.get("profile") == "mineral_mining":
+        lines.append("各矿种的实物单位、采量、现金和开发款可分情景编辑。集团仅汇总同币种现金。")
+    elif model.get("profile") == "oil_gas":
+        lines.append("三情景分别指定年产量、油气实现价、成本、增储比例及相应投入。")
+    elif model.get("profile") == "coal":
+        lines.append("煤炭分开估计自产煤、外购煤和其他业务。各情景的产量、单位现金、项目支出及预测期后价值，"
+                     "以本次快照列出的基期、计算依据和手工调整为准。")
     else:
         lines.append(
             "行业 KPI 模型用 7/10 年历史分布生成悲观/基准/乐观情景；"
@@ -1589,15 +1605,23 @@ def _driver_section(bundle: ReportBundle) -> str:
     cash_bridge = bridges.get("base") or {}
     coal = cash_bridge.get("coal_reserves")
     if coal:
-        lines.extend(["**煤炭有限储量与非煤现金（基准情景）**", "",
-            f"储量基准日：{coal.get('reserves_as_of')}；可采储量：{coal.get('reserves_tonnes')} 吨；"
-            f"基期产量：{coal.get('base_production_tonnes')} 吨；现金口径：{coal.get('basis')}；币种：{coal.get('currency')}。",
-            "煤炭单位现金按实际产量线性缩放，非煤分部现金单列；固定成本、关闭与修复费用须在输入中明确考虑。",
-            md_table(["年", "期初储量/吨", "计划产量/吨", "实际产量/吨", "期末储量/吨", "煤炭现金", "非煤现金"],
-                [[str(row.get(k)) for k in ("year", "opening_reserves_tonnes", "planned_production_tonnes", "production_tonnes", "closing_reserves_tonnes", "coal_cash", "noncoal_cash")]
-                 for row in coal.get("rows", [])]),
-            f"有限煤炭尾期：{coal.get('coal_tail')}；非煤预测期末一次性约定价值：{coal.get('noncoal_tail_value')}。",
-            f"数据来源与研究假设：{coal.get('sources')}。", ""])
+        lines.extend(["**有限储量与分部现金（基准情景）**", "",
+            f"储量基准日 {coal.get('reserves_as_of')}，现金口径 {coal['basis']}，币种 {coal['currency']}。"])
+        for deposit in coal.get("deposits") or [coal]:
+            fields = ("year", "opening_reserves_tonnes", "reserve_additions_tonnes", "reserve_retirements_tonnes",
+                      "production_tonnes", "closing_reserves_tonnes", "development_cash", "embedded_development_cash", "coal_cash")
+            lines.extend([f"{deposit.get('id', '采矿')} · 实物单位 {deposit.get('unit_label', '吨')} · "
+                          + (f"许可期估计可产量，截至 {deposit.get('expiry')}" if deposit.get("reserve_basis") == "license_capacity" else "可采储量"),
+                md_table(["年", "期初", "新增", "核减", "开采", "期末", "计划开发款", "单位现金已含开发款", "采矿现金"],
+                         [[str(row.get(k, '—')) for k in fields] for row in deposit["rows"]]),
+                f"剩余储量开采计划 {deposit.get('coal_tail')}。依据 {deposit.get('sources')}。"])
+        lines.extend([f"其他业务预测期末价值 {coal['noncoal_tail_value']}。依据 {coal.get('sources')}。", ""])
+    oil = cash_bridge.get("oil_reserves")
+    if oil:
+        lines.extend(["**报价日油气储量与资本开支**", "",
+                      f"报价日 {oil.get('valuation_date')}，储量披露基准日 {oil.get('reserve_date')}，"
+                      f"扣除期间开采后的期初估计 {oil.get('opening_reserves_mmboe')} 百万桶油当量。",
+                      f"{oil.get('basis', '')}。依据 {oil.get('sources', '')}。", ""])
     if cash_bridge.get("annual_path"):
         lines.extend(["**逐年盈利、资金留存与现金桥（财报币百万）**", ""])
         fields = ["net_income", "reinvestment", "cash_before_funding", "cash_used", "equity_raised", "new_shares", "closing_shares", "fcfe", "dividends", "opening_equity", "closing_equity"]
@@ -2092,6 +2116,7 @@ def render_report(bundle: ReportBundle) -> str:
     unavailable = bundle.valuation_basis == "unavailable" or not bundle.valuations
     base = bundle.valuations.get("base") if bundle.valuations else None
     current = bundle.target.current_price
+    distribution_only = bool(base and base.projection.terminal_mode == "coal_finite" and base.projection.cash_flow_basis == "dps")
     buy_price = base.buy_price_quote if base else None
     sell_price = base.sell_price_quote if base else None
     status = (
@@ -2149,6 +2174,9 @@ def render_report(bundle: ReportBundle) -> str:
             "本报告**不把通用 7% hurdle 套在核电交易/评估口径上**；"
             "核电资产级 DCF 与交易桥接完成前，隐含折现率/买入区暂不生成。"
         )
+    elif distribution_only:
+        lines.append(f"> **有限期股息现值**　7% 折现率下每股 {_price(buy_price, company.price_currency)}。"
+                     "只计入情景中的股息和期末分配；未分配资产的其余价值尚未估计。")
     else:
         lines.append(
             f"> **结论先行**：当前价 {_price(current, company.price_currency)}，"
@@ -2176,7 +2204,7 @@ def render_report(bundle: ReportBundle) -> str:
             "没有把历史 7 年 CAGR 直接外推。"
         )
         lines.append("")
-    lines.append("## 0. 价格纪律")
+    lines.append("## 0. 股息折现口径" if distribution_only else "## 0. 价格纪律")
     lines.append("")
     if unavailable:
         rows = [
@@ -2196,6 +2224,11 @@ def render_report(bundle: ReportBundle) -> str:
             ["判断", "待核电资产级 DCF / 交易桥接"],
             ["误差边界", "交易口径不是公允价值；需加回剩余资产、配套融资与净债务"],
         ]
+    elif distribution_only:
+        rows = [["当前报价", _price(current, company.price_currency)],
+                ["7% 股息现值", _price(buy_price, company.price_currency)],
+                ["5% 股息现值", _price(sell_price, company.price_currency)],
+                ["计价范围", "计划股息及单列的期末分配，其他留存资产未计价"]]
     else:
         rows = [
             ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
@@ -2228,6 +2261,8 @@ def render_report(bundle: ReportBundle) -> str:
             "不是普通上市公司的 7% hurdle。目标资产每股评估值尚未加回剩余资产、"
             "配套融资、过渡期损益和净债务，不能直接当作买入价。"
         )
+    elif distribution_only:
+        lines.append("估值仅覆盖采矿与其他分部计划分配给股东的现金。未设变现路径的留存收益和资产仍待单独估值。")
     else:
         lines.append(
             "**价格纪律的解释**：7% 是买入所需的最低预期年化股东总回报；5% 是卖出阈值——"
@@ -2451,7 +2486,7 @@ def render_report(bundle: ReportBundle) -> str:
                         else final_row.fcf / final_row.shares)
             endpoint_note = "第七年经营期现金折合每股；之后的采矿现金与七年末其他资产价值另列于 5.1。"
         elif base.projection.terminal_mode == "exhaustible":
-            endpoint = (final_row.fcf if base.projection.cash_flow_basis == "fcff" else final_row.dps) if final_row else None
+            endpoint = (final_row.fcf / final_row.shares if base.projection.cash_flow_basis == "fcff" else final_row.dps) if final_row else None
             endpoint_note = "油气标的按探明储量有限期，储量耗尽后不永续；无退出 PE/PB。"
         elif base.projection.terminal_mode == "equity_reinvestment":
             endpoint = base.projection.bridge.get("steady_cash_per_share")
@@ -2471,8 +2506,8 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(_hurdle_table(bundle))
         lines.append("")
         lines.append(
-            "价格为对应 hurdle 下、剩余现金流的贴现值；不是目标价，"
-            "而是“在这个价格买入，长期年化回报约等于该 hurdle”的上限。"
+            "各折现率对应计划分配现金的每股现值，留存资产的其余价值未计入。" if distribution_only else
+            "各情景数值为剩余经营现金与期末价值按所选 hurdle 折现的每股金额。"
         )
         lines.append("")
         terminal_table, terminal_text = _terminal_cross_check(bundle)
@@ -2551,8 +2586,8 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(_hurdle_table(bundle))
         lines.append("")
         lines.append(
-            "价格为当前模型逐年现金及期后价值在对应 hurdle 下的折现值；不是目标价，"
-            "而是“在这个价格买入，长期年化回报约等于该 hurdle”的上限。"
+            "各折现率对应计划分配现金的每股现值，留存资产的其余价值未计入。" if distribution_only else
+            "各情景数值为剩余经营现金与期末价值按所选 hurdle 折现的每股金额。"
         )
         lines.append("")
         terminal_table, terminal_text = _terminal_cross_check(bundle)
@@ -2707,6 +2742,11 @@ def render_report(bundle: ReportBundle) -> str:
             "也未用通用模型替代。修复关键经营数据后重新生成报告。"
         )
         lines.append("")
+    elif distribution_only:
+        lines.append(f"基准情景的有限期分配按 7% 折现为每股 {_price(buy_price, company.price_currency)}。")
+        lines.append(_hurdle_table(bundle))
+    elif base.zone == "unknown":
+        lines.append("当前现金路径可计算折现价格，未形成有效的买卖区间。")
     else:
         if base.zone in ("hold", "sell"):
             lines.append(

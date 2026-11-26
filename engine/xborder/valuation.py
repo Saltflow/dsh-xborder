@@ -446,8 +446,8 @@ def solve_irr(price: float, projection: Projection) -> float | None:
         return None
     if projection.terminal_mode == "coal_finite":
         coal = projection.bridge.get("coal_reserves") or {}
-        tail = coal.get("coal_tail") or {}
-        if coal.get("noncoal_tail_value", 0) < 0 or (tail.get("coal_cash_per_tonne") or 0) < 0:
+        tails = [(d.get("coal_tail") or {}) for d in (coal.get("deposits") or [coal])]
+        if coal.get("noncoal_tail_value", 0) < 0 or any((t.get("coal_cash_per_tonne") or 0) < 0 for t in tails):
             return None  # a negative later cash component can create multiple roots
     if projection.cash_flow_basis in ("fcfe", "dps"):
         # A positive distribution followed by another capital call produces
@@ -766,7 +766,7 @@ def _implied_metrics(
                     "已置空（未使用通用模型）。"
                 )
         implied_multiple: float | None = None
-        if profile in ("coal", "oil_gas", "nuclear", "nuclear_platform"):
+        if profile in ("coal", "mineral_mining", "oil_gas", "nuclear", "nuclear_platform"):
             notes.append("隐含终值倍数：当前有限储量或生命周期现金模型不使用退出 PE/PB，不反解该字段。")
         else:
             notes.append("隐含终值倍数：永续 DCF 无退出 PE/PB，不反解该字段。")
@@ -885,6 +885,9 @@ def evaluate(
             hurdle_prices.get(settings.buy_hurdle, 0.0),
             hurdle_prices.get(settings.sell_hurdle, 0.0),
         )
+        if projection.terminal_mode == "coal_finite" and projection.cash_flow_basis == "dps":
+            zone, distance, distance_kind = "unknown", None, "unknown"
+            warnings.append("有限期股息现值仅包含计划分配及单列期末价值。留存部分未完整计价。")
         results[scenario] = ValuationResult(
             scenario=scenario,
             label=projection.label,
@@ -995,7 +998,7 @@ def _driver_sensitivity_rows(
             tests.extend([(label, key, -step, "-10% " + label),
                           (label, key, step, "+10% " + label)])
     terminal_key = "perpetual_growth"
-    if chain.profile not in ("coal", "nuclear", "nuclear_platform", "oil_gas") and terminal_key in chain.assumptions.base:
+    if chain.profile not in ("coal", "mineral_mining", "nuclear", "nuclear_platform", "oil_gas") and terminal_key in chain.assumptions.base:
         tests.append(("永续增长 g", terminal_key, -0.005, "-0.5pp g"))
         tests.append(("永续增长 g", terminal_key, 0.005, "+0.5pp g"))
 

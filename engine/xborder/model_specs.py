@@ -13,6 +13,8 @@ LABELS = {
     "reinvestment_roe": "再投资ROE", "price_factor": "售价/基期售价",
     "gas_price_factor": "气价/基期气价", "cost_factor": "成本/基期成本",
     "volume_growth": "销量增速（油气为相对基期产量变化）",
+    "reserve_replacement": "新增储量 / 当期实际开采量", "finding_cost_cny_boe": "每新增桶勘探预算",
+    "other_cash_scale": "非上游现金系数", "other_exit_years": "非上游期末回收倍数",
     "incremental_tax_rate": "增量所得税率", "nim": "净息差",
     "provision_ratio": "拨贷比压力代理", "asset_growth": "资产增速",
     "roe": "集团归母ROE", "payout": "派息率",
@@ -39,19 +41,22 @@ SPECS = {
             "融资前现金[t] = 利润[t] − 再投资[t]",
             "缺口先使用可用资金；余额÷发行价新增股本；正现金可分配",
             "终值下一期也按新增利润/ROE扣再投资；不假定萎缩出售资产"]),
-    "oil_gas": dict(name="存量储量油气现金代理", required="同年油气销量、收入、价格、成本、储量及财务",
+    "oil_gas": dict(name="油气有限储量与接续现金代理", required="同口径储量、产量、油气分部、资本支出与股数",
         keys=("price_factor", "gas_price_factor", "cost_factor", "volume_growth",
-              "incremental_tax_rate", "fcf_conversion"),
-        paths=("price_factor", "gas_price_factor", "cost_factor", "volume_growth", "incremental_tax_rate", "fcf_conversion"),
+              "incremental_tax_rate", "fcf_conversion", "reserve_replacement", "finding_cost_cny_boe", "other_cash_scale", "other_exit_years"),
+        paths=("price_factor", "gas_price_factor", "cost_factor", "volume_growth", "incremental_tax_rate", "fcf_conversion", "reserve_replacement", "finding_cost_cny_boe", "other_cash_scale"),
         axes=("price_factor", "cost_factor", .05, .05),
-        formulas=["油/气收入变化 = 基期各分部收入 × (各自价格因子 − 1)",
-            "利润 = 产量/基期产量 × [基期利润 + (油气收入变化 − 成本变化 − 特别收益金变化) × (1−税率)]",
-            "现金代理 = 利润 × 现金转换系数；逐年消耗储量，剩余储量按末年条件开采",
-            "股权价值 = 现金代理现值 − 有息债务 + 现金；未完成利息/税项去杠杆"]),
+        formulas=["油、气收入增量分别等于最近期售价敞口 ×（假设实现价 / 披露实现价 − 1）。敞口来源见当期经营桥",
+            "综合油企上游归母利润代理 = 集团归母利润 × 上游经营利润占比。其他分部及总部的利润和现金另列",
+            "上游期间利润 = 实采量 / 披露期产量 × [上游基准归母利润 +（油气收入增量 − 成本增量 − 国内特别收益金增量）×（1−税率）×归母占比]",
+            "报价日储量 = 上年末探明储量 − 已披露产量 − 过渡期估计产量。首期仅取本年目标尚未生产的部分",
+            "期末储量 = 期初储量 − 实采量 + 实采量×接续率。当期支付新增桶预算，下一期可采；预测窗口后停止接续",
+            "归母现金代理 =（上游利润 + 其他利润）×现金系数 + 已含勘探预算的归母份额 − 新勘探投入的归母份额。开发开支保留",
+            "股权价值 = 期间归母现金与有限储量尾期现值 + 非上游退出价值现值 +（报价日现金−有息债务）×归母占比。未逐项调节利息和税"]),
     "coal": dict(name="煤炭有限储量与非煤现金分部", required="同日可采储量、产量、煤炭/非煤现金计划、非煤尾值及来源",
         keys=(), paths=(), axes=("price_factor", "cost_factor", .05, .05),
-        formulas=["煤炭产量按计划逐年扣减可采储量，不超过剩余储量",
-            "煤炭现金=实际产量×有来源的单位现金假设；非煤现金独立输入",
+        formulas=["期末可采储量 = 期初 + 单列新增 − 核减 − 实际采量；投产只改变可采产能",
+            "煤炭现金 = 实际产量 × 单位现金；加回已含开发款，扣除计划开发款，另计非煤现金",
             "煤炭尾期按剩余储量有限开采，非煤尾值为预测期末一次性约定资产价值",
             "FCFF 扣有息负债加现金并除股本；FCFE 除股本；每股股息不重复转换"]),
     "bank": dict(name="银行NIM与拨备压力代理", required="收入、利润、权益、股本、净息差",
@@ -69,6 +74,12 @@ SPECS = {
             "分红[t] = max(利润[t],0) × 派息率[t]；期末权益 = 期初权益 + 利润 − 分红",
             "稳态现金 = 期末权益×末期ROE×(1−g/ROE)；未建立偿付能力模型"]),
 }
+SPECS["mineral_mining"] = dict(name="矿产分矿种有限储量现金流",
+    required="各矿种可采储量、计量单位、采量、采矿现金及其他业务独立现金与尾值",
+    keys=(), paths=(), axes=("price_factor", "cost_factor", .05, .05),
+    formulas=["每种矿产分别按自身单位计算期末可采储量 = 期初 + 新增 − 核减 − 实际开采",
+              "各矿现金 = 实际采量 × 单位现金，加回已含开发支出后扣除计划开发支出",
+              "股权估值汇总各矿现金与各自有限尾期，其他分部现金与期末价值只计一次"])
 for _key, _name in (("nuclear", "核电全生命周期"), ("nuclear_platform", "核电重组平台生命周期")):
     SPECS[_key] = dict(name=_name, required="项目投产表、经营现金、折旧、债务、归母权益及交易桥",
         keys=("utilization_factor", "tariff_factor", *FUNDING, "loan_rate", "debt_fraction"),
@@ -83,8 +94,10 @@ for _key, _name in (("nuclear", "核电全生命周期"), ("nuclear_platform", "
 @lru_cache(maxsize=1)
 def version():
     root = Path(__file__).parent
-    files = sorted(root.glob("*.py")) + [root.parent / "data/industry_kpis.yaml"]
-    return sha256(b"".join(p.name.encode() + p.read_bytes() for p in files)).hexdigest()[:16]
+    data = root.parent / "data"
+    files = sorted(root.rglob("*.py")) + sorted(data.glob("*.yaml"))
+    return sha256(b"".join(p.relative_to(root.parent).as_posix().encode() + p.read_bytes()
+                           for p in files)).hexdigest()[:16]
 
 
 def catalog():
@@ -95,6 +108,10 @@ def catalog():
             unit = "倍" if name in FACTOR_KEYS else "%"
             if name in FUNDING:
                 unit = "财报币/股" if name == "issue_price_fin" else "财报币"
+            if name == "finding_cost_cny_boe":
+                unit = "CNY/boe"
+            if name in {"other_cash_scale", "other_exit_years"}:
+                unit = "倍"
             if name == "transition_years":
                 unit = "期"
             parameters.append(dict(key=name, label=LABELS[name], unit=unit,

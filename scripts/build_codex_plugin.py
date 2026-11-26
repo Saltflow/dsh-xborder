@@ -49,7 +49,7 @@ def build(out: Path, *, dev: bool = False) -> Path:
         shutil.copy2(ROOT / "codex/marketplace.json", catalog)
         for base, patterns in [
             (ROOT, ["index.js", "client.js", "LICENSE", "engine/requirements.txt",
-                    "engine/xborder/**/*.py", "engine/data/industry_kpis.yaml",
+                    "engine/xborder/**/*.py", "engine/data/*_kpis.yaml",
                     "engine/data/events/*.yaml", "engine/data/manual/*.csv"]),
             (ROOT / "codex", [".codex-plugin/plugin.json", "skills/research/SKILL.md",
                               "run.py", "workbench.mjs", "bootstrap.js"]),

@@ -23,7 +23,7 @@
     "engine/xborder/**/*.py",
     "engine/data/manual/*.csv",
     "engine/data/events/*.yaml",
-    "engine/data/industry_kpis.yaml",
+    "engine/data/*_kpis.yaml",
     "engine/requirements.txt",
     "engine/README.md"
   ],

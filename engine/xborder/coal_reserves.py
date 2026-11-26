@@ -9,6 +9,8 @@ this does not independently model fixed costs, taxes, shutdown or restoration.
 
 from __future__ import annotations
 
+from calendar import monthrange
+from datetime import date
 from math import exp, expm1, floor, isfinite, log1p
 
 
@@ -28,8 +30,25 @@ def _source(sources, key):
     return value.strip()
 
 
-def project_coal_reserves(*, reserves_tonnes, base_production_tonnes, annual_plan,
-                          coal_tail, noncoal_tail_value, basis, currency, sources):
+def _anniversary(day, year):
+    return day.replace(year=year, day=min(day.day, monthrange(year, day.month)[1]))
+
+
+def _years_until(start, end):
+    if end <= start:
+        return 0.
+    whole = end.year - start.year
+    if _anniversary(start, start.year + whole) > end:
+        whole -= 1
+    mark = _anniversary(start, start.year + whole)
+    following = _anniversary(start, mark.year + 1)
+    return whole + (end - mark).days / (following - mark).days
+
+
+def project_coal_reserves(*, reserves_tonnes=None, base_production_tonnes, annual_plan,
+                          coal_tail, noncoal_tail_value, basis, currency, sources, unit_label="吨", anchor=None,
+                          reserve_basis="geological", expiry=None, licensed_annual_capacity=None,
+                          capacity_basis=None):
     """Build auditable years and a finite coal tail, without financial reclassification.
 
     ``annual_plan`` is a non-empty list of consecutive year dictionaries with
@@ -54,7 +73,22 @@ def project_coal_reserves(*, reserves_tonnes, base_production_tonnes, annual_pla
     The result contains cash flows only: net debt, FX and share conversion are
     the calling valuation chain's responsibility and must each be applied once.
     """
-    initial = _number(reserves_tonnes, "基期可采储量（吨）", nonnegative=True)
+    if not isinstance(unit_label, str) or not unit_label.strip():
+        raise ValueError("实物计量单位缺失")
+    licensing = reserve_basis == "license_capacity"
+    if reserve_basis not in ("geological", "license_capacity"):
+        raise ValueError("未知储量或许可生产预算口径")
+    if licensing:
+        if not isinstance(anchor, date) or not expiry or not isinstance(capacity_basis, str) or not capacity_basis.strip():
+            raise ValueError("许可期模型需要报价日、许可到期日与年产量预算依据")
+        end = date.fromisoformat(expiry)
+        capacity = _number(licensed_annual_capacity, "年产量预算上限", nonnegative=True)
+        budget = capacity * _years_until(anchor, end)
+        initial = budget if reserves_tonnes is None else min(budget, _number(reserves_tonnes, "输入产量预算", nonnegative=True))
+    else:
+        if expiry is not None or licensed_annual_capacity is not None:
+            raise ValueError("使用到期日和许可年产量前请指定 license_capacity")
+        initial = _number(reserves_tonnes, "基期可采储量", nonnegative=True)
     base = _number(base_production_tonnes, "基期年产量（吨）", nonnegative=True)
     if basis not in ("fcff_total", "fcfe_total", "dps_per_share"):
         raise ValueError("现金口径须明确为 fcff_total、fcfe_total 或 dps_per_share")
@@ -84,21 +118,40 @@ def project_coal_reserves(*, reserves_tonnes, base_production_tonnes, annual_pla
         unit_cash = _number(item.get("coal_cash_per_tonne"), f"{year}煤炭单位现金")
         noncoal_cash = _number(item.get("noncoal_cash"), f"{year}非煤现金")
         opening = remaining
-        produced = min(planned, opening)
-        remaining = max(0.0, opening - produced)
-        coal_cash = produced * unit_cash
+        changes = ("reserve_additions_tonnes", "reserve_retirements_tonnes",
+                   "development_cash", "embedded_development_cash")
+        provenance_row = _source(item, "development_source") if any(k in item for k in changes) else ""
+        additions, retired, spend, embedded = (
+            _number(item.get(key, 0), f"{year} {key}", nonnegative=True) for key in changes
+        )
+        if additions and "development_cash" not in item:
+            raise ValueError(f"{year} 新增可采储量须注明取得及开发花费；无增量支出时填写零并说明依据")
+        available = opening + additions - retired
+        if available < 0:
+            raise ValueError(f"{year} 核销的储量超过可用储量")
+        if licensing:
+            start = _anniversary(anchor, year - 1)
+            fraction = min(1., _years_until(start, end))
+            produced = min(available, min(planned, capacity) * fraction)
+        else:
+            produced = min(planned, available)
+        remaining = available - produced
+        coal_cash = produced * unit_cash + embedded - spend
         if not isfinite(coal_cash) or not isfinite(coal_cash + noncoal_cash):
             raise ValueError(f"{year}现金流数值超出计算范围")
         rows.append(dict(year=year, opening_reserves_tonnes=opening,
                          planned_production_tonnes=planned, production_tonnes=produced,
                          closing_reserves_tonnes=remaining, coal_cash_per_tonne=unit_cash,
-                         coal_cash=coal_cash, noncoal_cash=noncoal_cash,
+                         reserve_additions_tonnes=additions, reserve_retirements_tonnes=retired,
+                         development_cash=spend, embedded_development_cash=embedded,
+                         development_source=provenance_row, coal_cash=coal_cash, noncoal_cash=noncoal_cash,
                          total_cash=coal_cash + noncoal_cash))
 
     tail = dict(opening_reserves_tonnes=remaining, annual_production_tonnes=None,
                 coal_cash_per_tonne=None, full_years=0, final_fraction=0.0,
                 final_production_tonnes=0.0, closing_reserves_tonnes=remaining)
-    if remaining > 0:
+    horizon = _anniversary(anchor, rows[-1]["year"]) if licensing else None
+    if remaining > 0 and (not licensing or end > horizon and capacity > 0):
         if not isinstance(coal_tail, dict):
             raise ValueError("尚有可采储量，必须提供有限尾期产量和单位现金假设")
         production = _number(coal_tail.get("annual_production_tonnes"), "尾期年产量", nonnegative=True)
@@ -106,20 +159,167 @@ def project_coal_reserves(*, reserves_tonnes, base_production_tonnes, annual_pla
             raise ValueError("有剩余储量时尾期年产量必须为正，不能假设永续不开采")
         unit_cash = _number(coal_tail.get("coal_cash_per_tonne"), "尾期煤炭单位现金")
         provenance["coal_tail"] = _source(sources, "coal_tail")
+        if licensing:
+            production = min(production, capacity)
         life = remaining / production
+        if licensing:
+            life = min(life, _years_until(horizon, end))
         if not isfinite(life):
             raise ValueError("尾期开采年限超出计算范围")
         full = floor(life)
-        fractional_production = max(0.0, remaining - full * production)
+        fractional_production = (life - full) * production
         fraction = fractional_production / production
         tail.update(annual_production_tonnes=production, coal_cash_per_tonne=unit_cash,
                     full_years=full, final_fraction=fraction,
-                    final_production_tonnes=fractional_production, closing_reserves_tonnes=0.0)
+                    final_production_tonnes=fractional_production,
+                    closing_reserves_tonnes=max(0., remaining - production * life) if licensing else 0.)
 
-    return dict(basis=basis, currency=currency.strip(), reserves_tonnes=initial,
+    return dict(basis=basis, currency=currency.strip(), unit_label=unit_label, reserve_basis=reserve_basis,
+                expiry=expiry, licensed_annual_capacity=licensed_annual_capacity, capacity_basis=capacity_basis,
+                reserves_tonnes=initial,
                 base_production_tonnes=base, sources=provenance, rows=rows,
                 coal_tail=tail, noncoal_tail_value=noncoal_terminal,
-                method="煤炭单位现金按实际产量线性缩放；非煤预测期后价值为独立输入")
+                method="单位采掘现金乘实际产量，加回其中已含的开发款并扣当期实际预算；其他业务尾值单列")
+
+
+def project_deposits(*, deposits, annual_plan, noncoal_tail_value, basis, currency, sources, anchor=None):
+    """Add cash in one financial basis, while each deposit retains its physical unit."""
+    if not isinstance(deposits, list) or not deposits or not isinstance(annual_plan, list) or not annual_plan:
+        raise ValueError("须提供矿种清单及其他业务年度现金计划")
+    if not isinstance(sources, dict):
+        raise ValueError("其他业务的现金和尾值须有来源")
+    references = {key: _source(sources, key) for key in ("noncoal_cash", "noncoal_tail")}
+    if any(set(row) != {"year", "noncoal_cash"} for row in annual_plan):
+        raise ValueError("多矿种集团年度计划只允许 year 与 noncoal_cash")
+    rows = [dict(year=row["year"], coal_cash=0.0, noncoal_cash=_number(row["noncoal_cash"], "其他业务现金"))
+            for row in annual_plan]
+    paths = []
+    ids = set()
+    for deposit in deposits:
+        if not isinstance(deposit, dict) or not isinstance(deposit.get("id"), str) or not deposit["id"].strip():
+            raise ValueError("每个矿种须提供唯一名称")
+        name = deposit["id"]
+        if name in ids:
+            raise ValueError(f"矿种重复：{name}")
+        ids.add(name)
+        if "unit_label" not in deposit:
+            raise ValueError(f"{name} 缺少实物单位")
+        args = {key: value for key, value in deposit.items() if key != "id"}
+        if any("noncoal_cash" in row for row in args["annual_plan"]):
+            raise ValueError("其他业务现金只可在集团层计入一次")
+        args["annual_plan"] = [{**row, "noncoal_cash": 0} for row in args["annual_plan"]]
+        args["sources"] = {**args["sources"], **references}
+        result = project_coal_reserves(**args, basis=basis, currency=currency, noncoal_tail_value=0, anchor=anchor)
+        if [row["year"] for row in result["rows"]] != [row["year"] for row in rows]:
+            raise ValueError("各矿种与集团须使用同一组预测年份")
+        paths.append(dict(id=name, **result))
+        for total, part in zip(rows, result["rows"]):
+            total["coal_cash"] += part["coal_cash"]
+    for row in rows:
+        row["total_cash"] = _number(row["coal_cash"] + row["noncoal_cash"], "合计现金")
+    return dict(deposits=paths, rows=rows, basis=basis, currency=currency, sources=references,
+                noncoal_tail_value=_number(noncoal_tail_value, "其他业务期末价值"))
+
+
+def _development_path(plan, project, quote, balance_date, scenario, parent_share):
+    """Replace recurring embedded project spend with the remaining dated construction budget."""
+    planned = date(project["construction_years"][scenario], project["first_output_month"][scenario], 1)
+    if quote >= planned:
+        raise ValueError("计划投产日已过，需核对实际投产及支出后更新储量/产量桥")
+    ratio = project["budget_mm"] / project["mine_one_budget_mm"]
+    # Mine 2 progress is not separately disclosed in the major CIP table.
+    # Scale mine 1's cumulative CIP and H1 additions by the budget ratio.
+    annual_embedded = project["mine_one_h1_development_mm"] * ratio * 2 * 1e6
+    spent = project["mine_one_wip_mm"] * ratio * 1e6 + annual_embedded * _years_until(balance_date, quote)
+    remaining = max(0., project["budget_mm"] * 1e6 - spent) * project["ownership"]
+    capacity = project["capacity_mt_per_year"] * 1e6
+    displaced = project["displaced_existing_fraction"][scenario]
+    ramp = project["ramp_years"][scenario]
+    duration = (_anniversary(planned, planned.year + ramp) - planned).days
+
+    def ramp_area(day):
+        elapsed = max(0, (day - planned).days)
+        before_plateau = min(duration, elapsed)
+        return before_plateau ** 2 / (2 * duration) + max(0, elapsed - duration)
+
+    detail = (f"{project['name']}：财年报项目表 {project['budget_source']}；半年报在建工程及矿区表 "
+              f"{project['progress_source']}；建设计划 {project['schedule_source']}。两井设计年产共"
+              f"{capacity/1e6:g}百万吨、归属{project['ownership']:.0%}。新街{project['mine_reserve_mt_already_in_group']:g}"
+              f"百万吨已计入集团储量。研究假设：二井沿用一井投资完成比例；按一井半年在建工程增加额"
+              f"估算已含现金支出并依两井预算放大。报价日后剩余归属建造款{remaining/1e8:.2f}亿元"
+              f"均匀支付至{planned}。从该月按{ramp}年线性爬坡，{displaced:.0%}用于替代现有产量；"
+              "商品煤产出按设计产能近似，未取得单矿售价成本，按集团单位现金及新矿权益比例调整。")
+    for row in plan["annual_plan"]:
+        start, end = (_anniversary(quote, row["year"] - offset) for offset in (1, 0))
+        days = max(0, (min(end, planned) - start).days)
+        extraction = capacity * (ramp_area(end) - ramp_area(start)) / (end-start).days
+        previous = row["production_tonnes"] - extraction * displaced
+        if previous < 0:
+            raise ValueError("接续项目的替代量超过原有生产计划")
+        rate = row["coal_cash_per_tonne"]
+        production = previous + extraction
+        row.update(production_tonnes=production,
+                   coal_cash_per_tonne=rate * (previous + extraction * project["ownership"] / parent_share) / production,
+                   reserve_additions_tonnes=0, development_cash=remaining * days / (planned-quote).days,
+                   embedded_development_cash=annual_embedded * parent_share, development_source=detail)
+    last = plan["annual_plan"][-1]
+    if _anniversary(quote, last["year"]) < _anniversary(planned, planned.year + ramp):
+        raise ValueError("显式预测期未覆盖建设和爬坡，须延长预测期")
+    plan["coal_tail"].update(annual_production_tonnes=last["production_tonnes"],
+                             coal_cash_per_tonne=last["coal_cash_per_tonne"] + last["embedded_development_cash"]/last["production_tonnes"])
+    plan["sources"]["coal_tail"] += "尾期单位现金已剔除基期中分摊的该项目建设款。"
+    plan["sources"]["coal_cash"] += detail
+
+
+def _distribution_plan(facts, quote, scenario, years):
+    """Use the dated parent distribution; segment allocation uses own-mined gross profit."""
+    source, quarterly = facts["annual_source"], facts["quarterly_source"]
+    reserve_day = date.fromisoformat(facts["reserve_date"])
+    year = reserve_day.year + 1
+    output = facts["actual_mt"]
+    end = date(year, 9, 30)
+    used = output["nine_months"]
+    production_rate = used * 12 / 9
+    production_source = quarterly
+    if quote >= date.fromisoformat(facts["operations_published"]):
+        end = date.fromisoformat(facts["operations_end"])
+        used = output["ten_months"]
+        production_rate = used * 12 / 10
+        production_source = facts["operations_source"]
+    remaining = (facts["recoverable_mt"] - used - production_rate * _years_until(end, quote)) * 1e6
+    eps = facts["cas_eps"]
+    latest_eps = eps["nine_months"] * 12/9
+    shares = facts["shares_bn"]
+    payout = facts["annual_distribution_bn"] / (shares * eps["fy"])
+    current = (latest_eps, production_rate)
+    samples = ([eps["prior_fy"], eps["fy"], latest_eps], [output["annual"], production_rate])
+    if scenario != "base":
+        order = {"low": min, "high": max}[scenario]
+        current = tuple(order(x) for x in samples)
+    profit, output_mt = current
+    fraction = facts["own_mining_gross"] / facts["total_gross"]
+    production = output_mt * 1e6
+    unit = profit * payout * fraction / production
+    other = profit * payout * (1-fraction)
+    sources = dict(
+        reserves=f"{source} 煤炭储量情况表：{facts['recoverable_mt']}百万吨可采储量，时点{reserve_day}。"
+                 f"{facts['output_unit']}。扣至{end}已开采{used}百万吨，按同期年化产量估算至{quote}，未假定新增。",
+        base_production=f"{production_source} 期内产量{used}百万吨，年化{production_rate:.2f}百万吨。",
+        coal_cash=f"{source} 产品毛利与利润分配表；{quarterly} CAS 每股收益。以FY实际全年股息"
+                  f"除同口径CAS盈利得到派息率{payout:.2%}。自产毛利/集团毛利{fraction:.2%}代理采矿股息占比。"
+                  f"基准用前三季年化EPS；低/高在此前两财年EPS及前三季年化EPS中取极值；当前情景EPS {profit:.3f}，"
+                  f"除情景产量{output_mt:.2f}百万吨得每吨对每股股息贡献。FY产量与最新累计年化构成产量情景。"
+                  "毛利拆分、派息率稳定及一比一储量折算均为研究假设。",
+        noncoal_cash=f"{source} 报告产品表：其他业务包含贸易等，以集团股息乘其余毛利份额估算；未来每满12个月支付。",
+        coal_tail="七年之后按末期采量和单位股息开采，资源耗尽后停产。",
+        noncoal_tail=f"{quarterly} 归母权益/股本×其他业务毛利份额作为第七年末资产可分配价值的账面代理。")
+    return dict(reserves_as_of=quote.isoformat(), reserves_tonnes=remaining,
+                base_production_tonnes=production_rate * 1e6, basis="dps_per_share",
+                currency="CNY", sources=sources, annual_plan=[
+                    dict(year=quote.year+i, production_tonnes=production, coal_cash_per_tonne=unit, noncoal_cash=other)
+                    for i in range(1, years+1)],
+                coal_tail=dict(annual_production_tonnes=production, coal_cash_per_tonne=unit),
+                noncoal_tail_value=facts["owner_equity_bn"]/shares * (1-fraction))
 
 
 def disclosed_coal_plan(facts, quote, scenario, years):
@@ -131,11 +331,11 @@ def disclosed_coal_plan(facts, quote, scenario, years):
     equity with no recurring net borrowing. Allocate the parent's portion by
     relative profits; the residual includes consolidation and head office.
     """
-    from datetime import date
-
-    quarterly_end = date.fromisoformat(facts["quarterly_end"])
     if quote is None or quote < date.fromisoformat(facts["quarterly_published"]):
         raise ValueError("报价日早于已整理煤炭分部财务披露，不能使用未来资料")
+    if facts.get("mode") == "distributions":
+        return _distribution_plan(facts, quote, scenario, years)
+    quarterly_end = date.fromisoformat(facts["quarterly_end"])
     reserve_date = date.fromisoformat(facts["reserve_date"])
     h1, ytd = facts["h1"], facts["nine_months"]
     quarter = {key: value - h1[key] for key, value in ytd.items()}
@@ -196,12 +396,15 @@ def disclosed_coal_plan(facts, quote, scenario, years):
                          f"乘其他业务税前利润估算占比{1-base[3]:.2%}。假设维持资本后期末按此账面代理退出，"
                          "交易及运输对自有矿的依赖、实际出售折价与关闭费用可在研究情景中调整。"),
     }
-    return dict(reserves_as_of=quote.isoformat(), reserves_tonnes=reserves,
+    plan = dict(reserves_as_of=quote.isoformat(), reserves_tonnes=reserves,
                 base_production_tonnes=base[0], basis="fcfe_total", currency="CNY", sources=sources,
                 annual_plan=[dict(year=quote.year + i, production_tonnes=production,
                                   coal_cash_per_tonne=unit, noncoal_cash=other) for i in range(1, years + 1)],
                 coal_tail=dict(annual_production_tonnes=production, coal_cash_per_tonne=unit),
                 noncoal_tail_value=facts["owner_equity_mm"] * 1e6 * (1 - base[3]))
+    if project := facts.get("development_project"):
+        _development_path(plan, project, quote, reserve_date, scenario, ytd["owner_profit"]/ytd["group_profit"])
+    return plan
 
 
 def coal_tail_value(model, rate):
@@ -209,6 +412,8 @@ def coal_tail_value(model, rate):
     r = _number(rate, "折现率")
     if r <= -1:
         raise ValueError("折现率必须大于 -100%")
+    if "deposits" in model:
+        return _number(sum(coal_tail_value(part, r) for part in model["deposits"]), "分矿尾值合计")
     tail = model["coal_tail"]
     years = tail["full_years"]
     fraction = tail["final_fraction"]

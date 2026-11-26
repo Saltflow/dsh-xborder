@@ -7,7 +7,7 @@ basis. Every headline, sensitivity and DCF path uses these same helpers.
 
 from __future__ import annotations
 
-from math import isfinite
+from math import exp, expm1, isfinite, log1p
 
 from .models import CompanyHistory, Projection, ProjectionYear
 
@@ -50,16 +50,19 @@ def reserve_tail_value(projection: Projection, hurdle: float) -> float:
 
     annual = float(projection.reserve_tail_cash_flow or 0.0)
     years = float(projection.reserve_tail_years or 0.0)
+    other_exit = projection.bridge.get("oil_reserves", {}).get("other_exit_value", 0.0)
     if years <= 0:
-        return 0.0
+        return other_exit
     full_years = int(years)
     fraction = years - full_years
-    value = sum(
-        annual / ((1.0 + hurdle) ** index) for index in range(1, full_years + 1)
-    )
-    if fraction > 0:
-        value += annual * fraction / ((1.0 + hurdle) ** (full_years + 1))
-    return value
+    # Closed-form payment series stays bounded in runtime for very small last-year capacity.
+    try:
+        value = annual * (full_years if hurdle == 0 else -expm1(-full_years * log1p(hurdle)) / hurdle)
+        if fraction > 0:
+            value += annual * fraction * exp(-(full_years+1) * log1p(hurdle))
+    except OverflowError:
+        return float("inf") if annual > 0 else float("-inf")
+    return value + other_exit
 
 
 def valuation_years(projection: Projection) -> list[ProjectionYear]:
@@ -69,6 +72,8 @@ def valuation_years(projection: Projection) -> list[ProjectionYear]:
 def discount_year(projection: Projection, index: int) -> float:
     """Time from quote close to a year-end payment (one-based period index)."""
     timing = projection.bridge.get("cash_flow_schedule") if projection.terminal_mode == "nuclear_lifecycle" else None
+    if projection.bridge.get("oil_reserves"):
+        timing = projection.bridge["operating_path"]
     return timing[index-1].get("discount_years", index) if timing and index else index
 
 

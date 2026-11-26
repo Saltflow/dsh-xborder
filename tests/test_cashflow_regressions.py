@@ -41,6 +41,7 @@ def test_oil_missing_debt_tail_scales_with_shares():
 def test_debt_changes_value_without_changing_model():
     h = _history("energy")
     h.latest.debt = h.latest.cash = 0.0
+    h.current_price_date = h.latest.period_end
     a = assumptions()
     coal = panel("coal")
     coal["tier2"]["coal_reserve_inputs"]["basis"] = "fcff_total"
@@ -86,6 +87,7 @@ def test_etf_never_substitutes_full_payout(monkeypatch, payout):
 def test_fcff_implied_rate_is_not_reported_as_shareholder_irr():
     h = _history("energy")
     h.latest.debt = h.latest.cash = 0.0
+    h.current_price_date = h.latest.period_end
     a = assumptions()
     coal = panel("coal")
     coal["tier2"]["coal_reserve_inputs"]["basis"] = "fcff_total"

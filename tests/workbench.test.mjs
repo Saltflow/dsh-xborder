@@ -176,6 +176,7 @@ test('terminal summary only describes valid explicit valuation modes', () => {
     assert.match(coal.terminalBasis, /煤炭有限储量 DCF（含非煤约定尾值）/)
     assert.ok(!coal.terminalBasis.includes('永续'))
     assert.ok(!coal.terminalBasis.includes('g='))
+    assert.equal(coal.finiteDistributions, basis === 'dps')
   }
 })
 
@@ -281,6 +282,9 @@ test('physical units roundtrip and unrestricted slider travel', () => {
   assert.equal(oil.unit, 'USD/bbl')
   assert.equal(c.toDisplay(1, oil), 66.47)
   assert.ok(Math.abs(c.fromDisplay(50, oil) * 66.47 - 50) < 1e-12)
+  const anchored = c.parameterView({key:'volume_growth',unit:'%',display:{label:'年化开采能力',unit:'百万桶油当量/年',scale:790,offset:1}}, 'oil_gas', summary)
+  assert.equal(anchored.scale, 790)
+  assert.equal(anchored.unit, '百万桶油当量/年')
   const volume = c.parameterView({key:'volume_growth',unit:'%'}, 'oil_gas', summary)
   assert.equal(c.fromDisplay(777.3, volume), 0)
   assert.equal(c.toDisplay(0, volume), 777.3)
@@ -387,6 +391,27 @@ test('default coal plan can be edited in real units without changing other scena
   assert.equal(edited.base.coal_reserve_inputs.annual_plan[0].noncoal_cash, 4.25e8)
   assert.match(edited.base.coal_reserve_inputs.sources.noncoal_cash,/用户调整.*分部现金估计/)
   assert.deepEqual(edited.low.coal_reserve_inputs, initial)
+})
+
+test('mineral reserve edits keep physical units and isolate deposits and scenarios', () => {
+  const calls = [], view = harness((url, options) => { calls.push(JSON.parse(options.body)); return new Promise(() => {}) })
+  const editor = structuredClone(workspace)
+  editor.recipe.model_id = 'mineral_mining'
+  editor.model = { name: '分矿种', parameters: [], formulas: [], required: '资料' }
+  editor.recipe.parameters = editor.defaults = {low:{}, base:{}, high:{}}
+  const plan = {basis:'fcfe_total', currency:'CNY', sources:{}, annual_plan:[{year:2027,noncoal_cash:17}],
+    deposits:['铜矿原矿吨','金矿原矿吨'].map((unit_label,i) => ({id:'矿'+i, unit_label, reserves_tonnes:10, sources:{},
+      annual_plan:[{year:2027,production_tonnes:2,coal_cash_per_tonne:3}]}))}
+  editor.recipe.project_inputs = Object.fromEntries(['low','base','high'].map(s => [s,{mineral_reserve_inputs:structuredClone(plan)}]))
+  const props = {workspace:editor,summary,onResult(){},onDirty(){}}
+  let tree = view.render('ValuationWorkbench', props)
+  find(tree, n => n.props['aria-label'] === '基准 2027 采量 金矿原矿吨').props.onChange({target:{value:'1.25'}})
+  tree = view.render('ValuationWorkbench', props)
+  find(tree, n => n.type === 'button' && text(n) === '计算并更新全部图表').props.onClick()
+  const edited = calls[0].project_inputs
+  assert.equal(edited.base.mineral_reserve_inputs.deposits[1].annual_plan[0].production_tonnes, 1.25)
+  assert.deepEqual(edited.base.mineral_reserve_inputs.deposits[0],plan.deposits[0])
+  assert.deepEqual(edited.high.mineral_reserve_inputs,plan)
 })
 
 test('investor tax and ROIC inputs replay without changing gross assumptions', () => {

@@ -41,9 +41,28 @@ def test_quote_date_plan_reconciles_consolidated_cash_and_independent_dcf():
         sum(cash * (1 - mining_share) / 1.07**t for t in range(1, 8))
         + exit_value / 1.07**7
     )
-    for t in range(1, int(reserve / output) + 2):
-        pv += min(output, reserve) * unit / 1.07**t
-        reserve = max(0, reserve - output)
+    # Both mine budgets are in million CNY. Estimate mine 2's progress from mine 1.
+    ratio = 29710/15042
+    embedded = 344e6 * 2 * ratio
+    paid = 1392e6 * ratio + embedded * (quote-date(2026,6,30)).days/365
+    left = (29710e6-paid) * .60
+    assert sum(x["development_cash"] for x in p["annual_plan"]) == pytest.approx(left)
+    assert row["embedded_development_cash"] == pytest.approx(embedded * 47317/57675)
+    assert all(x["reserve_additions_tonnes"] == 0 for x in p["annual_plan"])
+    assert p["annual_plan"][-1]["production_tonnes"] == pytest.approx(output + 8e6)
+    for t, operating in enumerate(p["annual_plan"], 1):
+        used = min(reserve, operating["production_tonnes"])
+        pv += (used*operating["coal_cash_per_tonne"] + operating["embedded_development_cash"]
+               - operating["development_cash"])/1.07**t
+        reserve -= used
+    terminal_year = 7
+    tail_output = output + 8e6
+    tail_cash = (output - 8e6) * unit + 16e6 * unit * .60 / (47317/57675) + embedded * (47317/57675)
+    while reserve > 0:
+        terminal_year += 1
+        used = min(reserve, tail_output)
+        pv += used/tail_output * tail_cash/1.07**terminal_year
+        reserve -= used
     model = project_coal_reserves(
         **{k: v for k, v in p.items() if k != "reserves_as_of"}
     )
@@ -62,3 +81,20 @@ def test_unpublished_operations_cannot_change_earlier_quote():
     assert disclosed_coal_plan(f, quote, "base", 7) == old
     with pytest.raises(ValueError, match="报价日早于"):
         disclosed_coal_plan(f, date(2026, 10, 1), "base", 7)
+
+
+@pytest.mark.parametrize(("ticker", "reserve_mt", "ten_months", "expected_dps"), [
+    ("601898.SS", 12905, 104.27, .96 * 12/9 * (5.0739822/13.2586634/1.35)),
+    ("601225.SS", 11511, 150.83, 1.76 * 12/9 * (9.189/9.695/1.73)),
+])
+def test_coal_peers_reconcile_reported_eps_and_actual_distribution(ticker, reserve_mt, ten_months, expected_dps):
+    facts = _curated_company(get_company(ticker))["coal_disclosures"]
+    quote = date(2026,11,26)
+    plan = disclosed_coal_plan(facts, quote, "base", 7)
+    assert plan["reserves_tonnes"]/1e6 == pytest.approx(reserve_mt - ten_months*(1+12/10*26/365))
+    rows = project_coal_reserves(**{k: v for k,v in plan.items() if k != "reserves_as_of"})["rows"]
+    assert rows[0]["total_cash"] == pytest.approx(expected_dps)
+    assert 0 < rows[0]["coal_cash"] < rows[0]["total_cash"]
+    assert "自产毛利" in plan["sources"]["coal_cash"]
+    with pytest.raises(ValueError, match="报价日早于"):
+        disclosed_coal_plan(facts, date(2026,10,1), "base", 7)

@@ -22,11 +22,14 @@ from typing import Any
 import yaml
 
 from .config import PROJECT_ROOT
+from .mineral import resource_activity
 from .models import Company, CompanyHistory
 
 INDUSTRY_DATA = PROJECT_ROOT / "data" / "industry_kpis.yaml"
 
 PROFILE_LABELS = {
+    "mineral_mining": "固体矿产开采",
+    "resource_downstream": "资源加工与服务",
     "coal": "煤炭",
     "oil_gas": "油气",
     "coal_power": "煤电",
@@ -69,6 +72,21 @@ def profile_family(profile: str) -> str:
     return PROFILE_FAMILY.get(profile, profile)
 
 
+def mined_products(company: Company) -> set[str]:
+    products = _curated_company(company).get("mined_products")
+    if products:
+        return set(products)
+    # The industry leaf identifies a peer's main product. A commodity merely
+    # mentioned in its corporate description may instead be a consumable.
+    leaf = (company.subsector or "").lower()
+    names = {"gold": ("黄金", "金矿", "gold"), "copper": ("铜", "copper"),
+             "potash": ("钾", "potash"), "iron": ("铁矿", "iron ore"),
+             "phosphate": ("磷矿", "phosphate"), "lithium": ("锂", "lithium"),
+             "uranium": ("铀", "uranium"), "bauxite": ("铝土", "bauxite"),
+             "silver": ("银矿", "silver"), "limestone": ("石灰石", "limestone")}
+    return {product for product, labels in names.items() if any(label in leaf for label in labels)}
+
+
 def _normalize_key(key: str) -> str:
     text = str(key or "").upper()
     if text.endswith(".HK"):
@@ -83,11 +101,14 @@ def _metadata_profile(company: Company) -> str | None:
     text = str(company.subsector or "").casefold()
     if text in PROFILE_LABELS and text != "generic":
         return text
+    activity = resource_activity(text, company.description)
+    if activity:
+        return activity
     aliases = {
         "bank": ("银行", "retail_bank", "corporate_bank", "megabank"),
         "insurance": ("保险", "insurance"),
         "coal": ("煤炭", "煤矿"),
-        "oil_gas": ("油气", "石油", "天然气"),
+        "oil_gas": ("综合油气", "综合石油", "综合性油气"),
         "nuclear": ("核电",),
         "hydro": ("水电",),
         "coal_power": ("火电", "煤电"),
@@ -378,7 +399,12 @@ def _curated_data() -> dict[str, Any]:
     if not INDUSTRY_DATA.exists():
         return {}
     with open(INDUSTRY_DATA, encoding="utf-8") as handle:
-        return yaml.safe_load(handle) or {}
+        data = yaml.safe_load(handle) or {}
+    minerals = INDUSTRY_DATA.with_name("mineral_kpis.yaml")
+    if minerals.exists():
+        with minerals.open(encoding="utf-8") as handle:
+            data.setdefault("companies", {}).update(yaml.safe_load(handle)["companies"])
+    return data
 
 
 def _curated_company(company: Company) -> dict[str, Any]:
@@ -504,7 +530,9 @@ def _curated_panel(company: Company, profile: str) -> dict[str, Any]:
         "label": entry.get("label") or PROFILE_LABELS.get(profile, profile),
         "status": entry.get("status") or "partial",
         "metrics": _metrics_from_curated(entry, entry.get("status") or "partial"),
+        **({"oil_disclosures": entry["oil_disclosures"]} if "oil_disclosures" in entry else {}),
         **({"coal_disclosures": entry["coal_disclosures"]} if "coal_disclosures" in entry else {}),
+        **({"mineral_disclosures": entry["mineral_disclosures"]} if "mineral_disclosures" in entry else {}),
         "projects": entry.get("projects") or [],
         "units": entry.get("units") or [],
         "transaction": entry.get("transaction") or {},
@@ -566,7 +594,9 @@ def build_industry_panel(
         tier2 = bank_panel(provider, target.company)
     else:
         tier2 = _curated_panel(target.company, profile)
-    if not tier2.get("metrics") and not tier2.get("anchors"):
+    if tier2.get("mineral_disclosures"):
+        notes.append("采掘、产量、单位分配及许可期限的来源，按矿区列于工作台分部输入。")
+    elif not tier2.get("metrics") and not tier2.get("anchors"):
         notes.append("Tier2 指标未形成可用序列；报告只展示 Tier1 与缺失标记。")
     return {
         "profile": profile,

@@ -66,18 +66,33 @@ _DEBT_COLUMNS = ("SHORT_LOAN", "LONG_LOAN", "BOND_PAYABLE", "SHORT_BOND_PAYABLE"
                  "NONCURRENT_LIAB_1YEAR", "LEASE_LIAB")
 
 
-def _interim_balances(balance, annual_end):
+def _period_end_shares(indicators, balance):
+    """Only use a latest-count observation historically when reported BVPS supports it."""
+    equity = _to_float(balance.get("TOTAL_PARENT_EQUITY"))
+    bps = _to_float(indicators.get("BPS"))
+    current = _to_float(indicators.get("TOTAL_SHARE"))
+    if bps not in (None, 0) and equity is not None and equity / bps > 0:
+        # EPS/weighted shares reflect a period, while BPS is a period-end observation.
+        # Round to RMB cents, the standard quoted precision of per-share accounts.
+        if current and round(equity/current, 2) == round(bps, 2):
+            return current, "eastmoney:TOTAL_SHARE reconciled to period-end parent equity / BPS"
+        return equity / bps, "derived:period-end parent equity / BPS (approximate shares)"
+    return None, "missing:period-end shares or equity / BPS"
+
+
+def _interim_balances(balance, annual_end, main):
     anchors = []
     for row in balance.values():
         end, filed, updated = (_date(row, k) for k in ("REPORT_DATE", "NOTICE_DATE", "UPDATE_DATE"))
         if end is None or end <= annual_end or filed is None:
             continue
         debt = _sum(*(row.get(k) for k in _DEBT_COLUMNS))
-        cash, equity, total, shares = (_to_float(row.get(k)) for k in
-            ("MONETARYFUNDS", "TOTAL_PARENT_EQUITY", "TOTAL_EQUITY", "SHARE_CAPITAL"))
+        cash, equity, total = (_to_float(row.get(k)) for k in
+            ("MONETARYFUNDS", "TOTAL_PARENT_EQUITY", "TOTAL_EQUITY"))
+        shares, shares_source = _period_end_shares(main.get(end.isoformat(), {}), row)
         if None not in (cash, debt, equity, total, shares) and cash >= 0 and debt >= 0 and 0 < equity <= total and shares > 0:
             anchors.append(dict(period_end=end.isoformat(), filed=max(filed,updated or filed).isoformat(),
-                cash=cash, debt=debt, equity=equity, total_equity=total, shares=shares,
+                cash=cash, debt=debt, equity=equity, total_equity=total, shares=shares, shares_source=shares_source,
                 source=f"东财F10 {row.get('SECUCODE','')} 合并资产负债表"))
     return json.dumps(anchors,ensure_ascii=False)
 
@@ -403,26 +418,11 @@ class EastmoneyProvider:
             eps = _first(row.get("EPSJB"), inc.get("BASIC_EPS"))
             bvps = _first(row.get("BPS"))
             flags: list[str] = []
-            # TOTAL_SHARE in the main-indicator table is the *latest* share
-            # count repeated on every historical row, not the period-end
-            # count.  Balance-sheet share capital is the period-end proxy, but
-            # it is sometimes a capital *amount* or another capital line; the
-            # repository reconciles >20% deviations against the current count.
+            # SHARE_CAPITAL is a carrying amount in financial currency, not a share count.
             share_capital = _first(bal.get("SHARE_CAPITAL"))
             latest_share_count = _first(row.get("TOTAL_SHARE"))
-            implied_shares = (
-                net_income / eps
-                if net_income is not None and eps not in (None, 0)
-                else None
-            )
-            shares = _first(share_capital, latest_share_count, implied_shares)
-            shares_source = (
-                "eastmoney:A-share balance sheet (share capital)"
-                if share_capital
-                else "eastmoney:A-share main indicators (latest total shares)"
-                if latest_share_count
-                else "derived: attributable net income / EPS"
-            )
+            implied_shares = net_income / eps if net_income is not None and eps not in (None, 0) else None
+            shares, shares_source = _period_end_shares(row, bal)
             if (
                 share_capital
                 and latest_share_count
@@ -573,7 +573,7 @@ class EastmoneyProvider:
         return years, {
             "provider": "eastmoney",
             "main_url": f"{EM_BASE}?reportName={A_MAIN}&filter=(SECUCODE=\"{secucode}\")",
-            "interim_balances": _interim_balances(balance, years[-1].period_end),
+            "interim_balances": _interim_balances(balance, years[-1].period_end, {str(row["REPORT_DATE"])[:10]: row for row in all_main}),
             "statement_note": "A-share annual reports via Eastmoney F10; currency CNY.",
             "current_shares": str(current_shares) if current_shares else "",
             "ttm_revenue": str(ttm_revenue) if ttm_revenue is not None else "",

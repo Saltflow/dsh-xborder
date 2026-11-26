@@ -520,13 +520,14 @@ class ResearchRepository:
         """
 
         from .identity import issuer_key
-        from .industry import profile_family, profile_for
+        from .industry import mined_products, profile_family, profile_for
 
         notes: list[str] = []
         selected: list[Company] = []
         target_issuer = issuer_key(target)
         seen_issuers: set[str] = {target_issuer}
         target_family = profile_family(target_profile) if target_profile else None
+        products = mined_products(target) if target_family == "mineral_mining" else None
         filtered: list[str] = []
         unknown: list[str] = []
         duplicates: list[str] = []
@@ -547,6 +548,9 @@ class ResearchRepository:
                     continue
                 if profile_family(candidate_profile) != target_family:
                     filtered.append(f"{candidate.name}({candidate_profile})")
+                    continue
+                if products is not None and products.isdisjoint(mined_products(candidate)):
+                    filtered.append(f"{candidate.name}(主营矿产品不一致或缺少证据)")
                     continue
             seen_issuers.add(candidate_issuer)
             selected.append(candidate)

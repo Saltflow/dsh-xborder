@@ -377,7 +377,7 @@ def _company_from_curated(key: str, entry: dict) -> Company | None:
         exchange=exchange,
         sector=_PROFILE_SECTORS.get(profile, "generic"),
         subsector=profile,
-        financial_currency="CNY",
+        financial_currency=entry.get("financial_currency", "CNY"),
         price_currency=price_currency,
         fiscal_year_end="12-31",
         yahoo=normalized,

@@ -1,0 +1,77 @@
+companies:
+  "2099.HK":
+    profile: mineral_mining
+    label: 中国黄金国际
+    mined_products: [gold, copper]
+    financial_currency: USD
+    status: partial
+    notes:
+      - 两个矿各自耗竭。长山壕原矿入堆量、甲玛原矿处理量近似采耗；堆存、回收、品位变化会使两者偏离。
+      - 甲玛为铜金银等同一多金属矿体，伴生产品已经计入该矿经营收益。未计新地下工程、批准前的扩建、尾矿及残余堆浸回收价值。
+    mineral_disclosures:
+      currency: USD
+      published: "2026-03-31"
+      ordinary_dps: 0.35
+      calibration_earnings: 683991
+      cash_method: FY25每股普通股息0.35美元（剔除一次特别股息0.12），按两矿合计经营收益683991千美元计算分配系数，再乘各期分部经营收益/本矿原矿吨。是可编辑股息代理，未估集团未分配现金、勘探和清算价值。
+      other: 两个经营分部均随本矿计入，普通分配已含集团费用。研究假设：无单独其他分部股息和清算价值。
+      deposits:
+        - id: 长山壕金矿
+          unit: 金矿入堆原矿吨
+          reserves:
+            - {as_of: "2025-12-31", published: "2026-03-31", units: 13627000, source: &cgg25 "FY2025业绩公告 p16/18/20/23/64–65，https://www.chinagoldintl.com/_resources/announcements/Results-Announcement-For-The-Year-Ended-December-31-2025.pdf"}
+          observations:
+            - {published: "2026-03-31", months: 12, units: 9208842, earnings: 81372, source: *cgg25}
+            - {published: "2026-03-31", months: 12, units: 10299404, earnings: 173597, source: *cgg25}
+            - {published: "2026-11-13", months: 9, units: 5877738, earnings: 190885, source: &cgg26 "2026Q3矿山产量和财务分部，https://www.chinagoldintl.com/_resources/financials/2026/E-China-Gold-HK-Report-Q3-26.pdf"}
+          movements:
+            - {start: "2025-12-31", end: "2026-09-30", published: "2026-11-13", units: 5877738}
+          depletion_method: 露采停工期间使用部分库存矿，入堆原矿吨代理新采量可能高估采耗；未估存量堆浸黄金。
+        - id: 甲玛铜多金属矿
+          unit: 多金属原矿处理吨
+          reserves:
+            - {as_of: "2025-12-31", published: "2026-03-31", units: 336830000, source: *cgg25}
+            - {as_of: "2026-06-30", published: "2026-08-14", units: 651240000, source: "六月末NI43-101矿石P&P，地下538.5百万吨+露天112.74百万吨；https://www.chinagoldintl.com/investors/news_releases/index.php?content_id=553"}
+          observations:
+            - {published: "2026-03-31", months: 12, units: 8197448, earnings: 105548, source: *cgg25}
+            - {published: "2026-03-31", months: 12, units: 11838916, earnings: 510394, source: *cgg25}
+            - {published: "2026-11-13", months: 9, units: 8428260, earnings: 726470, source: *cgg26}
+          movements:
+            - {start: "2026-06-30", end: "2026-09-30", published: "2026-11-13", units: 2874526}
+          depletion_method: 以原矿处理量近似当期采耗；总量随品位、成本、技术及投产审批变化，默认维持现有产量。
+  "000893.SZ":
+    profile: mineral_mining
+    label: 亚钾国际
+    mined_products: [potash]
+    financial_currency: CNY
+    status: partial
+    notes:
+      - 采用采矿和加工证照共同有效期估算钾肥产量，证照终止后估值归零。地质资源量、地下原矿吨和商品钾肥吨口径不同。
+      - 国内外销售及伴生卤水等并入集团钾肥经营；按集团每股盈利推算每吨股息。加工预算的两证分配1比2是可调整假设，公司未披露逐许可证单位利润。
+    mineral_disclosures:
+      currency: CNY
+      published: "2026-04-28"
+      ordinary_dps: 0.11
+      calibration_earnings: 1.8309
+      cash_method: 以FY25普通股息0.11元/股和基本EPS 1.8309估分配比例，乘历史或当期每吨钾肥对应的集团每股收益。股利留存率高，本口径只衡量所假设分配；不计期末未分配现金。集团产量依披露产能1比2分配，单位现金相同，非矿区实测。
+      other: FY25营业收入全部归类为钾肥行业，卤水等伴生产品随钾肥计入；许可证期限外未计续期、独立资产处置或继续经营价值。
+      deposits:
+        - id: 老挝钾肥一人公司
+          unit: 商品钾肥吨
+          allocation: 0.3333333333333333
+          capacity: 1000000
+          expiry: "2039-01-18"
+          capacity_basis: 老挝钾肥一人公司开采许可证与25+75万吨两张加工许可证均至2039-01-18
+          source: &potash25 "FY25年报 经营资质/产销/每股收益/分红，https://disc.static.szse.cn/disc/disk03/finalpage/2026-04-28/4e35b829-f163-4534-ba76-e17fdefc4147.PDF"
+          observations: &potash_history
+            - {published: "2026-04-28", months: 12, units: 1815400, earnings: 1.0403, source: *potash25}
+            - {published: "2026-04-28", months: 12, units: 2011500, earnings: 1.8309, source: *potash25}
+            - {published: "2026-10-29", months: 9, units: 2160800, earnings: 2.0099, source: "2026Q3基本EPS和钾肥产量，https://static.cninfo.com.cn/finalpage/2026-10-29/1225633392.PDF"}
+        - id: 中农钾矿开发
+          unit: 商品钾肥吨
+          allocation: 0.6666666666666666
+          capacity: 2000000
+          expiry: "2043-01-04"
+          capacity_basis: 两证未披露年度上限；研究预算采用集团300万吨投产能力扣除另一权属100万吨，加工证2043-01-04先于采矿证2045-01-04到期；不假设续期。
+          source: *potash25
+          observations: *potash_history

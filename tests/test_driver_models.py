@@ -59,7 +59,7 @@ def history(c: Company, revenue: float = 100.0, ni: float = 10.0) -> CompanyHist
         current_price=10.0,
         # Synthetic nuclear arithmetic starts at the financial year-end;
         # the 2026 transaction in panel() is therefore a future event.
-        current_price_date=(date(2025, 12, 31) if c.subsector in ("核电", "nuclear")
+        current_price_date=(date(2025, 12, 31) if c.subsector in ("核电", "nuclear", "coal", "煤炭", "oil_gas")
                             else date(2026, 11, 10)),
         current_price_fin=10.0,
         fx_current=1.0,

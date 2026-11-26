@@ -143,8 +143,22 @@ def trace(projection, hurdles, fx):
     shares = rows[-1].shares
     scale = shares if projection.cash_flow_basis == "fcff" else 1
     schedule = projection.bridge.get("annual_path") or projection.bridge.get("cash_flow_schedule") or projection.bridge.get("operating_path") or []
-    details = {r["year"]: r for r in schedule}
+    reserve_bridge = projection.bridge.get("coal_reserves") or projection.bridge.get("oil_reserves") or {}
+    details = {r["year"]: dict(r) for r in schedule}
+    for balance in reserve_bridge.get("rows", []):
+        details.setdefault(balance["year"], {}).update(balance)
+    for deposit in reserve_bridge.get("deposits", []):
+        for row in deposit["rows"]:
+            details.setdefault(row["year"], {}).setdefault("deposits", []).append(
+                {"id": deposit["id"], "unit_label": deposit["unit_label"], **row})
     inputs = {r["year"]: r for r in projection.bridge.get("parameter_path", [])}
+    solid_inputs = projection.bridge.get("mineral_reserve_inputs") or projection.bridge.get("coal_reserve_inputs") or {}
+    for row in solid_inputs.get("annual_plan", []):
+        inputs[row["year"]] = dict(row)
+    for deposit in solid_inputs.get("deposits", []):
+        for row in deposit["annual_plan"]:
+            inputs.setdefault(row["year"], {}).setdefault("deposits", []).append(
+                {"id": deposit["id"], "unit_label": deposit["unit_label"], **row})
     result = []
     for i, row in enumerate(rows, 1):
         cash = cash_flow_value(projection, row)
@@ -282,11 +296,15 @@ def roic_comparison(bundle, request, rates):
     return comparison
 
 
-def coal_input_template(bundle, years):
+SOLID_INPUT = {"coal": "coal_reserve_inputs", "mineral_mining": "mineral_reserve_inputs"}
+
+
+def coal_input_template(bundle, years, model="coal"):
     """Skeleton contains dates and labels, never fabricated production or cash."""
-    start = bundle.target.latest.year + 1
+    anchor = bundle.target.current_price_date or bundle.target.latest.period_end
+    start = anchor.year + 1
     template = {
-        "reserves_as_of": bundle.target.latest.period_end.isoformat(),
+        "reserves_as_of": anchor.isoformat(),
         "reserves_tonnes": None, "base_production_tonnes": None,
         "annual_plan": [{"year": start + i, "production_tonnes": None,
                          "coal_cash_per_tonne": None, "noncoal_cash": None} for i in range(years)],
@@ -294,7 +312,14 @@ def coal_input_template(bundle, years):
         "noncoal_tail_value": None, "basis": "", "currency": bundle.target.company.financial_currency,
         "sources": {key: "" for key in ("reserves", "base_production", "coal_cash", "noncoal_cash", "coal_tail", "noncoal_tail")},
     }
-    return {s: {"coal_reserve_inputs": deepcopy(template)} for s in SCENARIOS}
+    if model == "mineral_mining":
+        deposit = {k: template[k] for k in ("reserves_tonnes", "base_production_tonnes", "coal_tail")}
+        deposit.update(id="", unit_label="", sources={k: "" for k in ("reserves", "base_production", "coal_cash", "coal_tail")},
+                       annual_plan=[{k: v for k, v in row.items() if k != "noncoal_cash"} for row in template["annual_plan"]])
+        template = {k: template[k] for k in ("reserves_as_of", "basis", "currency", "noncoal_tail_value")}
+        template.update(deposits=[deposit], annual_plan=[{"year": start + i, "noncoal_cash": None} for i in range(years)],
+                        sources={"noncoal_cash": "", "noncoal_tail": ""})
+    return {s: {SOLID_INPUT[model]: deepcopy(template)} for s in SCENARIOS}
 
 
 def prepare(bundle, snapshot=None, request=None):
@@ -315,6 +340,16 @@ def prepare(bundle, snapshot=None, request=None):
     # Debt-unavailable commodity models explicitly use dividends, not FCFF.
     active = defaults["scenarios"]["base"]["drivers"]
     spec["parameters"] = [p for p in spec["parameters"] if p["key"] in active]
+    base_projection = defaults.get("projections", {}).get("base")
+    if model == "oil_gas" and base_projection:
+        oil = base_projection.bridge.get("oil_reserves", {})
+        capacity = oil.get("annual_capacity_reference_mmboe")
+        if capacity is not None:
+            for parameter in spec["parameters"]:
+                if parameter["key"] == "volume_growth":
+                    parameter["display"] = dict(label="年化开采能力", unit="百万桶油当量/年",
+                                                scale=capacity, offset=1,
+                                                reference=oil.get("operations_date"))
     if "payout" in active and not any(p["key"] == "payout" for p in spec["parameters"]):
         spec["parameters"].append(dict(key="payout", label="派息率", unit="%", path=False))
         spec["formulas"] = spec["formulas"][:2] + ["本快照缺少债务：每股分红=max(利润,0)×派息率÷股本；只折现分红，不作净现金调整", "油气沿剩余储量有限期延续，不按煤炭永续处理"]
@@ -327,13 +362,14 @@ def prepare(bundle, snapshot=None, request=None):
         project_inputs = {s: dict(units=deepcopy(tier.get("units") or tier.get("projects") or []),
                                  transaction=deepcopy(tier.get("transaction") or {})) for s in SCENARIOS}
         project_inputs.update(requested_projects)
-    elif model == "coal":
-        existing = original.industry.get("tier2", {}).get("coal_reserve_inputs")
+    elif model in SOLID_INPUT:
+        key = SOLID_INPUT[model]
+        existing = original.industry.get("tier2", {}).get(key)
         for scenario in SCENARIOS:
             projection = defaults.get("projections", {}).get(scenario)
-            plan = projection.bridge.get("coal_reserve_inputs", existing) if projection else existing
+            plan = projection.bridge.get(key, existing) if projection else existing
             if plan:
-                project_inputs[scenario] = {"coal_reserve_inputs": deepcopy(plan)}
+                project_inputs[scenario] = {key: deepcopy(plan)}
         project_inputs.update(requested_projects)
     tax_context = deepcopy((request or {}).get("investor_tax"))
     roic_inputs = deepcopy((request or {}).get("roic_inputs"))
@@ -341,7 +377,7 @@ def prepare(bundle, snapshot=None, request=None):
     return dict(recipe=recipe, result_id=digest(recipe), catalog=catalog(), model=spec, missing=missing,
         investor_tax=investor_tax_summary(bundle, request, rates),
         roic_comparison=roic_comparison(bundle, request, rates),
-        coal_template=coal_input_template(original, years) if model == "coal" else None,
+        coal_template=coal_input_template(original, years, model) if model in SOLID_INPUT else None,
         defaults={s: defaults["scenarios"][s]["drivers"] for s in SCENARIOS},
         origins={s: defaults["scenarios"][s]["calibration"] for s in SCENARIOS},
         history=defaults.get("history", {}),
@@ -419,8 +455,8 @@ def calculate(request):
     if not isinstance(projects, dict):
         raise ValueError("项目或分部输入必须是对象")
     if request.get("action") == "defaults":
-        if model == "coal":
-            projects = {s: item for s, item in projects.items() if s in SCENARIOS and isinstance(item, dict) and set(item) == {"coal_reserve_inputs"}}
+        if model in SOLID_INPUT:
+            projects = {s: item for s, item in projects.items() if s in SCENARIOS and isinstance(item, dict) and set(item) == {SOLID_INPUT[model]}}
         elif model in ("nuclear", "nuclear_platform"):
             projects = {s: item for s, item in projects.items() if s in SCENARIOS and isinstance(item, dict) and set(item) == {"units", "transaction"}}
         else:
@@ -453,14 +489,15 @@ def calculate(request):
     # Keep existing 5/7/9 headline anchors; the custom grid adds independent rates.
     settings = Settings(offline=True, forecast_years=years, hurdle_grid=tuple(sorted(set([.05, .07, .09, *rates]))))
     panel = selected_panel(bundle, model)
-    if projects and model not in ("nuclear", "nuclear_platform", "coal"):
+    if projects and model not in SOLID_INPUT and model not in ("nuclear", "nuclear_platform"):
         raise ValueError("当前模型不接受项目或煤炭分部输入")
     for name, item in projects.items():
         if name not in SCENARIOS or not isinstance(item, dict):
             raise ValueError("项目或煤炭分部输入需要有效的情景")
-        if model == "coal":
-            if set(item) != {"coal_reserve_inputs"} or not isinstance(item["coal_reserve_inputs"], dict):
-                raise ValueError("煤炭情景必须提供煤炭分部资料对象")
+        if model in SOLID_INPUT:
+            key = SOLID_INPUT[model]
+            if set(item) != {key} or not isinstance(item[key], dict):
+                raise ValueError("采掘情景必须提供对应的分部资料对象")
             continue
         if set(item) != {"units", "transaction"}:
             raise ValueError("项目时间表需要units和transaction")
