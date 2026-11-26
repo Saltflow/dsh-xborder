@@ -425,6 +425,41 @@ function forecastSeries(bundle, key, financial) {
 function summarize(bundle) {
   const target = bundle?.target ?? {}
   const base = bundle?.valuations?.base ?? {}
+  const sourceNotes = target.source_notes && typeof target.source_notes === 'object'
+    ? target.source_notes : {}
+  const sourceText = key => {
+    const value = sourceNotes[key]
+    if (typeof value !== 'string' || !value.trim() || value.trim() === '未知') return null
+    return value.trim()
+  }
+  const ttmFields = {
+    periodEnd: sourceText('ttm_period_end'),
+    noticeDate: sourceText('ttm_notice_date'),
+    updateDate: sourceText('ttm_update_date'),
+    basis: sourceText('ttm_basis'),
+    components: sourceText('ttm_components'),
+    pointInTimeWarning: sourceText('ttm_point_in_time_warning'),
+  }
+  const ttmProvenance = Object.values(ttmFields).some(value => value !== null) ? ttmFields : null
+  const modes = ['perpetual', 'equity_reinvestment', 'exhaustible', 'coal_finite', 'nuclear_lifecycle']
+  const basisLabels = { fcff: 'FCFF 代理', fcfe: 'FCFE 代理', dps: 'DPS' }
+  const validTerminal = bundle?.valuation_basis !== 'unavailable' &&
+    modes.includes(base.terminal_mode) && Object.hasOwn(basisLabels, base.cash_flow_basis) &&
+    (base.terminal_mode !== 'nuclear_lifecycle' || base.cash_flow_basis === 'fcfe')
+  const mode = validTerminal ? base.terminal_mode : null
+  const basis = validTerminal ? base.cash_flow_basis : null
+  let terminalBasis = null
+  if (mode === 'nuclear_lifecycle' && basis === 'fcfe') {
+    terminalBasis = '核电投产表 · 有限期股东现金流（含融资估算）'
+  } else if (mode === 'coal_finite') {
+    terminalBasis = `${basisLabels[basis]} 煤炭有限储量 DCF（含非煤约定尾值）`
+  } else if (mode === 'exhaustible') {
+    terminalBasis = `${basisLabels[basis]} 有限储量 DCF`
+  } else if (mode === 'perpetual' || mode === 'equity_reinvestment') {
+    const growth = typeof base.perpetual_growth === 'number' && Number.isFinite(base.perpetual_growth)
+      ? `g=${base.perpetual_growth * 100}%` : 'g 未提供'
+    terminalBasis = `${basisLabels[basis]} 永续 DCF（${growth}）`
+  }
   const prices = base.hurdle_prices ?? {}
   const sameCurrency =
     target.price_currency && target.price_currency === target.financial_currency
@@ -504,6 +539,7 @@ function summarize(bundle) {
     rationale: bundle?.assumptions?.rationale ?? {},
     fixed: bundle?.assumptions?.fixed ?? {},
     diagnostics: bundle?.diagnostics ?? {},
+    ttmProvenance,
     industry: bundle?.industry ?? null,
     driverModel: bundle?.driver_model
       ? {
@@ -559,13 +595,9 @@ function summarize(bundle) {
       growth: number(base.implied_growth),
       roe: number(base.implied_roe),
     },
-    terminalBasis: base.terminal_mode === 'nuclear_lifecycle' ? '核电投产表 · 有限期股东现金流（含融资估算）' : `${base.cash_flow_basis === 'fcff' ? 'FCFF 代理' : base.cash_flow_basis === 'fcfe' ? 'FCFE 代理' : 'DPS'} ${
-      base.terminal_mode === 'exhaustible'
-        ? '有限储量 DCF'
-        : `永续 DCF（g=${(number(base.perpetual_growth) ?? 0.025) * 100}%）`
-    }`,
-    cashFlowBasis: base.cash_flow_basis ?? null,
-    terminalMode: base.terminal_mode ?? null,
+    terminalBasis,
+    cashFlowBasis: basis,
+    terminalMode: mode,
     warnings: base.warnings ?? [],
   }
 }

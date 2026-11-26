@@ -443,6 +443,11 @@ def price_for_hurdle(projection: Projection, hurdle: float) -> float | None:
 def solve_irr(price: float, projection: Projection) -> float | None:
     if price <= 0:
         return None
+    if projection.terminal_mode == "coal_finite":
+        coal = projection.bridge.get("coal_reserves") or {}
+        tail = coal.get("coal_tail") or {}
+        if coal.get("noncoal_tail_value", 0) < 0 or (tail.get("coal_cash_per_tonne") or 0) < 0:
+            return None  # a negative later cash component can create multiple roots
     if projection.cash_flow_basis in ("fcfe", "dps"):
         # A positive distribution followed by another capital call produces
         # multiple sign changes; do not present an arbitrary bisection root.
@@ -459,7 +464,7 @@ def solve_irr(price: float, projection: Projection) -> float | None:
 
     low = (
         -0.95
-        if projection.terminal_mode in ("exhaustible", "nuclear_lifecycle")
+        if projection.terminal_mode in ("exhaustible", "coal_finite", "nuclear_lifecycle")
         else max(-0.95, projection.perpetual_growth + 1e-6)
     )
     high = 1.50
@@ -530,7 +535,7 @@ def _solve_monotone(
 
 _GROWTH_LIKE_DRIVERS: dict[str, str | None] = {
     "statement": "revenue_growth",
-    "coal": "volume_growth",
+    "coal": None,
     "oil_gas": "volume_growth",
     # The bank bridge currently does not give every asset-growth override a
     # meaningful price root; when the solve has no root the implied rate is
@@ -760,7 +765,10 @@ def _implied_metrics(
                     "已置空（未使用通用模型）。"
                 )
         implied_multiple: float | None = None
-        notes.append("隐含终值倍数：永续 DCF 无退出 PE/PB，不反解该字段。")
+        if profile in ("coal", "oil_gas", "nuclear", "nuclear_platform"):
+            notes.append("隐含终值倍数：当前有限储量或生命周期现金模型不使用退出 PE/PB，不反解该字段。")
+        else:
+            notes.append("隐含终值倍数：永续 DCF 无退出 PE/PB，不反解该字段。")
         implied_roe: float | None = None
         if profile == "insurance" and chain.industry_panel is not None:
             implied_roe = _solve_price(current, lambda value: chain.hurdle_price(
@@ -986,7 +994,7 @@ def _driver_sensitivity_rows(
             tests.extend([(label, key, -step, "-10% " + label),
                           (label, key, step, "+10% " + label)])
     terminal_key = "perpetual_growth"
-    if chain.profile not in ("nuclear", "nuclear_platform", "oil_gas") and terminal_key in chain.assumptions.base:
+    if chain.profile not in ("coal", "nuclear", "nuclear_platform", "oil_gas") and terminal_key in chain.assumptions.base:
         tests.append(("永续增长 g", terminal_key, -0.005, "-0.5pp g"))
         tests.append(("永续增长 g", terminal_key, 0.005, "+0.5pp g"))
 

@@ -88,7 +88,7 @@ def test_driver_sensitivity_matches_headline(
     assert rows[0]["price"] == headline
     assert rows[0]["delta"] == 0.0
     # Each remaining row must still be produced by the same driver chain.
-    assert len(rows) >= 3
+    assert len(rows) == 1 if kind == "coal" else len(rows) >= 3
 
 
 # -- #1 one chain: generic (legacy) case -------------------------------------
@@ -133,14 +133,15 @@ def test_generic_implied_growth_still_solves_the_generic_chain() -> None:
 
 
 def test_driver_implied_growth_is_solved_on_the_same_chain() -> None:
-    history, panel, assumptions, model = _driver_case("coal", "energy", False)
+    history, panel, assumptions, model = _driver_case("statement", "consumer", False)
+    history.current_price_fin = price_for_hurdle(model["projections"]["base"], Settings().buy_hurdle)
     result = evaluate(
         history, assumptions, Settings(), model, industry_panel=panel
     )["base"]
     implied = result.implied_growth
     assert implied is not None
     rebuilt = build_driver_model(
-        history, panel, assumptions, 7, overrides={"volume_growth": implied}
+        history, panel, assumptions, 7, overrides={"revenue_growth": implied}
     )
     assert rebuilt and rebuilt["status"] == "ok"
     replay = price_for_hurdle(rebuilt["projections"]["base"], Settings().buy_hurdle)

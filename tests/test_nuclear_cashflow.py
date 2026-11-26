@@ -52,14 +52,15 @@ def test_historical_negative_fcf_and_perpetual_growth_do_not_drive_nuclear():
 
 def test_disclosed_remaining_capex_overrides_analogue_and_ownership_applied_once():
     def change(p):
-        p["tier2"]["units"][1].update(remaining_capex_cny=80e6, capex_as_of="2025-12")
+        p["tier2"]["units"][1].update(remaining_capex_cny=80e6, capex_as_of="2025-12", cost_source="synthetic disclosure")
 
     p = base(mutate=change)
     rows = p.bridge["cash_flow_schedule"]
     assert sum(r["construction_capex"] for r in rows) == pytest.approx(80e6)
     assert rows[0]["construction_capex"] == pytest.approx(80e6 * 12 / 15)
     assert rows[2]["construction_capex"] == 0
-    assert "披露" in p.bridge["construction_inputs"][0]["basis"]
+    assert "项目输入剩余建设支出" in p.bridge["construction_inputs"][0]["basis"]
+    assert p.bridge["construction_inputs"][0]["source"] == "synthetic disclosure"
 
 
 def test_financing_bridge_funds_gaps_with_issuance_and_balances_debt():

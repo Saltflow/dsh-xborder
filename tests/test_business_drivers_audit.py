@@ -270,7 +270,7 @@ def test_nuclear_unit_months_validates_dates_and_never_exceeds_twelve():
 def test_nuclear_missing_cod_uses_explicit_same_type_estimate():
     _, missing = _nuclear_model(
         lambda selected: selected["tier2"]["units"][1].update(
-            {"commercial_date": None}
+            {"commercial_date": None, "construction_start": "2023-01"}
         )
     )
     _, dated = _nuclear_model(
@@ -406,9 +406,9 @@ def _coal_model():
 
 
 def test_cross_labels_follow_parameter_direction_for_inverse_drivers():
-    coal = _coal_model()
-    high_cost = coal["cross"]["base_price_low_cost_base_volume"]
-    low_cost = coal["cross"]["base_price_high_cost_base_volume"]
+    oil = build_driver_model(history(company("00883.HK", "energy", "oil_gas")), panel("oil_gas"), assumptions(), 7)
+    high_cost = oil["cross"]["base_price_low_cost_base_volume"]
+    low_cost = oil["cross"]["base_price_high_cost_base_volume"]
     assert "成本高" in high_cost["label"]
     assert "成本低" in low_cost["label"]
     assert high_cost["drivers"]["cost_factor"] > low_cost["drivers"]["cost_factor"]

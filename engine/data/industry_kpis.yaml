@@ -185,28 +185,29 @@ companies:
           - {period: "2020", value: 7621, source: "https://pdf.dfcfw.com/pdf/H2_AN202204271561987327_1.pdf"}
           - {period: "2021", value: 7871, source: "https://pdf.dfcfw.com/pdf/H2_AN202204271561987327_1.pdf"}
           - {period: "2022", value: 7889, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
-          - {period: "2023", value: 7852, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
-          - {period: "2024", value: 7710, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
-          - {period: "2025", value: 8038, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+          - {period: "2023", value: 7852, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html"}
+          - {period: "2024", value: 7710, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html"}
+          - {period: "2025", value: 8038, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html"}
       average_tariff:
         label: 综合上网电价（含税）
         unit: CNY/kWh
         points:
           - {period: "2021", value: 0.3969, source: "https://pdf.dfcfw.com/pdf/H2_AN202204271561987327_1.pdf"}
           - {period: "2022", value: 0.4226, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
-          - {period: "2024", value: 0.4160, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
-          - {period: "2025", value: 0.3899, source: "https://pdf.dfcfw.com/pdf/H2_AN202304261585894219_1.pdf"}
+          - {period: "2024", value: 0.4160, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html"}
+          - {period: "2025", value: 0.3899, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html"}
     notes:
       - "公司级 7 年利用小时；电价仅 4 年可追溯，2019/2020/2023 待补。"
       - "2020 年利用小时为按 2021 年报同比 +250h 反推，原表未直接列示。"
-      - "逐项目在运/在建表按年报项目表归并；同一年商运的机组合并为一组。"
+      - "漳州1/2机组按2025年报分列投产月、装机、权益和执行标杆电价；7600小时为模型假设。其他在运/在建项目仍为归并代理，未逐台核验。"
     units:
       - {id: QS, plant: 秦山/方家山, capacity_mw: 5000, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
       - {id: TW, plant: 田湾, capacity_mw: 6000, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
       - {id: FQ, plant: 福清, capacity_mw: 6300, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
       - {id: SM, plant: 三门, capacity_mw: 2500, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
       - {id: HN, plant: 海南, capacity_mw: 1300, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
-      - {id: ZZ, reactor_type: HPR1000, plant: 漳州, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2025-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
+      - {id: ZZ1, reactor_type: HPR1000, plant: 漳州, unit: 1号机组, capacity_mw: 1212, ownership_pct: 51, status: operating, commercial_date: "2025-01", tariff_cny_kwh: 0.3932, tariff_basis: disclosed_benchmark, utilization_hours: 7600, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html p39；7600小时为模型研究假设，非机组披露"}
+      - {id: ZZ2, reactor_type: HPR1000, plant: 漳州, unit: 2号机组, capacity_mw: 1212, ownership_pct: 51, status: operating, commercial_date: "2026-01", tariff_cny_kwh: 0.3932, tariff_basis: disclosed_benchmark, utilization_hours: 7600, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html p39；7600小时为模型研究假设，非机组披露"}
       - {id: TW78, reactor_type: VVER1200, plant: 田湾7/8, capacity_mw: 2530, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
       - {id: HN34, reactor_type: HPR1000, plant: 海南3/4, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
       - {id: SM34, reactor_type: CAP1000, plant: 三门3/4, capacity_mw: 2500, ownership_pct: 100, status: construction, commercial_date: "2027-06", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
@@ -292,6 +293,21 @@ companies:
         unit: CNY/kWh
         value: 0.3673
         source: "http://money.finance.sina.com.cn/corp/view/vCB_AllBulletinDetail.php?stockid=000958&id=11606560"
+      hy34_feasibility_equity_irr:
+        label: 海阳3/4合并项目2013可研资本金IRR目标（反算电价，非实际回报）
+        unit: "%"
+        value: 0.09
+        source: "2025-11-13问询回复引2013可研；以9%为目标反推电价，并非当前IRR或上市公司收益：https://static.cninfo.com.cn/finalpage/2025-11-14/1224804803.PDF"
+      hy34_feasibility_tariff:
+        label: 海阳3/4可研反算含税电价（9%资本金目标）
+        unit: CNY/kWh
+        value: 0.406
+        source: "2025-11-13问询回复引2013可研；非实际或获批电价：https://static.cninfo.com.cn/finalpage/2025-11-14/1224804803.PDF"
+      hy34_feasibility_hours:
+        label: 海阳3/4合并项目可研利用小时假设
+        unit: hours
+        value: 7000
+        source: "2025-11-13问询回复引2013可研；非实际小时：https://static.cninfo.com.cn/finalpage/2025-11-14/1224804803.PDF"
     projects:
       - id: HY-1
         project: 山东海阳

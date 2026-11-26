@@ -13,8 +13,10 @@ from math import isfinite
 from . import models
 from .cashflow import cash_flow_value, terminal_value_at_horizon, valuation_years
 from .config import Settings
-from .drivers import build_driver_model, dcf_path
+from .drivers import build_driver_model, dcf_path, nuclear_timing_conflict
+from .investor_tax import dividend_tax_quote, investor_dividend_valuation
 from .model_specs import SCENARIOS, SPECS, catalog, version
+from .roic import enterprise_dcf, historical_roic
 from .valuation import evaluate, sensitivity
 
 
@@ -88,14 +90,16 @@ def restore(snapshot):
 
 def selected_panel(bundle, model):
     panel = deepcopy(bundle.industry)
+    panel["research_profile"] = panel.get("profile")
     panel["profile"] = model
     return panel
 
 
-def default_model(bundle, model, years):
+def default_model(bundle, model, years, projects=None):
     if model not in SPECS:
         raise ValueError("未知模型：" + str(model))
-    result = build_driver_model(bundle.target, selected_panel(bundle, model), bundle.assumptions, years)
+    result = build_driver_model(bundle.target, selected_panel(bundle, model), bundle.assumptions, years,
+                                project_overrides=projects)
     if not result or result.get("status") != "ok":
         raise ValueError((result or {}).get("reason") or ("模型缺少输入：" + SPECS[model]["required"]))
     return result
@@ -156,6 +160,137 @@ def trace(projection, hurdles, fx):
         equation="今日财报币价值=逐年每股现金现值之和+期后价值现值+净现金调整；报价币价值=财报币价值/汇率")
 
 
+def investor_tax_summary(bundle, request, rates):
+    """Keep investor tax separate from company valuation and the gross charts."""
+    context = (request or {}).get("investor_tax")
+    if context is None:
+        return {"available": False, "reason": "未选择投资者及持股渠道；当前结果为税前。"}
+    if not isinstance(context, dict):
+        raise ValueError("投资者税务假设必须是对象")
+    if bundle.target.company.market != "HK":
+        raise ValueError("港股通税务情景仅适用于香港上市证券")
+    required = {"channel", "security_type", "as_of", "assume_forecast_dividends"}
+    if not required <= set(context) or set(context) - (required | {"allow_unverified_policy"}):
+        raise ValueError("请完整选择港股通渠道、证券类型、政策日期及预测股息假设")
+    assumed = context["assume_forecast_dividends"]
+    continuation = context.get("allow_unverified_policy", False)
+    if not isinstance(assumed, bool) or not isinstance(continuation, bool):
+        raise ValueError("预测股息和政策延续假设必须为布尔值")
+    policy = dict(channel=context["channel"], investor="mainland_individual",
+                  security_type=context["security_type"], as_of=context["as_of"],
+                  allow_unverified_policy=continuation)
+    latest = bundle.target.latest
+    manual = (request or {}).get("dividend_input")
+    if manual is not None:
+        fields = {"gross_dividend", "currency", "period", "source", "dividend_basis"}
+        if not isinstance(manual, dict) or set(manual) != fields:
+            raise ValueError("公告股息输入必须包含数值、币种、期间、来源及派息状态")
+        if manual["currency"] != bundle.target.company.financial_currency:
+            raise ValueError("公告股息必须先换算为财报币，不能使用不明汇率")
+        if any(not isinstance(manual[k], str) or not manual[k].strip() for k in ("period", "source")):
+            raise ValueError("公告股息必须填写期间和来源")
+        if manual["dividend_basis"] not in ("paid_dividend", "declared_dividend"):
+            raise ValueError("公告股息须明确为已派发或已宣派")
+        source, amount, period, basis = manual["source"], manual["gross_dividend"], manual["period"], manual["dividend_basis"]
+    else:
+        source, amount, period, basis = (latest.sources or {}).get("dps"), latest.dps, latest.year, "historical_dividend_proxy"
+    historical = {"available": False, "reason": "缺少有来源的公告股息或历史每股股息代理"}
+    if amount is not None and isinstance(source, str) and source.strip():
+        try:
+            quote = dividend_tax_quote(amount, dividend_basis=basis, **policy)
+            historical = {"available": True, "year": period, "source": source, **quote}
+            fx = bundle.target.fx_current
+            if fx is not None and fx > 0:
+                historical["gross_dividend_quote"] = quote["gross_dividend"] / fx
+                historical["after_domestic_withholding_quote"] = quote["after_domestic_withholding"] / fx
+        except ValueError as error:
+            historical = {"available": False, "reason": str(error)}
+    results = {}
+    for name, valuation in bundle.valuations.items():
+        try:
+            result = investor_dividend_valuation(
+                valuation.projection, hurdles=rates,
+                current_price_fin=bundle.target.current_price_fin,
+                tax_context=policy, assume_forecast_dividends=assumed)
+        except ValueError as error:
+            result = {"available": False, "reason": str(error)}
+        if result.get("available"):
+            fx = bundle.target.fx_current
+            if fx is None or fx <= 0:
+                raise ValueError("缺少有效汇率，无法计算报价币税后结果")
+            for key in ("gross_prices", "after_domestic_prices", "net_prices"):
+                result[key + "_quote"] = {rate: value / fx if value is not None else None
+                                          for rate, value in result[key].items()}
+        results[name] = result
+    reason = next((r.get("reason") for r in results.values() if r.get("reason")),
+                  "仅对明确采用预测派息的 DPS 模型计算；FCFF/FCFE 不是派息。")
+    if "after last verification" in reason:
+        reason = "税收政策已超过核验日期；请重新核验，或明确选择假设旧规则延续。"
+    return {"available": any(r.get("available") for r in results.values()),
+            "historical": historical, "scenarios": results, "reason": reason}
+
+
+def roic_comparison(bundle, request, rates):
+    """Sourced operating-capital comparison; it never replaces the FCFE headline."""
+    inputs = (request or {}).get("roic_inputs")
+    if inputs is None:
+        return {"available": False, "reason": "尚未提供同币种同期间的经营资本与税后经营利润。"}
+    if not isinstance(inputs, dict) or set(inputs) - {"currency", "historical", "historical_sources", "valuation"}:
+        raise ValueError("ROIC 输入格式不正确")
+    if inputs.get("currency") != bundle.target.company.financial_currency:
+        raise ValueError("ROIC 输入币种必须与财报币一致")
+    if (request or {}).get("model_id") != "statement":
+        raise ValueError("ROIC 对照仅适用于财务代理模型，不用于金融或资源专用模型")
+    historical = inputs.get("historical")
+    comparison = {"available": False, "basis": "独立 ROIC/FCFF 对照，不替换原股东现金估值"}
+    if historical is not None:
+        keys = {"revenue", "operating_profit", "operating_tax", "opening_invested_capital", "closing_invested_capital"}
+        sources = inputs.get("historical_sources")
+        if not isinstance(historical, dict) or set(historical) != keys:
+            raise ValueError("历史 ROIC 必须提供收入、经营利润、经营税及期初期末经营投入资本")
+        if not isinstance(sources, dict) or any(not isinstance(sources.get(k), str) or not sources[k].strip() for k in keys):
+            raise ValueError("历史 ROIC 每项数据均须提供来源或明确研究假设")
+        comparison["historical"] = historical_roic(**historical)
+        comparison["historical_sources"] = sources
+        comparison["available"] = comparison["historical"]["status"] == "ok"
+    valuation = inputs.get("valuation")
+    if valuation is not None:
+        keys = {"revenue", "nopat", "invested_capital", "revenue_growth", "nopat_growth",
+                "incremental_roic", "terminal_growth", "terminal_roic", "net_debt", "shares", "input_sources", "working_capital_change", "scenario_source"}
+        if not isinstance(valuation, dict) or set(valuation) - keys:
+            raise ValueError("ROIC 估值输入格式不正确")
+        if not isinstance(valuation.get("scenario_source"), str) or not valuation["scenario_source"].strip():
+            raise ValueError("ROIC 增长、回报与终值路径须注明选择者及依据")
+        assumptions = {k: v for k, v in valuation.items() if k != "scenario_source"}
+        comparison["scenario_source"] = valuation["scenario_source"]
+        if bundle.target.fx_current is None or bundle.target.fx_current <= 0:
+            raise ValueError("ROIC 报价币估值缺少有效汇率")
+        results = {}
+        for rate in rates:
+            result = enterprise_dcf(**assumptions, discount_rate=rate)
+            if result.get("status") == "ok":
+                result["equity_value_per_share_quote"] = result["equity_value_per_share"] / bundle.target.fx_current
+                comparison["available"] = True
+            results[str(rate)] = result
+        comparison["valuation"] = results
+    return comparison
+
+
+def coal_input_template(bundle, years):
+    """Skeleton contains dates and labels, never fabricated production or cash."""
+    start = bundle.target.latest.year + 1
+    template = {
+        "reserves_as_of": bundle.target.latest.period_end.isoformat(),
+        "reserves_tonnes": None, "base_production_tonnes": None,
+        "annual_plan": [{"year": start + i, "production_tonnes": None,
+                         "coal_cash_per_tonne": None, "noncoal_cash": None} for i in range(years)],
+        "coal_tail": {"annual_production_tonnes": None, "coal_cash_per_tonne": None},
+        "noncoal_tail_value": None, "basis": "", "currency": bundle.target.company.financial_currency,
+        "sources": {key: "" for key in ("reserves", "base_production", "coal_cash", "noncoal_cash", "coal_tail", "noncoal_tail")},
+    }
+    return {s: {"coal_reserve_inputs": deepcopy(template)} for s in SCENARIOS}
+
+
 def prepare(bundle, snapshot=None, request=None):
     snapshot = snapshot or make_snapshot(bundle)
     original = restore(snapshot)
@@ -163,9 +298,10 @@ def prepare(bundle, snapshot=None, request=None):
     if model not in SPECS:
         return {}
     years = snapshot["data"]["forecast_years"]
+    requested_projects = (request or {}).get("project_inputs") or {}
     missing = None
     try:
-        defaults = default_model(original, model, years)
+        defaults = default_model(original, model, years, requested_projects)
     except ValueError as error:
         missing = str(error)
         defaults = {"scenarios": {s: {"drivers": {}, "calibration": {"missing": missing}} for s in SCENARIOS}}
@@ -175,17 +311,28 @@ def prepare(bundle, snapshot=None, request=None):
     spec["parameters"] = [p for p in spec["parameters"] if p["key"] in active]
     if "payout" in active and not any(p["key"] == "payout" for p in spec["parameters"]):
         spec["parameters"].append(dict(key="payout", label="派息率", unit="%", path=False))
-        spec["formulas"] = spec["formulas"][:2] + ["本快照缺少债务：每股分红=max(利润,0)×派息率÷股本；只折现分红，不作净现金调整", "油气沿剩余储量有限期延续；煤炭按末年每股分红进入永续终值"]
+        spec["formulas"] = spec["formulas"][:2] + ["本快照缺少债务：每股分红=max(利润,0)×派息率÷股本；只折现分红，不作净现金调整", "油气沿剩余储量有限期延续，不按煤炭永续处理"]
     parameters = {s: deepcopy((bundle.driver_model.get("scenarios", {}).get(s) or {}).get("drivers", {})) for s in SCENARIOS}
     rates = list(next(iter(bundle.valuations.values())).hurdle_prices) if bundle.valuations else [.05, .07, .09]
+    display_rates = (request or {}).get("hurdles") or rates
     project_inputs = {}
     if model in ("nuclear", "nuclear_platform"):
         tier = original.industry.get("tier2", {})
         project_inputs = {s: dict(units=deepcopy(tier.get("units") or tier.get("projects") or []),
                                  transaction=deepcopy(tier.get("transaction") or {})) for s in SCENARIOS}
-        project_inputs.update((request or {}).get("project_inputs") or {})
-    recipe = dict(snapshot=snapshot, model_id=model, model_version=version(), parameters=parameters, hurdles=rates, project_inputs=project_inputs)
+        project_inputs.update(requested_projects)
+    elif model == "coal":
+        existing = original.industry.get("tier2", {}).get("coal_reserve_inputs")
+        if existing:
+            project_inputs = {s: {"coal_reserve_inputs": deepcopy(existing)} for s in SCENARIOS}
+        project_inputs.update(requested_projects)
+    tax_context = deepcopy((request or {}).get("investor_tax"))
+    roic_inputs = deepcopy((request or {}).get("roic_inputs"))
+    recipe = dict(snapshot=snapshot, model_id=model, model_version=version(), parameters=parameters, hurdles=display_rates, project_inputs=project_inputs, investor_tax=tax_context, roic_inputs=roic_inputs)
     return dict(recipe=recipe, result_id=digest(recipe), catalog=catalog(), model=spec, missing=missing,
+        investor_tax=investor_tax_summary(bundle, request, rates),
+        roic_comparison=roic_comparison(bundle, request, rates),
+        coal_template=coal_input_template(original, years) if model == "coal" else None,
         defaults={s: defaults["scenarios"][s]["drivers"] for s in SCENARIOS},
         origins={s: defaults["scenarios"][s]["calibration"] for s in SCENARIOS},
         history=defaults.get("history", {}),
@@ -195,16 +342,100 @@ def prepare(bundle, snapshot=None, request=None):
             "DCF图仅展示预测窗口，末点包含后续现金价值，不是寿命末终值。"])
 
 
+def independent_project_returns(bundle, request):
+    """Replay sourced project IRRs without using or modifying company valuation."""
+    from .nuclear import project_return
+
+    profiles = {"nuclear", "nuclear_platform"}
+    if request.get("model_id") not in profiles and bundle.industry.get("profile") not in profiles:
+        raise ValueError("项目收益率仅适用于明确选择核电模型或核电行业的快照")
+    tier = bundle.industry.get("tier2") or {}
+    if not isinstance(tier, dict):
+        raise ValueError("核电行业项目资料必须是对象")
+    original = tier.get("units") or tier.get("projects") or []
+    if not isinstance(original, list):
+        raise ValueError("核电项目清单必须是数组")
+
+    def unique_ids(units, allowed=None):
+        ids = set()
+        for unit in units:
+            if not isinstance(unit, dict):
+                raise ValueError("项目条目必须是对象")
+            key = unit.get("id")
+            if not isinstance(key, str) or not key.strip() or key != key.strip():
+                raise ValueError("项目 id 必须是非空字符串")
+            if key in ids:
+                raise ValueError("项目 id 不得重复")
+            if allowed is not None and key not in allowed:
+                raise ValueError("项目 id 不在原始研究快照中：" + key)
+            ids.add(key)
+        return ids
+
+    known_ids = unique_ids(original)
+    supplied = request.get("project_inputs")
+    if supplied is None:
+        supplied = {}
+    if not isinstance(supplied, dict) or set(supplied) - set(SCENARIOS):
+        raise ValueError("项目现金流需要有效的场景对象")
+    result = {}
+    for scenario in SCENARIOS:
+        item = supplied.get(scenario)
+        if item is None:
+            units = original
+        else:
+            if not isinstance(item, dict) or not isinstance(item.get("units"), list):
+                raise ValueError(f"{scenario} 场景项目须包含机组数组")
+            units = item["units"]
+        unique_ids(units, known_ids)
+        result[scenario] = [{"id": unit["id"], **project_return(unit)} for unit in units]
+    return {"project_returns": result,
+            "note": "项目收益率仅由输入的完整项目现金流估算，不代表实际收益或公司股价隐含回报。"}
+
+
 def calculate(request):
     if request.get("model_version") != version():
         raise ValueError("模型版本已变化，请重新研究；旧公式结果不能混入新图")
     bundle = restore(request["snapshot"])
+    if request.get("dividend_input") is not None and request.get("action") != "tax_reference":
+        raise ValueError("公告股息只用于独立扣税参考，不能替换预测现金流")
+    if request.get("action") == "tax_reference":
+        if request.get("investor_tax") is None:
+            raise ValueError("请先选择港股通渠道和证券类型")
+        return {"tax_reference": investor_tax_summary(bundle, request, [])}
+    if request.get("action") == "project_returns":
+        return independent_project_returns(bundle, request)
     model = request["model_id"]
     years = request["snapshot"]["data"]["forecast_years"]
-    defaults = default_model(bundle, model, years)
+    projects = request.get("project_inputs") or {}
+    if not isinstance(projects, dict):
+        raise ValueError("项目或分部输入必须是对象")
     if request.get("action") == "defaults":
-        bundle.driver_model = defaults
+        if model == "coal":
+            projects = {s: item for s, item in projects.items() if s in SCENARIOS and isinstance(item, dict) and set(item) == {"coal_reserve_inputs"}}
+        elif model in ("nuclear", "nuclear_platform"):
+            projects = {s: item for s, item in projects.items() if s in SCENARIOS and isinstance(item, dict) and set(item) == {"units", "transaction"}}
+        else:
+            projects = {}
+        request = {**request, "project_inputs": projects,
+                   "roic_inputs": request.get("roic_inputs") if model == "statement" else None}
+        try:
+            bundle.driver_model = default_model(bundle, model, years, projects)
+        except ValueError as error:
+            bundle.driver_model = {"profile": model, "status": "unavailable",
+                                   "reason": str(error), "scenarios": {}}
         return prepare(bundle, request["snapshot"], request)
+    timing_conflict = nuclear_timing_conflict(bundle.target, selected_panel(bundle, model), projects)
+    if timing_conflict:
+        note = f"行业模型不可用：{timing_conflict}；已停止估值，未用通用模型替代"
+        bundle.driver_model = {"profile": model, "status": "unavailable", "reason": timing_conflict, "scenarios": {}}
+        bundle.valuations = {}
+        bundle.valuation_basis = "unavailable"
+        bundle.data_notes = [n for n in bundle.data_notes if not n.startswith("行业模型不可用：")] + [note]
+        bundle.model_failure = [n for n in bundle.model_failure if not n.startswith("行业模型不可用：")] + [note]
+        bundle.sensitivity, bundle.heatmap, bundle.cross_check = [], {}, {}
+        bundle.workbench = prepare(bundle, request["snapshot"], request)
+        return bundle
+    defaults = default_model(bundle, model, years, projects)
     overrides = validated_parameters(model, request["parameters"], defaults, years)
     rates = request["hurdles"]
     if not isinstance(rates, list) or not rates or len(set(rates)) != len(rates) or any(
@@ -213,11 +444,16 @@ def calculate(request):
     # Keep existing 5/7/9 headline anchors; the custom grid adds independent rates.
     settings = Settings(offline=True, forecast_years=years, hurdle_grid=tuple(sorted(set([.05, .07, .09, *rates]))))
     panel = selected_panel(bundle, model)
-    projects = request.get("project_inputs") or {}
-    if projects and model not in ("nuclear", "nuclear_platform"):
-        raise ValueError("当前模型不接受核电项目时间表")
+    if projects and model not in ("nuclear", "nuclear_platform", "coal"):
+        raise ValueError("当前模型不接受项目或煤炭分部输入")
     for name, item in projects.items():
-        if name not in SCENARIOS or set(item) != {"units", "transaction"}:
+        if name not in SCENARIOS or not isinstance(item, dict):
+            raise ValueError("项目或煤炭分部输入需要有效的情景")
+        if model == "coal":
+            if set(item) != {"coal_reserve_inputs"} or not isinstance(item["coal_reserve_inputs"], dict):
+                raise ValueError("煤炭情景必须提供煤炭分部资料对象")
+            continue
+        if set(item) != {"units", "transaction"}:
             raise ValueError("项目时间表需要units和transaction")
         if not isinstance(item["units"], list) or not isinstance(item["transaction"], dict):
             raise ValueError("项目或交易表格式无效")

@@ -2024,6 +2024,19 @@ window.__ModuleLoader__.load({
         { className: 'xb-params' },
         h('summary', null, t('paramsTitle')),
         h(GrowthQuality, { summary, t }),
+        summary.ttmProvenance ? h(
+          'div', { className: 'xb-rationale', 'aria-label': 'TTM来源与时点' },
+          h('strong', null, 'TTM 来源与时点'),
+          ...[
+            ['计算方法', summary.ttmProvenance.basis],
+            ['报告期截止日', summary.ttmProvenance.periodEnd],
+            ['披露日期', summary.ttmProvenance.noticeDate],
+            ['更新日期', summary.ttmProvenance.updateDate],
+            ['来源成分', summary.ttmProvenance.components],
+          ].map(([label, value]) => h('p', { key: label }, `${label}：${value ?? '未提供'}`)),
+          summary.ttmProvenance.pointInTimeWarning
+            ? h('p', { className: 'xb-warning' }, summary.ttmProvenance.pointInTimeWarning) : null,
+        ) : null,
         h(Assumptions, { summary, t }),
         summary.terminalBasis
           ? h('p', { className: 'xb-param-line' }, `${t('paramsTerminal')}: ${summary.terminalBasis}`)
@@ -2166,6 +2179,7 @@ window.__ModuleLoader__.load({
       const valueText = (value, unit) => {
         if (value == null) return '—'
         if (unit === '%') return pct(value)
+        if (unit === 'CNY/kWh') return `${Number(value).toFixed(4)} ${unit}`
         return `${Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 })} ${unit || ''}`.trim()
       }
       const tier1 = panel.tier1 || {}
@@ -2249,6 +2263,7 @@ window.__ModuleLoader__.load({
                     h('tr', { key: item.key },
                       h('td', null, item.label),
                       h('td', null, valueText(item.value, item.unit)),
+                      h('td', null, item.source ? `来源：${item.source}` : '来源未提供'),
                     ),
                   ),
                 ),
@@ -2317,7 +2332,7 @@ window.__ModuleLoader__.load({
                       h('td', null, project.capacity_mw == null ? '—' : `${project.capacity_mw} MW`),
                       h('td', null, project.status ? t(project.status) : '—'),
                       h('td', null, project.commercial_date || '—'),
-                      h('td', null, project.tariff_cny_kwh == null ? '—' : `${Number(project.tariff_cny_kwh).toFixed(4)} (${project.tariff_basis || '—'})`),
+                      h('td', null, project.tariff_cny_kwh == null ? '—' : `${Number(project.tariff_cny_kwh).toFixed(4)} (${project.tariff_basis === 'disclosed_benchmark' ? '披露执行标杆' : (project.tariff_basis || '—')})`),
                       h('td', null, pct(
                         project.load_factor != null
                           ? project.load_factor
@@ -3002,14 +3017,23 @@ window.__ModuleLoader__.load({
               h('td', null, r.year), ...['revenue_growth', 'net_margin'].map((k) => h('td', { key: k }, metricValue(k, r[k]))),
               ...['net_income', 'reinvestment', 'cash_before_funding', 'cash_used', 'equity_raised', 'new_shares', 'closing_shares', 'fcfe', 'dividends', 'opening_equity', 'closing_equity'].map((k) => h('td', { key: k }, r[k] == null ? '—' : (r[k] / 1e6).toFixed(1)))))))),
         ) : null,
+        bridges.base?.coal_reserves ? h('details', { className: 'xb-industry-note' },
+          h('summary', null, '煤炭有限储量与非煤现金推导（基准情景）'),
+          h('p', null, `基准日 ${bridges.base.coal_reserves.reserves_as_of} · 可采储量 ${bridges.base.coal_reserves.reserves_tonnes} 吨 · 基期产量 ${bridges.base.coal_reserves.base_production_tonnes} 吨 · 现金口径 ${bridges.base.coal_reserves.basis} · ${bridges.base.coal_reserves.currency}`),
+          h('p', null, '煤炭现金按实际产量线性缩放；非煤尾值是预测期末的一次性约定价值，不是自动永续。'),
+          h('pre', null, JSON.stringify({ rows: bridges.base.coal_reserves.rows, coal_tail: bridges.base.coal_reserves.coal_tail,
+            noncoal_tail_value: bridges.base.coal_reserves.noncoal_tail_value, sources: bridges.base.coal_reserves.sources }, null, 2))) : null,
         bridges.base?.cash_flow_schedule?.length ? h('details' , { className: 'xb-industry-note' },
           h('summary', null, '核电逐年现金流与融资桥（百万 CNY/股；缺口增发摊薄）'),
           h('p', null, bridges.base.cashflow_policy?.basis),
           h('p', null, bridges.base.cashflow_policy?.maintenance_basis),
           h('p', null, `归母现金比例代理：${(bridges.base.cashflow_policy.parent_cash_fraction * 100).toFixed(1)}%`),
           h('p', null, bridges.base.cashflow_policy?.source),
+          h('p', null, '项目独立 IRR 与公司当前股价隐含收益率不是同一口径；估算不是已披露事实。'),
+          ...(bridges.base.project_returns || []).map((u, i) => h('p', { key: `project-irr-${i}` },
+            `${u.id || '项目'} · 项目IRR ${u.status === 'ok' ? pct(u.irr) + ' · ' + u.basis + ' · ' + u.source : '不可用：' + (u.reason || '缺少独立现金流')}`)),
           ...(bridges.base.construction_inputs || []).map((u) => h('p', { key: u.id },
-            `${u.id} · ${u.type} · 投产 ${u.commercial_date} · ${u.basis} · 剩余合并支出 ${(u.remaining_capex_cny / 1e6).toFixed(1)} · ${u.source}`)),
+            `${u.id} · ${u.type} · 投产 ${u.commercial_date}（${u.commercial_date_basis || '—'}） · 开工 ${u.construction_start || '—'}（${u.construction_start_basis || '—'}） · ${u.basis} · 剩余合并支出 ${(u.remaining_capex_cny / 1e6).toFixed(1)} · 期前投入推算 ${u.estimated_pre_forecast_capex_cny == null ? '—' : (u.estimated_pre_forecast_capex_cny / 1e6).toFixed(1)}（非实际已付） · ${u.source} · 项目IRR ${u.project_return?.status === 'ok' ? pct(u.project_return.irr) : '不可用：' + (u.project_return?.reason || '无独立项目现金流')}`)),
           h('div', { style: { overflowX: 'auto' } }, h('table', { className: 'xb-table xb-table-compact' },
             h('thead', null, h('tr', null, ...['年', '经营现金', '投资现金收益', '维护投资', '建设支出', '借款', '利息', '还本', '期初现金', '配套融资', '缺口增发', '新增百万股', '期末百万股', '剩余储备', '归母现金', '期末债务'].map((x) => h('th', { key: x }, x)))),
             h('tbody', null, ...bridges.base.cash_flow_schedule.map((r) => h('tr', { key: r.year },
@@ -3059,6 +3083,13 @@ window.__ModuleLoader__.load({
       const [rates, setRates] = useState('5, 7, 9')
       const [pending, setPending] = useState(null)
       const [projects, setProjects] = useState(workspace.recipe.project_inputs || {})
+      const [coalDraft, setCoalDraft] = useState(JSON.stringify(workspace.recipe.project_inputs || {}, null, 2))
+      const [projectReturnDrafts, setProjectReturnDrafts] = useState({})
+      const [projectReturnReference, setProjectReturnReference] = useState(null)
+      const [investorTax, setInvestorTax] = useState(workspace.recipe.investor_tax || null)
+      const [taxReference, setTaxReference] = useState(null)
+      const [dividendInput, setDividendInput] = useState({ amount: '', period: '', source: '', basis: 'paid_dividend' })
+      const [roicDraft, setRoicDraft] = useState(workspace.recipe.roic_inputs ? JSON.stringify(workspace.recipe.roic_inputs, null, 2) : '')
       const [message, setMessage] = useState('')
       const [working, setWorking] = useState(false)
       const request = useRef(null)
@@ -3070,6 +3101,13 @@ window.__ModuleLoader__.load({
       const load = (next, parameters = next.recipe.parameters) => {
         setEditor(next)
         setProjects(next.recipe.project_inputs || {})
+        setCoalDraft(JSON.stringify(next.recipe.project_inputs || {}, null, 2))
+        setProjectReturnDrafts({})
+        setProjectReturnReference(null)
+        setInvestorTax(next.recipe.investor_tax || null)
+        setTaxReference(null)
+        setDividendInput({ amount: '', period: '', source: '', basis: 'paid_dividend' })
+        setRoicDraft(next.recipe.roic_inputs ? JSON.stringify(next.recipe.roic_inputs, null, 2) : '')
         setInputs(Object.fromEntries(scenarios.map(sc => [sc, Object.fromEntries(
           next.model.parameters.map(p => [p.key, (Array.isArray(parameters[sc][p.key]) ? parameters[sc][p.key] : [parameters[sc][p.key]]).map(v => editNumber(toDisplay(v, parameterView(p, next.recipe.model_id, summary)))).join(', ')]))])))
         setRates(next.recipe.hurdles.map(r => editNumber(r * 100)).join(', '))
@@ -3078,7 +3116,18 @@ window.__ModuleLoader__.load({
       useEffect(() => { load(workspace); setPending(null); onDirty(false) }, [workspace.result_id])
       useEffect(() => () => { sequence.current++; request.current?.abort() }, [])
       const changed = () => {
-        sequence.current++; request.current?.abort(); setWorking(false); onDirty(true)
+        sequence.current++; request.current?.abort(); setWorking(false); setTaxReference(null); setProjectReturnReference(null); onDirty(true)
+      }
+      const projectInputsWithReturns = () => {
+        const projectInputs = JSON.parse(JSON.stringify(projects))
+        for (const [key, value] of Object.entries(projectReturnDrafts)) {
+          const [scenario, index] = key.split(':')
+          const unit = projectInputs[scenario]?.units?.[Number(index)]
+          if (!unit) throw new Error('项目收益率输入对应的机组不存在')
+          if (!value.trim()) delete unit.project_cashflows
+          else { try { unit.project_cashflows = JSON.parse(value) } catch { throw new Error(`${names[scenario] || scenario} ${unit.id || '项目'} 现金流 JSON 格式不正确`) } }
+        }
+        return projectInputs
       }
       const recipe = () => {
         const parameters = Object.fromEntries(scenarios.map(sc => [sc, Object.fromEntries(
@@ -3094,7 +3143,18 @@ window.__ModuleLoader__.load({
           }))]))
         const parts = rates.split(/[,，]/).map(x => x.trim())
         if (parts.some(x => !x || !Number.isFinite(Number(x)))) throw new Error('请填写有效折现率')
-        return { ...editor.recipe, project_inputs: projects, parameters, hurdles: parts.map(x => Number(x) / 100) }
+        let roicInputs = null
+        if (roicDraft.trim() && editor.recipe.model_id === 'statement') {
+          try { roicInputs = JSON.parse(roicDraft) } catch { throw new Error('ROIC 数据 JSON 格式不正确') }
+        }
+        let projectInputs = JSON.parse(JSON.stringify(projects))
+        if (editor.recipe.model_id === 'coal') {
+          try { projectInputs = JSON.parse(coalDraft) } catch { throw new Error('煤炭分部输入 JSON 格式不正确') }
+        } else if (['nuclear', 'nuclear_platform'].includes(editor.recipe.model_id)) {
+          projectInputs = projectInputsWithReturns()
+        }
+        return { ...editor.recipe, project_inputs: projectInputs, parameters, investor_tax: investorTax,
+          roic_inputs: roicInputs, hurdles: parts.map(x => Number(x) / 100) }
       }
       const send = async payload => {
         request.current?.abort()
@@ -3113,6 +3173,14 @@ window.__ModuleLoader__.load({
           if (payload.action === 'defaults') {
             setPending(body.workbench)
             setMessage('默认假设已生成。点击“采用这组默认值”才会替换编辑区；现有结果不变。')
+          } else if (payload.action === 'tax_reference') {
+            setTaxReference(body.workbench?.tax_reference || null)
+            setMessage('历史股息扣税参考已计算；主估值和图表没有改变。')
+          } else if (payload.action === 'project_returns') {
+            const reference = body.workbench?.project_returns
+            if (!reference || typeof reference !== 'object' || Array.isArray(reference)) throw new Error('项目收益返回格式不正确')
+            setProjectReturnReference({ results: reference, note: body.workbench?.note })
+            setMessage('项目收益率检查完成；可用性见项目列表，公司估值和图表没有改变。')
           } else {
             onResult(body); onDirty(false); setMessage('全部价格、图表与报告已更新到本次计算。')
           }
@@ -3121,7 +3189,27 @@ window.__ModuleLoader__.load({
         } finally { if (id === sequence.current) setWorking(false) }
       }
       const calculate = () => { try { void send(recipe()) } catch (e) { setMessage(e.message) } }
-      const defaults = model => void send({ ...editor.recipe, model_id: model, action: 'defaults' })
+      const calculateProjectReturns = () => {
+        setProjectReturnReference(null)
+        try { void send({ ...editor.recipe, project_inputs: projectInputsWithReturns(), action: 'project_returns' }) }
+        catch (error) { setMessage(error.message) }
+      }
+      const calculateTaxReference = () => {
+        const { amount, period, source, basis } = dividendInput
+        const anyInput = !!(amount.trim() || period.trim() || source.trim())
+        if (anyInput && (!amount.trim() || !Number.isFinite(Number(amount)) || !period.trim() || !source.trim())) {
+          setMessage('公告股息须填写有效每股金额、期间和来源；全部留空则使用财报代理。'); return
+        }
+        const dividend_input = anyInput ? { gross_dividend: Number(amount), currency: summary.currency,
+          period: period.trim(), source: source.trim(), dividend_basis: basis } : null
+        void send({ ...editor.recipe, investor_tax: investorTax, dividend_input, action: 'tax_reference' })
+      }
+      const defaults = model => {
+        const sameModel = model === editor.recipe.model_id
+        void send({ ...editor.recipe, model_id: model, action: 'defaults',
+          project_inputs: sameModel ? editor.recipe.project_inputs : {},
+          roic_inputs: sameModel && model === 'statement' ? editor.recipe.roic_inputs : null })
+      }
       const download = () => {
         try {
           const blob = new Blob([JSON.stringify(recipe(), null, 2)], { type: 'application/json' })
@@ -3134,6 +3222,7 @@ window.__ModuleLoader__.load({
           const file = event.target.files?.[0]; if (!file) return
           const imported = JSON.parse(await file.text())
           if (imported.model_version !== editor.recipe.model_version) throw new Error('模型版本不一致，请重新研究')
+          if (imported.action === 'project_returns') throw new Error('独立项目收益预览不能导入为当前估值；请在当前快照输入项目资料')
           // Server validation before adoption; importing computes the exported experiment.
           changed(); await send(imported)
         } catch (e) { setMessage(`导入失败：${e.message}`) }
@@ -3143,16 +3232,22 @@ window.__ModuleLoader__.load({
         setProjects(old => {
           const next = JSON.parse(JSON.stringify(old))
           const target = unitIndex === null ? next[scenario].transaction : next[scenario].units[unitIndex]
-          const isDate = key.includes('date') || key === 'construction_start' || key === 'capex_as_of'
+          const isText = key.includes('date') || key === 'construction_start' || key === 'capex_as_of' || key.endsWith('_source')
+          if (unitIndex !== null) {
+            target.manual_override_fields = [...new Set([...(target.manual_override_fields || []), key])]
+            if (key === 'remaining_capex_cny' || key === 'static_cost_cny') delete target.cost_source
+          }
           if (text === '') delete target[key]
-          else target[key] = isDate ? text : (Number.isFinite(Number(text)) ? Number(text) : text)
+          else target[key] = isText ? text : (Number.isFinite(Number(text)) ? Number(text) : text)
           return next
         })
       }
       const projectFields = [
         ['commercial_date', '投产日期'], ['construction_start', '开工日期'],
-        ['remaining_capex_cny', '剩余建设支出 CNY'], ['capex_as_of', '支出基准月'],
-        ['tariff_cny_kwh', '电价 CNY/kWh'], ['utilization_hours', '利用小时'],
+        ['remaining_capex_cny', '剩余建设支出 CNY'], ['static_cost_cny', '静态投资 CNY'],
+        ['capex_as_of', '支出基准月'], ['cost_source', '金额来源或手工假设说明'],
+        ['construction_months', '建设工期（月）'], ['operating_life_years', '运营寿命（年）'],
+        ['ownership_pct', '权益比例（%）'], ['tariff_cny_kwh', '电价 CNY/kWh'], ['utilization_hours', '利用小时'],
       ]
       const transactionFields = [
         ['closing_date', '交割日期'], ['purchase_listing_date', '购买资产股份上市日'],
@@ -3160,6 +3255,9 @@ window.__ModuleLoader__.load({
         ['placement_shares_bn', '配套发行十亿股'], ['placement_raise_cny_bn', '配套融资十亿CNY'],
       ]
       const output = workspace
+      const hasCompanyPrices = Object.values(output.prices || {}).some(values =>
+        values && typeof values === 'object' && Object.values(values).some(Number.isFinite))
+      const taxResult = taxReference || output.investor_tax
       const currency = summary.priceCurrency
       const displayedRates = output.recipe.hurdles
       const table = (headers, rows) => h('div', { style: { overflowX: 'auto' } },
@@ -3233,18 +3331,104 @@ window.__ModuleLoader__.load({
         h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => !advanced.has(p.key)).map(parameterCard)),
         h('details', { className: 'xb-advanced' }, h('summary', null, '高级假设 · 税费、融资与终值'),
           h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => advanced.has(p.key)).map(parameterCard))),
-        ...Object.entries(projects).filter(([sc]) => sc === active).map(([sc, data]) => h('details', { key: `project-${sc}`, className: 'xb-project-editor' },
+        editor.recipe.model_id === 'coal' ? h('details', { className: 'xb-project-editor', open: true },
+          h('summary', null, '煤炭有限储量与非煤分部现金计划'),
+          h('p', null, '须分别填写三个情景：财年末可采吨数、基期产量、逐年煤炭单位现金和非煤现金、有限尾期，以及预测期末非煤资产一次性价值。选择 fcff_total、fcfe_total 或 dps_per_share，并为各项注明来源或选择者及依据；缺项不能估值。'),
+          h('button', { onClick: () => { changed(); setCoalDraft(JSON.stringify(editor.coal_template, null, 2)) } }, '生成空白煤炭输入模板'),
+          h('textarea', { value: coalDraft, rows: 16, style: { width: '100%' }, 'aria-label': '煤炭分部资料 JSON',
+            onChange: e => { changed(); setCoalDraft(e.target.value) } })) : null,
+        ...Object.entries(projects).filter(([sc, data]) => sc === active && Array.isArray(data.units)).map(([sc, data]) => h('details', { key: `project-${sc}`, className: 'xb-project-editor' },
           h('summary', null, `${names[sc]}：项目投产与融资时间表（修改值作为研究假设）`),
           table(['项目', ...projectFields.map(([,label]) => label)], data.units.map((unit, i) =>
             [unit.id || unit.project || i, ...projectFields.map(([key]) => h('input', {
               value: unit[key] ?? '', 'aria-label': `${names[sc]} ${unit.id} ${key}`,
               onChange: e => editProject(sc, i, key, e.target.value),
             }))])),
+          h('p', null, '金额修改后须重新填写金额来源；剩余建设支出与静态投资同时存在时优先使用剩余支出。'),
           table(['交易字段', '假设值'], transactionFields.filter(([key]) => key in data.transaction).map(([key, label]) =>
             [label, h('input', { value: data.transaction[key] ?? '', 'aria-label': `${names[sc]} ${key}`,
               onChange: e => editProject(sc, null, key, e.target.value) })])),
+          h('details', null, h('summary', null, '各项目独立现金流与 IRR（可选）'),
+            h('p', null, '需要完整生命周期、连续年度、来源、币种和无杠杆或股权口径；公司现金流不能代替项目现金流。'),
+            ...data.units.map((unit, i) => h('label', { key: `project-return-${i}` }, unit.id || unit.project || String(i),
+              h('textarea', { rows: 4, style: { width: '100%' },
+                'aria-label': `${names[sc]} ${unit.id} 独立项目现金流 JSON`,
+                placeholder: '{"source":"来源","basis":"unlevered 或 equity","currency":"CNY","complete_lifecycle":true,"annual_cashflows":[{"year":2026,"amount":-1},{"year":2027,"amount":1}]}',
+                value: projectReturnDrafts[`${sc}:${i}`] ?? (unit.project_cashflows ? JSON.stringify(unit.project_cashflows, null, 2) : ''),
+                onChange: e => { changed(); setProjectReturnDrafts(old => ({ ...old, [`${sc}:${i}`]: e.target.value })) } }))),
+            h('p', null, '项目收益率仅由输入的完整项目现金流估算，不代表实际收益或公司股价隐含回报；不需要公司估值可用。'),
+            h('button', { disabled: working, onClick: calculateProjectReturns }, '独立计算项目收益率'),
+            projectReturnReference ? h('div', { role: 'status' },
+              projectReturnReference.note ? h('p', null, projectReturnReference.note) : null,
+              Array.isArray(projectReturnReference.results[sc]) && projectReturnReference.results[sc].length
+                ? table(['项目', '独立项目 IRR', '口径', '币种', '来源'], projectReturnReference.results[sc].map(result => [
+                  result.id || '—', result.status === 'ok' ? pct(result.irr, 2) : `不可用：${result.reason || '缺少项目现金流'}`,
+                  result.basis || '—', result.currency || '—', result.source || '—']))
+                : h('p', null, '当前情景没有可展示的项目收益结果。')) : null,
+          ),
         )),
         h('label', null, '折现率 hurdle（%，逗号分隔） ', h('input', { value: rates, onChange: e => { changed(); setRates(e.target.value) } })),
+        editor.recipe.model_id === 'statement' ? h('details', { className: 'xb-advanced' },
+          h('summary', null, '经营 ROIC 拆解与 FCFF 估值对照'),
+          h('p', null, '历史 ROIC = 税后经营利润 ÷ 平均经营投入资本 = 税后经营利润率 × 投入资本周转。请填写同币种、同期间、同合并范围的真实数据及来源；不能把归母 ROE 当 ROIC。此对照不替换主估值。'),
+          h('button', { onClick: () => { changed(); const n = editor.recipe.snapshot.data.forecast_years;
+            const historical = { revenue: null, operating_profit: null, operating_tax: null, opening_invested_capital: null, closing_invested_capital: null };
+            setRoicDraft(JSON.stringify({ currency: summary.currency, historical,
+              historical_sources: Object.fromEntries(Object.keys(historical).map(k => [k, ''])),
+              valuation: { revenue: null, nopat: null, invested_capital: null,
+                revenue_growth: Array(n).fill(null), nopat_growth: Array(n).fill(null), incremental_roic: Array(n).fill(null),
+                terminal_growth: null, terminal_roic: null, net_debt: null, shares: null,
+                scenario_source: '', input_sources: { revenue: '', nopat: '', invested_capital: '', net_debt: '', shares: '' } } }, null, 2)) } }, '生成空白 ROIC 输入模板'),
+          h('p', null, '金额使用财报币原单位；增长和回报率用小数。空项不是零，数据和假设来源必须填写。修改后点击计算。'),
+          h('textarea', { value: roicDraft, rows: 12, style: { width: '100%' }, 'aria-label': 'ROIC 数据及来源 JSON',
+            onChange: e => { changed(); setRoicDraft(e.target.value) } }),
+          output.roic_comparison?.historical?.status === 'ok' ? h('p', null,
+            `历史 ROIC ${pct(output.roic_comparison.historical.roic)} = 税后经营利润率 ${pct(output.roic_comparison.historical.nopat_margin)} × 资本周转 ${output.roic_comparison.historical.invested_capital_turnover.toFixed(2)}。`)
+            : output.roic_comparison?.historical ? h('p', { role: 'status' }, `历史 ROIC 不可用：${output.roic_comparison.historical.reason}`) : null,
+          output.roic_comparison?.valuation ? table(['折现率', 'ROIC 法每股价值（报价币）', '状态'],
+            displayedRates.map(r => { const v = output.roic_comparison.valuation[String(r)];
+              return [pct(r), price(v?.equity_value_per_share_quote, currency), v?.status === 'ok' ? '独立假设对照' : (v?.reason || '不可用')] })) : null) : null,
+        String(summary.symbol || '').endsWith('.HK') ? h('details', { className: 'xb-advanced' },
+          h('summary', null, '港股通：投资者股息税情景'),
+          h('p', null, '仅适用于内地个人；税前公司估值不变。只有股息模型且明确采用预测派息时，才计算股息扣税后的价值；不把可分配现金当作实际股息。'),
+          h('label', null, '渠道及证券类型 ', h('select', {
+            value: investorTax ? `${investorTax.channel}/${investorTax.security_type}` : '',
+            onChange: e => { changed(); const value = e.target.value.split('/');
+              setInvestorTax(e.target.value ? { channel: value[0], security_type: value[1],
+                as_of: summary.generatedAt, assume_forecast_dividends: false } : null) },
+          }, h('option', { value: '' }, '不计算'),
+            h('option', { value: 'sh_connect/h_share' }, '沪港通 · H股'),
+            h('option', { value: 'sz_connect/h_share' }, '深港通 · H股'),
+            h('option', { value: 'sh_connect/non_h_share' }, '沪港通 · 非H股'),
+            h('option', { value: 'sz_connect/non_h_share' }, '深港通 · 非H股'))),
+          investorTax ? h('label', null, '税收政策适用日期 ', h('input', { type: 'date', value: investorTax.as_of,
+            onChange: e => { changed(); setInvestorTax({ ...investorTax, as_of: e.target.value }) } })) : null,
+          investorTax ? h('label', null, h('input', { type: 'checkbox',
+            checked: investorTax.assume_forecast_dividends,
+            onChange: e => { changed(); setInvestorTax({ ...investorTax, assume_forecast_dividends: e.target.checked }) } }),
+            '将预测股息及终值分配作为情景假设（不是公司派息承诺）') : null,
+          investorTax ? h('label', null, h('input', { type: 'checkbox',
+            checked: !!investorTax.allow_unverified_policy,
+            onChange: e => { changed(); setInvestorTax({ ...investorTax, allow_unverified_policy: e.target.checked }) } }),
+            '政策核验至 2026-11-22；超出核验日期时明确假设旧规则延续（不是现行政策确认）') : null,
+          h('p', null, '暂显示国内扣税后结果；其他地区预提税及退税未知，不声称为最终到账。修改后需重新计算。'),
+          investorTax ? h('details', null, h('summary', null, '输入公告股息（可选）'),
+            h('p', null, `若留空将使用财报代理；填写时使用财报币 ${summary.currency}、每股金额，并注明公告期间和来源。多次派息应按各自派息日分别核验；报价币金额仅按当前汇率参考，并非支付日换汇金额。`),
+            ...[['amount','公告每股股息'], ['period','公告期间'], ['source','公告来源']].map(([key, label]) => h('label', { key }, label,
+              h('input', { value: dividendInput[key], 'aria-label': label,
+                onChange: e => { changed(); setDividendInput({ ...dividendInput, [key]: e.target.value }) } }))),
+            h('label', null, '派息状态 ', h('select', { value: dividendInput.basis, 'aria-label': '派息状态',
+              onChange: e => { changed(); setDividendInput({ ...dividendInput, basis: e.target.value }) } },
+              h('option', { value: 'paid_dividend' }, '公告已派发'), h('option', { value: 'declared_dividend' }, '公告已宣派')))) : null,
+          investorTax ? h('button', { disabled: working, onClick: calculateTaxReference }, '只计算历史股息扣税参考') : null,
+          taxResult?.historical?.available ? h('p', null,
+            `${taxResult.historical.year} ${taxResult.historical.dividend_basis === 'historical_dividend_proxy' ? '历史财报每股股息代理' : '公告每股股息'} ${taxResult.historical.gross_dividend} ${summary.currency}，国内扣税 ${taxResult.historical.domestic_withholding} ${summary.currency}，扣税后 ${taxResult.historical.after_domestic_withholding} ${summary.currency}；按当前汇率折合报价币 ${price(taxResult.historical.after_domestic_withholding_quote, currency)}（非支付日汇率）；来源：${taxResult.historical.source}。这不是实际到账凭证。`)
+            : taxReference ? h('p', { role: 'status' }, `历史股息参考不可用：${taxReference.historical?.reason || taxReference.reason}`) : null,
+          taxResult?.available ? table(['情景', ...displayedRates.map(r => `${(r*100).toFixed(2)}%`), '扣国内税后隐含收益率'],
+            scenarios.map(sc => { const v = taxResult.scenarios?.[sc];
+              return [names[sc], ...displayedRates.map(r => price(v?.after_domestic_prices_quote?.[String(r)], currency)), pct(v?.after_domestic_irr)] }))
+            : h('p', null, taxResult?.reason || '尚未计算税后情景。')) : null,
+        hasCompanyPrices ? h('div', { className: 'xb-company-valuation' },
         h('h3', null, `已计算的今日价值（${currency}）`),
         h('p', null, `市场现价 ${price(summary.currentPrice, currency)}。所有下方结果对应上次成功计算。${output.traces.base?.basis === 'fcff' ? '企业现金流代理折现率，不是股东IRR。' : '按模型每股股东现金流折现。'}`),
         table(['情景', ...displayedRates.map(r => `${(r*100).toFixed(2)}%`)], scenarios.map(sc =>
@@ -3259,7 +3443,8 @@ window.__ModuleLoader__.load({
             [r.year, ...['revenue','net_income','shares','cash_per_share'].map(k => r[k] == null ? '—' : Number(r[k]).toLocaleString(undefined, { maximumFractionDigits: 3 }))])),
           h('p', null, output.traces[sc]?.equation),
           h('details', null, h('summary', null, '实际代入参数及计算明细'), h('pre', null, JSON.stringify(output.traces[sc]?.years.map(row => ({ year: row.year, inputs: row.inputs, calculation: row.calculation })), null, 2))),
-          h('pre', null, JSON.stringify({ terminal_pv: output.traces[sc]?.terminal_pv, net_cash_per_share: output.traces[sc]?.net_cash_per_share }, null, 2)))),
+          h('pre', null, JSON.stringify({ terminal_pv: output.traces[sc]?.terminal_pv, net_cash_per_share: output.traces[sc]?.net_cash_per_share }, null, 2))))
+        ) : h('p', { role: 'status', className: 'xb-warning' }, '尚无可用公司估值，项目独立结果不代表公司估值。'),
       )
     }
 
@@ -3359,6 +3544,10 @@ window.__ModuleLoader__.load({
       )
 
       const summary = result?.summary
+      const ttmSource = summary?.ttmProvenance
+      const hasTtmText = value => typeof value === 'string' && Boolean(value.trim())
+      const hasTtmSource = ttmSource && ['periodEnd', 'noticeDate', 'updateDate', 'basis', 'components', 'pointInTimeWarning']
+        .some(key => hasTtmText(ttmSource[key]))
       const busy = status === 'running'
       const financial = summary?.sector === 'financial'
       const valuationUnavailable =
@@ -3566,6 +3755,19 @@ window.__ModuleLoader__.load({
                 }) : null,
                 experimentDirty ? h('p', { role: 'status', className: 'xb-warning' }, '尚未计算：下方价格、图表、PDF仍对应上次成功计算的假设。') : null,
                 h(Verdict, { summary, t, language }),
+                hasTtmSource
+                  ? h('section', { className: 'xb-growth-warning', role: 'note' },
+                      h('strong', null, 'TTM 时点提示'),
+                      hasTtmText(ttmSource.pointInTimeWarning) ? h('p', null, ttmSource.pointInTimeWarning) : null,
+                      ...[['报告期截止日', ttmSource.periodEnd], ['披露日期', ttmSource.noticeDate], ['更新日期', ttmSource.updateDate]]
+                        .filter(([, value]) => hasTtmText(value))
+                        .map(([label, value]) => h('p', { key: label }, `${label}：${value}`)),
+                      hasTtmText(ttmSource.basis) || hasTtmText(ttmSource.components)
+                        ? h('details', null, h('summary', null, 'TTM 计算方法与来源成分'),
+                            hasTtmText(ttmSource.basis) ? h('p', null, `计算方法：${ttmSource.basis}`) : null,
+                            hasTtmText(ttmSource.components) ? h('p', null, `来源成分：${ttmSource.components}`) : null)
+                        : null)
+                  : null,
                 valuationUnavailable
                   ? h(
                       'section',

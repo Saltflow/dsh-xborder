@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date
+from math import isfinite
 from typing import Any
 
 from ..cache import Cache, DataUnavailable
@@ -112,9 +113,14 @@ def _ttm_value(rows: list[dict[str, Any]], field: str) -> float | None:
         None,
     )
     if annual is None:
-        return _to_float(latest.get(field))
+        # A lone interim year-to-date figure is not a trailing twelve months.
+        return None
     annual_date = str(annual["REPORT_DATE"])[:10]
     if latest_date <= annual_date:
+        return _to_float(annual.get(field))
+    latest_period, annual_period = _date(latest), _date(annual)
+    if (latest_period is None or annual_period is None
+            or annual_period.year != latest_period.year - 1):
         return _to_float(annual.get(field))
     month_day = latest_date[4:]
     prior = next(
@@ -134,6 +140,94 @@ def _ttm_value(rows: list[dict[str, Any]], field: str) -> float | None:
     if latest_value is None or annual_value is None or prior_value is None:
         return annual_value
     return annual_value + latest_value - prior_value
+
+
+def _paired_ttm(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Use the same dated A-share rows for revenue and attributable profit.
+
+    An interim value is annual YTD, not a standalone quarter.  A rolling
+    twelve-month pair needs the previous calendar-year annual statement and
+    the previous year's matching YTD, all with both fields.  Otherwise only a
+    complete annual pair may be used, with an explicit stale-period note.
+    """
+    fields = ("TOTALOPERATEREVE", "PARENTNETPROFIT")
+    grouped: dict[date, list[dict[str, Any]]] = {}
+    for row in rows:
+        period = _date(row)
+        if period is not None:
+            grouped.setdefault(period, []).append(row)
+
+    def unique_latest_version(group: list[dict[str, Any]]) -> dict[str, Any] | None:
+        if len(group) == 1:
+            return group[0]
+        # Multiple rows for the same reporting period must not be mixed.
+        # If their update dates do not identify a unique newest version, the
+        # available data does not prove which value is current.
+        updates = [_date(row, "UPDATE_DATE") for row in group]
+        if any(value is None for value in updates):
+            return None
+        newest = max(updates)
+        latest = [row for row, updated in zip(group, updates) if updated == newest]
+        return latest[0] if len(latest) == 1 else None
+
+    def values(row: dict[str, Any] | None) -> tuple[float, float] | None:
+        if row is None:
+            return None
+        pair = tuple(_to_float(row.get(field)) for field in fields)
+        if any(number is None or not isfinite(number) for number in pair):
+            return None
+        return pair
+
+    chosen = {period: unique_latest_version(group) for period, group in grouped.items()}
+    latest_period = max(chosen) if chosen else None
+    annual_periods = sorted((period for period in chosen
+                             if (period.month, period.day) == (12, 31)
+                             and values(chosen[period]) is not None), reverse=True)
+    annual_period = annual_periods[0] if annual_periods else None
+    annual = chosen.get(annual_period) if annual_period else None
+    latest = chosen.get(latest_period) if latest_period else None
+    selected = [annual] if annual is not None else []
+    end = annual_period
+    pair = values(annual)
+    method = "完整年报（截至年报期末）" if pair is not None else "不可用：缺少同一报告行的完整年报收入和归母净利润"
+
+    if latest_period is not None and annual_period is not None and latest_period > annual_period:
+        method = "完整年报回退：最近报告期不能与相邻年报及上年同期构造完整成对 TTM"
+        quarter_end = (latest_period.month, latest_period.day) in {(3, 31), (6, 30), (9, 30)}
+        prior_period = date(latest_period.year - 1, latest_period.month, latest_period.day) if quarter_end else None
+        prior = chosen.get(prior_period) if prior_period is not None else None
+        latest_pair, prior_pair = values(latest), values(prior)
+        if (quarter_end and annual_period == date(latest_period.year - 1, 12, 31)
+                and latest_pair is not None and prior_pair is not None):
+            annual_pair = values(annual)
+            pair = tuple(a + current - previous for a, current, previous in zip(annual_pair, latest_pair, prior_pair))
+            selected, end = [annual, latest, prior], latest_period
+            method = "滚动十二个月：上年完整年报 + 本年同期累计 − 上年同期累计（同一报告行成对）"
+    elif latest_period is not None and annual_period is not None and latest_period != annual_period:
+        method = "完整年报回退：最新报告期不可用或存在版本歧义"
+
+    def source_date(row, field):
+        raw = row.get(field)
+        return str(raw).strip() if raw not in (None, "") and _date(row, field) else "未知"
+
+    components = "；".join(
+        f"报告期{_date(row)}（披露{source_date(row, 'NOTICE_DATE')}，更新{source_date(row, 'UPDATE_DATE')}）"
+        for row in selected
+    ) or "无可核验的完整年报"
+    end_row = latest if end == latest_period and len(selected) > 1 else annual
+    return {
+        "ttm_revenue": pair[0] if pair is not None else None,
+        "ttm_net_income": pair[1] if pair is not None else None,
+        "ttm_period_end": end.isoformat() if end else "未知",
+        "ttm_latest_source_period": latest_period.isoformat() if latest_period else "未知",
+        "ttm_latest_source_notice_date": source_date(latest, "NOTICE_DATE") if latest else "未知",
+        "ttm_latest_source_update_date": source_date(latest, "UPDATE_DATE") if latest else "未知",
+        "ttm_basis": method,
+        "ttm_notice_date": source_date(end_row, "NOTICE_DATE") if end_row else "未知",
+        "ttm_update_date": source_date(end_row, "UPDATE_DATE") if end_row else "未知",
+        "ttm_components": components,
+        "ttm_point_in_time_warning": "各报告及更新日期与报价日的先后尚未核验；报告期不等于披露日，也不代表报价日现金余额。",
+    }
 
 
 def _latest_yoy(rows: list[dict[str, Any]], field: str) -> float | None:
@@ -437,8 +531,29 @@ class EastmoneyProvider:
         if not years:
             raise DataUnavailable(f"no annual A-share data for {company.key}")
         current_shares = _first(main[-1].get("TOTAL_SHARE")) if main else None
-        ttm_revenue = _ttm_value(all_main, "TOTALOPERATEREVE")
-        ttm_net_income = _ttm_value(all_main, "PARENTNETPROFIT")
+        paired_ttm = _paired_ttm(all_main)
+        ttm_revenue = paired_ttm.pop("ttm_revenue")
+        ttm_net_income = paired_ttm.pop("ttm_net_income")
+        # A fallback annual pair may predate the newest FiscalYear when the
+        # latest annual row lacks one of the two fields (the income statement
+        # can still supply the missing profit).  Opening the model from that
+        # older pair while using the newest balance-sheet cash/equity would
+        # span two reporting periods, so keep the provenance but withhold the
+        # values instead of silently mixing periods.
+        ttm_end = parse_date(paired_ttm.get("ttm_period_end"))
+        if ttm_end is None or ttm_end < years[-1].period_end:
+            if ttm_revenue is not None or ttm_net_income is not None:
+                paired_ttm["ttm_basis"] = (
+                    f"不可用：成对TTM报告期{ttm_end.isoformat() if ttm_end else '未知'}"
+                    f"早于最新完整财年{years[-1].period_end.isoformat()}，"
+                    "不能与最新现金流/资产负债表拼接"
+                )
+                paired_ttm["ttm_point_in_time_warning"] = (
+                    "成对TTM期间与最新完整财年不一致，已停止使用该TTM数据；"
+                    "报告期不等于披露日，也不代表报价日现金余额。"
+                )
+            ttm_revenue = None
+            ttm_net_income = None
         latest_yoy_revenue = _latest_yoy(all_main, "TOTALOPERATEREVE")
         latest_yoy_net_income = _latest_yoy(all_main, "PARENTNETPROFIT")
         return years, {
@@ -446,8 +561,9 @@ class EastmoneyProvider:
             "main_url": f"{EM_BASE}?reportName={A_MAIN}&filter=(SECUCODE=\"{secucode}\")",
             "statement_note": "A-share annual reports via Eastmoney F10; currency CNY.",
             "current_shares": str(current_shares) if current_shares else "",
-            "ttm_revenue": str(ttm_revenue) if ttm_revenue else "",
-            "ttm_net_income": str(ttm_net_income) if ttm_net_income else "",
+            "ttm_revenue": str(ttm_revenue) if ttm_revenue is not None else "",
+            "ttm_net_income": str(ttm_net_income) if ttm_net_income is not None else "",
+            **paired_ttm,
             "latest_yoy_revenue": str(latest_yoy_revenue) if latest_yoy_revenue is not None else "",
             "latest_yoy_net_income": str(latest_yoy_net_income) if latest_yoy_net_income is not None else "",
         }

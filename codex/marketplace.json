@@ -1,0 +1,20 @@
+{
+  "name": "saltflow-local",
+  "interface": {
+    "displayName": "Saltflow"
+  },
+  "plugins": [
+    {
+      "name": "xborder",
+      "source": {
+        "source": "local",
+        "path": "./plugins/xborder"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    }
+  ]
+}

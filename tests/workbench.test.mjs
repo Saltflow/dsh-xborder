@@ -55,6 +55,113 @@ const text = n => (n?.children || []).map(c => typeof c === 'object' ? text(c) :
 const find = (tree, predicate) => nodes(tree).find(predicate)
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+test('Host summary preserves paired TTM provenance without inventing missing fields', () => {
+  const notes = {
+    ttm_period_end: '2026-09-30',
+    ttm_notice_date: '2026-10-30',
+    ttm_update_date: '2026-10-30 09:00:00',
+    ttm_basis: '滚动十二个月：上年完整年报 + 本年同期累计 − 上年同期累计',
+    ttm_components: 'FY2025；2026Q3；2025Q3',
+    ttm_point_in_time_warning: '报告期不等于披露日，也不代表报价日现金余额。',
+  }
+  const run = source_notes => host.summarize({ ...payload, target: { ...payload.target, source_notes } })
+  assert.deepEqual(run(notes).ttmProvenance, {
+    periodEnd: notes.ttm_period_end, noticeDate: notes.ttm_notice_date,
+    updateDate: notes.ttm_update_date, basis: notes.ttm_basis,
+    components: notes.ttm_components, pointInTimeWarning: notes.ttm_point_in_time_warning,
+  })
+  for (const missing of [undefined, null, {}, {ttm_period_end: '未知', ttm_notice_date: '  ', ttm_update_date: 123}]) {
+    assert.equal(run(missing).ttmProvenance, null)
+  }
+  assert.deepEqual(run({ttm_period_end:'未知', ttm_notice_date:'', ttm_update_date:0,
+    ttm_basis:'完整年报回退'}).ttmProvenance, {
+      periodEnd:null, noticeDate:null, updateDate:null, basis:'完整年报回退',
+      components:null, pointInTimeWarning:null,
+    })
+})
+
+test('Page and parameter section show TTM provenance in the component harness', async () => {
+  const notes = {ttm_period_end:'2026-09-30', ttm_notice_date:'2026-10-30',
+    ttm_update_date:'2026-10-30', ttm_basis:'完整年报回退',
+    ttm_components:'FY2025 年报', ttm_point_in_time_warning:'报告期不等于报价日现金余额'}
+  const mapped = {...host.summarize({...payload, target:{...payload.target, source_notes:notes}}),
+    driverModel:null, buyPrice:1, valuationBasis:'model'}
+  const h = harness(async (url) => url.includes('/xborder/cached')
+    ? {ok:true, json:async()=>({ok:true,entries:[]})}
+    : {ok:true, json:async()=>({ok:true,summary:mapped})})
+  let tree = h.render('Page', {locale:'zh-CN'})
+  find(tree, n => n.type === 'form' && n.props.className === 'xb-form').props.onSubmit({preventDefault(){}})
+  await tick()
+  tree = h.render('Page', {locale:'zh-CN'})
+  assert.ok(text(tree).includes('TTM 时点提示'))
+  assert.ok(text(tree).includes(notes.ttm_point_in_time_warning))
+  const panel = find(tree, n => typeof n.type === 'function' && n.type.name === 'ParamsPanel')
+  assert.ok(panel, 'Page should include its real parameter panel element')
+  const renderedPanel = panel.type(panel.props)
+  assert.ok(text(renderedPanel).includes('报告期截止日：2026-09-30'))
+  assert.ok(text(renderedPanel).includes('披露日期：2026-10-30'))
+  assert.ok(text(renderedPanel).includes('完整年报回退'))
+  assert.ok(text(renderedPanel).includes(notes.ttm_point_in_time_warning))
+})
+
+test('Page keeps the TTM warning visible when the driver model is active', async () => {
+  const notes = {ttm_period_end:'2026-09-30', ttm_notice_date:'2026-10-30',
+    ttm_update_date:'2026-10-31', ttm_basis:'滚动十二个月',
+    ttm_components:'FY2025 + 2026Q3 − 2025Q3',
+    ttm_point_in_time_warning:'报告期不等于报价日现金余额'}
+  const mapped = host.summarize({...payload, target:{...payload.target,source_notes:notes}})
+  assert.equal(mapped.driverModel.status, 'ok')
+  const h = harness(async url => url.includes('/xborder/cached')
+    ? {ok:true,json:async()=>({ok:true,entries:[]})}
+    : {ok:true,json:async()=>({ok:true,summary:mapped})})
+  let tree = h.render('Page', {locale:'zh-CN'})
+  find(tree, n => n.type === 'form' && n.props.className === 'xb-form').props.onSubmit({preventDefault(){}})
+  await tick(); tree = h.render('Page', {locale:'zh-CN'})
+  const warning = find(tree, n => n.type === 'section' && n.props.role === 'note' && text(n).includes('TTM 时点提示'))
+  assert.ok(warning)
+  assert.ok(text(warning).includes(notes.ttm_point_in_time_warning))
+  assert.ok(text(warning).includes(notes.ttm_period_end))
+  assert.ok(text(warning).includes(notes.ttm_notice_date))
+  assert.ok(text(warning).includes(notes.ttm_update_date))
+  const detail = find(warning, n => n.type === 'details' && text(n).includes(notes.ttm_components))
+  assert.ok(detail, 'component provenance should be available in expandable details')
+  assert.ok(find(detail, n => n.type === 'summary'), 'details should have a visible expansion label')
+})
+
+test('terminal summary only describes valid explicit valuation modes', () => {
+  const summarize = (base, valuationBasis = 'model') => host.summarize({
+    valuation_basis: valuationBasis,
+    valuations: base === undefined ? {} : { base },
+    target: {},
+  })
+  for (const value of [summarize(undefined), summarize({}),
+    summarize({ terminal_mode: 'mystery', cash_flow_basis: 'dps', perpetual_growth: .025 }),
+    summarize({ terminal_mode: 'perpetual', cash_flow_basis: 'other', perpetual_growth: .025 }),
+    summarize({ terminal_mode: 'nuclear_lifecycle', cash_flow_basis: 'fcff' }),
+    summarize({ terminal_mode: 'perpetual', cash_flow_basis: 'dps', perpetual_growth: .025 }, 'unavailable')]) {
+    assert.equal(value.terminalBasis, null)
+    assert.equal(value.terminalMode, null)
+    assert.equal(value.cashFlowBasis, null)
+  }
+  const bank = summarize({ terminal_mode: 'perpetual', cash_flow_basis: 'dps', perpetual_growth: .025 })
+  assert.equal(bank.terminalBasis, 'DPS 永续 DCF（g=2.5%）')
+  assert.equal(bank.terminalMode, 'perpetual')
+  const noGrowth = summarize({ terminal_mode: 'perpetual', cash_flow_basis: 'dps' })
+  assert.equal(noGrowth.terminalBasis, 'DPS 永续 DCF（g 未提供）')
+  assert.ok(!noGrowth.terminalBasis.includes('2.5%'))
+  assert.equal(summarize({ terminal_mode: 'perpetual', cash_flow_basis: 'dps', perpetual_growth: true }).terminalBasis, noGrowth.terminalBasis)
+  assert.equal(summarize({ terminal_mode: 'perpetual', cash_flow_basis: 'dps', perpetual_growth: 0 }).terminalBasis, 'DPS 永续 DCF（g=0%）')
+  assert.equal(summarize({ terminal_mode: 'equity_reinvestment', cash_flow_basis: 'fcfe', perpetual_growth: .02 }).terminalBasis, 'FCFE 代理 永续 DCF（g=2%）')
+  assert.equal(summarize({ terminal_mode: 'exhaustible', cash_flow_basis: 'fcff' }).terminalBasis, 'FCFF 代理 有限储量 DCF')
+  assert.equal(summarize({ terminal_mode: 'nuclear_lifecycle', cash_flow_basis: 'fcfe' }).terminalBasis, '核电投产表 · 有限期股东现金流（含融资估算）')
+  for (const basis of ['fcff', 'fcfe', 'dps']) {
+    const coal = summarize({ terminal_mode: 'coal_finite', cash_flow_basis: basis, perpetual_growth: .025 })
+    assert.match(coal.terminalBasis, /煤炭有限储量 DCF（含非煤约定尾值）/)
+    assert.ok(!coal.terminalBasis.includes('永续'))
+    assert.ok(!coal.terminalBasis.includes('g='))
+  }
+})
+
 test('controls display active parameters and Python hurdle values', () => {
   const h = harness()
   const tree = h.render('ValuationWorkbench', { workspace, summary, onResult() {}, onDirty() {} })
@@ -210,4 +317,162 @@ test('annual editor uses real years and collapses without discarding values', ()
   find(tree,n=>n.type==='button' && text(n)==='计算并更新全部图表').props.onClick()
   assert.equal(calls[0].parameters.base.revenue_growth[0],-.05)
   assert.equal(calls[0].parameters.base.revenue_growth.length,7)
+})
+
+test('coal plan editor sends per-scenario input without inserting amounts', () => {
+  const calls = [], h = harness((url, options) => { calls.push(JSON.parse(options.body)); return new Promise(() => {}) })
+  const coal = JSON.parse(JSON.stringify(workspace))
+  coal.recipe.model_id = 'coal'
+  coal.recipe.parameters = { low: {}, base: {}, high: {} }
+  coal.recipe.project_inputs = {}
+  coal.model = { name: '煤炭有限储量', parameters: [], formulas: [], required: '资料' }
+  coal.defaults = { low: {}, base: {}, high: {} }
+  coal.coal_template = Object.fromEntries(['low','base','high'].map(s => [s, { coal_reserve_inputs: { reserves_tonnes: null } }]))
+  const props = { workspace: coal, summary, onResult() {}, onDirty() {} }
+  let tree = h.render('ValuationWorkbench', props)
+  find(tree, n => n.type === 'button' && text(n) === '生成空白煤炭输入模板').props.onClick()
+  tree = h.render('ValuationWorkbench', props)
+  const editor = find(tree, n => n.props['aria-label'] === '煤炭分部资料 JSON')
+  const data = JSON.parse(editor.props.value)
+  assert.equal(data.base.coal_reserve_inputs.reserves_tonnes, null)
+  data.base.coal_reserve_inputs.reserves_tonnes = 100
+  editor.props.onChange({ target: { value: JSON.stringify(data) } })
+  tree = h.render('ValuationWorkbench', props)
+  find(tree, n => n.type === 'button' && text(n) === '计算并更新全部图表').props.onClick()
+  assert.equal(calls[0].project_inputs.base.coal_reserve_inputs.reserves_tonnes, 100)
+  assert.equal(calls[0].project_inputs.low.coal_reserve_inputs.reserves_tonnes, null)
+})
+
+test('investor tax and ROIC inputs replay without changing gross assumptions', () => {
+  const calls = [], h = harness((url, options) => { calls.push(JSON.parse(options.body)); return new Promise(() => {}) })
+  const props = { workspace, summary: { ...summary, symbol: '00883.HK', generatedAt: '2026-11-22' }, onResult() {}, onDirty() {} }
+  let tree = h.render('ValuationWorkbench', props)
+  const select = nodes(tree).find(n => n.type === 'select' && nodes(n).some(x => x.type === 'option' && x.props.value === 'sh_connect/h_share'))
+  select.props.onChange({target:{value:'sh_connect/h_share'}})
+  tree = h.render('ValuationWorkbench', props)
+  nodes(tree).find(n => n.type === 'input' && n.props.type === 'checkbox').props.onChange({target:{checked:true}})
+  find(tree, n => n.props['aria-label'] === 'ROIC 数据及来源 JSON').props.onChange({target:{value:'{"currency":"CNY"}'}})
+  tree = h.render('ValuationWorkbench', props)
+  find(tree, n => n.type === 'button' && text(n) === '计算并更新全部图表').props.onClick()
+  assert.deepEqual(calls[0].investor_tax, {channel:'sh_connect',security_type:'h_share',as_of:'2026-11-22',assume_forecast_dividends:true})
+  assert.deepEqual(calls[0].roic_inputs, {currency:'CNY'})
+  assert.deepEqual(calls[0].parameters, workspace.recipe.parameters)
+})
+
+test('historical tax reference can run without replacing main valuation', async () => {
+  const calls = [], results = [], h = harness((url, options) => new Promise(resolve => calls.push({body:JSON.parse(options.body), resolve})))
+  const props = {workspace, summary:{...summary,symbol:'0939.HK',generatedAt:'2026-11-22'}, onResult:r => results.push(r), onDirty(){}}
+  let tree = h.render('ValuationWorkbench', props)
+  const select = nodes(tree).find(n => n.type === 'select' && nodes(n).some(x => x.type === 'option' && x.props.value === 'sh_connect/h_share'))
+  select.props.onChange({target:{value:'sh_connect/h_share'}})
+  tree = h.render('ValuationWorkbench', props)
+  find(tree,n => n.type === 'button' && text(n) === '只计算历史股息扣税参考').props.onClick()
+  assert.equal(calls[0].body.action, 'tax_reference')
+  calls[0].resolve({ok:true,json:async()=>({ok:true,workbench:{tax_reference:{available:false,reason:'无预测',historical:{available:true,year:2025,dividend_basis:'historical_dividend_proxy',gross_dividend:.5,domestic_withholding:.1,after_domestic_withholding:.4,gross_dividend_quote:.5,after_domestic_withholding_quote:.4,source:'test'}}}})})
+  await tick()
+  tree = h.render('ValuationWorkbench', props)
+  assert.ok(text(tree).includes('历史财报每股股息代理'))
+  assert.equal(results.length,0)
+  find(tree,n => n.props['aria-label'] === '公告每股股息').props.onChange({target:{value:'0.3887'}})
+  tree = h.render('ValuationWorkbench', props)
+  find(tree,n => n.props['aria-label'] === '公告期间').props.onChange({target:{value:'2025年度'}})
+  tree = h.render('ValuationWorkbench', props)
+  find(tree,n => n.props['aria-label'] === '公告来源').props.onChange({target:{value:'official source'}})
+  tree = h.render('ValuationWorkbench', props)
+  find(tree,n => n.type === 'button' && text(n) === '只计算历史股息扣税参考').props.onClick()
+  assert.equal(calls[1].body.dividend_input.gross_dividend,.3887)
+  assert.equal(calls[1].body.dividend_input.dividend_basis,'paid_dividend')
+  assert.equal(calls[1].body.dividend_input.source,'official source')
+})
+
+test('standalone project IRR keeps unavailable company valuation untouched', async () => {
+  const calls = [], results = [], dirty = []
+  const h = harness((url, options) => new Promise(resolve => calls.push({body: JSON.parse(options.body), signal: options.signal, resolve})))
+  const nuclear = JSON.parse(JSON.stringify(workspace))
+  nuclear.recipe.model_id = 'nuclear'
+  nuclear.recipe.parameters = { low: {}, base: {}, high: {} }
+  nuclear.model = { name: '核电', parameters: [], formulas: [], required: '资料' }
+  nuclear.defaults = { low: {}, base: {}, high: {} }
+  nuclear.prices = {}; nuclear.traces = {}
+  nuclear.recipe.project_inputs = Object.fromEntries(['low','base','high'].map(sc =>
+    [sc, { units: [{id: 'unit', commercial_date: '2027-04'}], transaction: {} }]))
+  const props = {workspace: nuclear, summary: {...summary, valuationBasis: 'unavailable', buyPrice: null},
+    onResult: result => results.push(result), onDirty: value => dirty.push(value)}
+  let tree = h.render('ValuationWorkbench', props)
+  assert.ok(text(tree).includes('尚无可用公司估值'))
+  assert.ok(!text(tree).includes('已计算的今日价值'))
+  const cash = { source: 'synthetic probe', basis: 'equity', currency: 'CNY', complete_lifecycle: true,
+    annual_cashflows: [{year: 2025, amount: -100}, {year: 2026, amount: 110}] }
+  find(tree, n => n.props['aria-label'] === '基准 unit 独立项目现金流 JSON').props.onChange({target:{value:JSON.stringify(cash)}})
+  tree = h.render('ValuationWorkbench', props)
+  find(tree, n => n.type === 'button' && text(n) === '独立计算项目收益率').props.onClick()
+  assert.equal(calls[0].body.action, 'project_returns')
+  assert.equal(calls[0].body.snapshot.id, nuclear.recipe.snapshot.id)
+  assert.deepEqual(calls[0].body.project_inputs.base.units[0].project_cashflows, cash)
+  assert.deepEqual(Object.keys(calls[0].body.project_inputs).sort(), ['base','high','low'])
+  calls[0].resolve({ok:true,json:async()=>({ok:true,workbench:{project_returns:{base:[{id:'unit',status:'ok',irr:.1,basis:'equity',currency:'CNY',source:'synthetic probe'}],low:[],high:[]},note:'项目收益不等于公司收益'}})})
+  await tick(); tree = h.render('ValuationWorkbench', props)
+  assert.ok(text(tree).includes('10.00%'))
+  assert.ok(text(tree).includes('synthetic probe'))
+  assert.equal(results.length, 0)
+  assert.equal(dirty.at(-1), true)
+  find(tree, n => n.props['aria-label'] === '基准 unit 独立项目现金流 JSON').props.onChange({target:{value:'{invalid'}})
+  tree = h.render('ValuationWorkbench', props)
+  assert.ok(!text(tree).includes('10.00%'))
+  find(tree, n => n.type === 'button' && text(n) === '独立计算项目收益率').props.onClick()
+  tree = h.render('ValuationWorkbench', props)
+  assert.equal(calls.length, 1)
+  assert.ok(text(tree).includes('现金流 JSON 格式不正确'))
+  find(tree, n => n.props['aria-label'] === '基准 unit 独立项目现金流 JSON').props.onChange({target:{value:JSON.stringify(cash)}})
+  tree = h.render('ValuationWorkbench', props)
+  find(tree, n => n.type === 'button' && text(n) === '独立计算项目收益率').props.onClick()
+  find(tree, n => n.props['aria-label'] === '基准 unit 独立项目现金流 JSON').props.onChange({target:{value:''}})
+  assert.equal(calls[1].signal.aborted, true)
+  calls[1].resolve({ok:true,json:async()=>({ok:true,workbench:{project_returns:{base:[{id:'unit',status:'ok',irr:.1}],low:[],high:[]}}})})
+  await tick(); tree = h.render('ValuationWorkbench', props)
+  assert.ok(!text(tree).includes('10.00%'))
+  assert.equal(results.length, 0)
+})
+
+test('zero company valuation remains a valid displayed value', () => {
+  const h = harness()
+  const zero = JSON.parse(JSON.stringify(workspace))
+  zero.prices = { low: {}, base: { '0.07': 0 }, high: {} }
+  zero.traces = {}
+  const tree = h.render('ValuationWorkbench', { workspace: zero, summary: { ...summary, valuationBasis: 'model', buyPrice: 0 }, onResult() {}, onDirty() {} })
+  assert.ok(text(tree).includes('已计算的今日价值'))
+  assert.ok(!text(tree).includes('尚无可用公司估值'))
+  assert.ok(text(tree).includes('0.00'))
+})
+
+test('model switch does not reuse incompatible source inputs', () => {
+  const calls = [], h = harness((url, options) => { calls.push(JSON.parse(options.body)); return new Promise(() => {}) })
+  const prior = JSON.parse(JSON.stringify(workspace))
+  prior.recipe.roic_inputs = {currency:'CNY'}
+  prior.recipe.project_inputs = {base:{coal_reserve_inputs:{}}}
+  const tree = h.render('ValuationWorkbench', {workspace:prior, summary, onResult(){}, onDirty(){}})
+  find(tree, n => n.props['aria-label'] === '估值模型').props.onChange({target:{value:'nuclear'}})
+  assert.deepEqual(calls[0].project_inputs, {})
+  assert.equal(calls[0].roic_inputs, null)
+})
+
+test('nuclear manual cost does not reuse source and standalone cashflow is submitted', () => {
+  const calls = [], h = harness((url, options) => { calls.push(JSON.parse(options.body)); return new Promise(() => {}) })
+  const nuclear = JSON.parse(JSON.stringify(workspace))
+  nuclear.recipe.model_id = 'nuclear'
+  nuclear.recipe.project_inputs = Object.fromEntries(['low','base','high'].map(sc =>
+    [sc,{ units:[{id:'unit',commercial_date:'2027-04',remaining_capex_cny:10,cost_source:'old source'}], transaction:{} }]))
+  const props = {workspace:nuclear,summary,onResult(){},onDirty(){}}
+  let tree = h.render('ValuationWorkbench', props)
+  find(tree, n => n.props['aria-label'] === '基准 unit remaining_capex_cny').props.onChange({target:{value:'12'}})
+  tree = h.render('ValuationWorkbench', props)
+  assert.equal(find(tree, n => n.props['aria-label'] === '基准 unit cost_source').props.value, '')
+  find(tree, n => n.props['aria-label'] === '基准 unit 独立项目现金流 JSON').props.onChange({target:{value:'{"source":"user assumptions","basis":"equity","currency":"CNY","complete_lifecycle":true,"annual_cashflows":[{"year":2026,"amount":-100},{"year":2027,"amount":110}]}'}})
+  tree = h.render('ValuationWorkbench', props)
+  find(tree, n => n.type === 'button' && text(n) === '计算并更新全部图表').props.onClick()
+  const unit = calls[0].project_inputs.base.units[0]
+  assert.equal(unit.remaining_capex_cny, 12)
+  assert.equal(unit.cost_source, undefined)
+  assert.ok(unit.manual_override_fields.includes('remaining_capex_cny'))
+  assert.equal(unit.project_cashflows.basis, 'equity')
 })

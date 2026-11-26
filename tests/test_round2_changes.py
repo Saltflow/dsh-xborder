@@ -180,8 +180,8 @@ def test_cross_scenario_failure_is_isolated(monkeypatch) -> None:
         )
 
     monkeypatch.setattr(drivers_module, "_project", flaky_project)
-    target = history(company("601088.SS", "energy", "coal"))
-    model = build_driver_model(target, panel("coal"), assumptions(), 7)
+    target = history(company("00883.HK", "energy", "oil_gas"))
+    model = build_driver_model(target, panel("oil_gas"), assumptions(), 7)
     assert model and model["status"] == "ok"
     assert model["projections"]
     assert model["cross"] == {}

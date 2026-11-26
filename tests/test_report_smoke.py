@@ -1,9 +1,11 @@
 from datetime import date
+from types import SimpleNamespace
 
 from xborder.config import settings_for
 from xborder.events import EventSet
 from xborder.models import Assumptions, ReportBundle
-from xborder.report import render_report
+from xborder.report import _data_source_table, _kpi_value, render_report
+from xborder.risk import model_failure_conditions, risks_for
 from xborder.valuation import derive_assumptions, evaluate, sensitivity
 
 from tests.test_valuation import _history
@@ -54,6 +56,48 @@ def test_energy_report_renders_without_error():
     assert "价格纪律" in markdown
     assert "7% hurdle" in markdown
     assert "终值口径与当前价隐含折现率" in markdown
+    assert "±15%–20%" not in markdown
+    assert "未估计统计误差" in markdown
+
+
+def test_source_table_shows_sourced_ttm_periods_and_warning():
+    history = _history("energy")
+    history.source_notes = {
+        "provider": "eastmoney",
+        "ttm_period_end": "2026-09-30",
+        "ttm_notice_date": "2026-10-30",
+        "ttm_update_date": "2026-10-31",
+        "ttm_basis": "上年年报+本期累计−上年同期累计",
+        "ttm_components": "FY2025；2026Q3；2025Q3",
+        "ttm_point_in_time_warning": "报告期不代表报价日现金余额，披露和更新时点待核验。",
+    }
+    markdown = _data_source_table(SimpleNamespace(target=history, peers=[]))
+    for text in ("目标公司成对 TTM", "截止日：2026-09-30", "披露日：2026-10-30",
+                 "更新日：2026-10-31", "上年年报+本期累计−上年同期累计",
+                 "FY2025；2026Q3；2025Q3", "不代表报价日现金余额"):
+        assert text in markdown
+
+
+def test_source_table_shows_annual_fallback_without_inventing_ttm_metadata():
+    history = _history("energy")
+    history.source_notes = {"provider": "eastmoney", "ttm_basis": "完整年报回退"}
+    markdown = _data_source_table(SimpleNamespace(target=history, peers=[]))
+    assert "完整年报回退" in markdown
+    assert "截止日：" not in markdown
+    assert "披露日：" not in markdown
+    history.source_notes = {"provider": "eastmoney"}
+    assert "目标公司成对 TTM" not in _data_source_table(SimpleNamespace(target=history, peers=[]))
+
+
+def test_feasibility_tariff_keeps_four_decimal_places():
+    assert _kpi_value(0.406, "CNY/kWh") == "0.4060 CNY/kWh"
+
+
+def test_risk_wording_does_not_apply_perpetuity_or_invent_sensitivity():
+    company = _history('energy').company
+    combined = ' '.join(model_failure_conditions(company) + risks_for(company))
+    assert '5%–15%' not in combined
+    assert '永续增长率主导' not in combined
 
 
 def test_financial_report_renders_without_revenue():

@@ -61,5 +61,7 @@ def test_original_pipeline_runs_with_structured_inputs_only(monkeypatch):
     bundle = build_bundle(history.company, Settings(offline=True))
     assert bundle.industry["profile"] == "coal"
     assert bundle.driver_model["profile"] == "coal"
-    assert set(bundle.valuations) == {"low", "base", "high"}
+    assert bundle.valuations == {}
+    assert bundle.valuation_basis == "unavailable"
+    assert "可采储量" in bundle.driver_model["reason"]
     assert "跨市场投研报告" in render_report(bundle)

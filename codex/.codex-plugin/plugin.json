@@ -1,0 +1,20 @@
+{
+  "name": "xborder",
+  "version": "1.0.0",
+  "description": "跨市场同行研究、三情景估值与交互工作台",
+  "author": {
+    "name": "Saltflow"
+  },
+  "license": "MIT",
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "XBorder 跨市场投研",
+    "shortDescription": "研究一只证券，调整经营假设，比较各折现率下的估值。",
+    "developerName": "Saltflow",
+    "category": "Productivity",
+    "defaultPrompt": [
+      "研究 00883.HK，列出三情景估值和假设",
+      "打开 XBorder 估值工作台"
+    ]
+  }
+}

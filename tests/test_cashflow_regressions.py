@@ -42,14 +42,16 @@ def test_debt_changes_value_without_changing_model():
     h = _history("energy")
     h.latest.debt = h.latest.cash = 0.0
     a = assumptions()
-    model = build_driver_model(h, panel("coal"), a, 7)
+    coal = panel("coal")
+    coal["tier2"]["coal_reserve_inputs"]["basis"] = "fcff_total"
+    model = build_driver_model(h, coal, a, 7)
     p = model["projections"]["base"]
     q = replace(p, net_debt=1e6)
     assert price_for_hurdle(q, 0.07) == pytest.approx(
         price_for_hurdle(p, 0.07) - 1e6 / p.years[-1].shares
     )
     h.latest.debt = 1e6
-    rebuilt = build_driver_model(h, panel("coal"), a, 7)
+    rebuilt = build_driver_model(h, coal, a, 7)
     actual = rebuilt["projections"]["base"]
     assert actual.cash_flow_basis == "fcff"
     assert actual.net_debt == 1e6
@@ -85,7 +87,9 @@ def test_fcff_implied_rate_is_not_reported_as_shareholder_irr():
     h = _history("energy")
     h.latest.debt = h.latest.cash = 0.0
     a = assumptions()
-    model = build_driver_model(h, panel("coal"), a, 7)
+    coal = panel("coal")
+    coal["tier2"]["coal_reserve_inputs"]["basis"] = "fcff_total"
+    model = build_driver_model(h, coal, a, 7)
     p = model["projections"]["base"]
     h.current_price_fin = price_for_hurdle(p, 0.07)
     result = evaluate(h, a, Settings(), model)["base"]
@@ -157,9 +161,13 @@ def test_large_payout_is_not_filtered_out():
 def test_flat_commodity_scenario_has_no_hidden_inflation(profile):
     h = history(company("TEST.SS", "energy", profile), 4e11, 1e11)
     a = assumptions()
-    model = build_driver_model(
-        h, panel(profile), a, 7, overrides={"base.volume_growth": 0.0}
-    )
-    rows = model["projections"]["base"].years
-    assert rows[-1].revenue == pytest.approx(rows[0].revenue)
-    assert rows[-1].net_income == pytest.approx(rows[0].net_income)
+    if profile == "coal":
+        model = build_driver_model(h, panel(profile), a, 7)
+        rows = model["projections"]["base"].bridge["coal_reserves"]["rows"]
+        assert all(row["coal_cash"] == pytest.approx(rows[0]["coal_cash"]) for row in rows)
+        assert all(row["noncoal_cash"] == pytest.approx(rows[0]["noncoal_cash"]) for row in rows)
+    else:
+        model = build_driver_model(h, panel(profile), a, 7, overrides={"base.volume_growth": 0.0})
+        rows = model["projections"]["base"].years
+        assert rows[-1].revenue == pytest.approx(rows[0].revenue)
+        assert rows[-1].net_income == pytest.approx(rows[0].net_income)

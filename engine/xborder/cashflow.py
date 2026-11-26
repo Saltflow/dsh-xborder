@@ -92,6 +92,21 @@ def steady_equity_cash(final, roe, growth, *, financial=False):
 def terminal_value_at_horizon(projection: Projection, hurdle: float) -> float | None:
     """Terminal value at the end of the explicit forecast."""
 
+    if projection.terminal_mode == "coal_finite":
+        from .coal_reserves import coal_tail_value
+        coal = projection.bridge.get("coal_reserves")
+        if not isinstance(coal, dict):
+            return None
+        try:
+            value = coal_tail_value(coal, hurdle) + coal["noncoal_tail_value"]
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return None
+        if projection.cash_flow_basis == "fcfe":
+            shares = projection.years[-1].shares if projection.years else None
+            if shares is None or not isfinite(shares) or shares <= 0:
+                return None
+            value /= shares
+        return value if isfinite(value) else None
     if projection.terminal_mode == "nuclear_lifecycle":
         return 0.0  # all operating/financing years are explicitly discounted
     if projection.terminal_mode == "exhaustible":

@@ -57,7 +57,10 @@ def history(c: Company, revenue: float = 100.0, ni: float = 10.0) -> CompanyHist
         years=years,
         market={},
         current_price=10.0,
-        current_price_date=date(2026, 11, 10),
+        # Synthetic nuclear arithmetic starts at the financial year-end;
+        # the 2026 transaction in panel() is therefore a future event.
+        current_price_date=(date(2025, 12, 31) if c.subsector in ("核电", "nuclear")
+                            else date(2026, 11, 10)),
         current_price_fin=10.0,
         fx_current=1.0,
         current_shares=10.0,
@@ -123,9 +126,22 @@ def panel(profile: str) -> dict:
                 "utilization_hours": 7000,
             },
         ]
+    coal = None
+    if profile == "coal":
+        coal = {
+            "reserves_as_of": "2025-12-31", "reserves_tonnes": 100.0,
+            "base_production_tonnes": 5.0, "basis": "dps_per_share", "currency": "CNY",
+            "annual_plan": [{"year": year, "production_tonnes": 5.0,
+                "coal_cash_per_tonne": .1, "noncoal_cash": .25} for year in range(2026, 2033)],
+            "coal_tail": {"annual_production_tonnes": 5.0, "coal_cash_per_tonne": .1},
+            "noncoal_tail_value": 2.0,
+            "sources": {key: "synthetic test fixture" for key in (
+                "reserves", "base_production", "coal_cash", "noncoal_cash", "coal_tail", "noncoal_tail")},
+        }
     return {
         "profile": profile,
         "tier2": {
+            **({"coal_reserve_inputs": coal} if coal is not None else {}),
             "units": units,
             "transaction": (
                 {
@@ -173,16 +189,23 @@ def assumptions(financial: bool = False) -> Assumptions:
     return Assumptions(sector="financial" if financial else "energy", base=base, low=low, high=high)
 
 
-def test_coal_driver_has_ordered_scenarios():
+def test_coal_driver_scenarios_use_explicit_cash_plans():
+    from copy import deepcopy
     c = company("601088.SS", "energy", "coal")
-    h = history(c)
-    model = build_driver_model(h, panel("coal"), assumptions(), 7)
+    selected = panel("coal")
+    base = selected["tier2"]["coal_reserve_inputs"]
+    overrides = {s: {"coal_reserve_inputs": deepcopy(base)} for s in ("low", "base", "high")}
+    for row in overrides["low"]["coal_reserve_inputs"]["annual_plan"]:
+        row["coal_cash_per_tonne"] = .05
+    for row in overrides["high"]["coal_reserve_inputs"]["annual_plan"]:
+        row["coal_cash_per_tonne"] = .15
+    model = build_driver_model(history(c), selected, assumptions(), 7, project_overrides=overrides)
     assert model and model["status"] == "ok"
     low = model["projections"]["low"].years[-1].dps
-    base = model["projections"]["base"].years[-1].dps
+    middle = model["projections"]["base"].years[-1].dps
     high = model["projections"]["high"].years[-1].dps
-    assert low < base < high
-    assert -0.10 <= model["scenarios"]["base"]["drivers"]["volume_growth"] <= 0.10
+    assert low < middle < high
+    assert model["scenarios"]["base"]["drivers"] == {}
 
 
 def test_oil_special_levy_brackets_and_bridge():
@@ -288,12 +311,9 @@ def test_all_driver_profiles_build_positive_projections():
 
 
 def test_driver_manual_override_is_applied_and_recorded():
-    c = company("601088.SS", "energy", "coal")
+    c = company("00883.HK", "energy", "oil_gas")
     model = build_driver_model(
-        history(c),
-        panel("coal"),
-        assumptions(),
-        7,
+        history(c), panel("oil_gas"), assumptions(), 7,
         overrides={"base.price_factor": 1.0},
     )
     assert model and model["status"] == "ok"
@@ -322,7 +342,8 @@ def test_no_terminal_multiple_in_bridge_or_override():
     assert model and model["status"] == "ok"
     bridge = model["projections"]["base"].bridge
     assert not any(str(key).startswith("terminal_") for key in bridge)
-    assert "fcff_cny_mm" in bridge
+    assert model["projections"]["base"].terminal_mode == "coal_finite"
+    assert bridge["coal_reserves"]["noncoal_tail_value"] == 2.0
     assert "dividend_cny_mm" not in bridge
 
 

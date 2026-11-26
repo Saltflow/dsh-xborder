@@ -6,6 +6,7 @@ company-level proxy, not a reactor engineering budget or a bank commitment.
 
 from copy import deepcopy
 from functools import lru_cache
+from math import exp, isfinite
 from pathlib import Path
 from typing import Any, Callable
 
@@ -35,6 +36,59 @@ def month_index(raw: object) -> int | None:
 
 def month_text(index: int) -> str:
     return f"{index // 12:04d}-{index % 12 + 1:02d}"
+
+
+def project_return(unit: dict[str, Any]) -> dict[str, Any]:
+    """Calculate a standalone project IRR only from a sourced complete cash series.
+
+    This is a diagnostic: project history is not added to future company capex.
+    Cash flows are annual and occur at year-end.  A single sign change is
+    required to avoid reporting an arbitrary root for unconventional flows.
+    """
+    unavailable = {"status": "unavailable", "irr": None,
+                   "reason": "缺少有来源的完整项目独立现金流，不能用公司现金代理估算项目收益率"}
+    data = unit.get("project_cashflows")
+    if (not isinstance(data, dict) or not isinstance(data.get("source"), str)
+            or not data["source"].strip() or data.get("complete_lifecycle") is not True):
+        return unavailable
+    basis = data.get("basis")
+    currency = data.get("currency")
+    rows = data.get("annual_cashflows")
+    if (basis not in ("unlevered", "equity") or not isinstance(currency, str)
+            or not currency.strip() or not isinstance(rows, list) or len(rows) < 2):
+        return {**unavailable, "reason": "项目现金流缺少完整年度序列、币种或融资口径"}
+    years = [row.get("year") if isinstance(row, dict) else None for row in rows]
+    values = [row.get("amount") if isinstance(row, dict) else None for row in rows]
+    if (any(isinstance(y, bool) or not isinstance(y, int) for y in years)
+            or any(b != a + 1 for a, b in zip(years, years[1:]))
+            or any(isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(v) for v in values)):
+        return {**unavailable, "reason": "项目现金流必须为连续年度、有限数值"}
+    signs = [1 if v > 0 else -1 for v in values if v != 0]
+    if not signs or signs[0] != -1 or signs[-1] != 1 or any(a > b for a, b in zip(signs, signs[1:])):
+        return {**unavailable, "reason": "项目现金流缺少唯一常规收益率或存在多次变号"}
+    scale = max(abs(v) for v in values)
+
+    def value(log_rate: float) -> float:
+        exponents = [-i * log_rate for i in range(len(values))]
+        shift = max(exponents)
+        return sum((v / scale) * exp(e - shift) for v, e in zip(values, exponents))
+
+    low, high = -1.0, 1.0
+    while value(low) <= 0 and low > -512:
+        low *= 2
+    while value(high) >= 0 and high < 512:
+        high *= 2
+    if value(low) <= 0 or value(high) >= 0:
+        return {**unavailable, "reason": "项目收益率无法在数值范围内唯一反解"}
+    for _ in range(100):
+        mid = (low + high) / 2
+        if value(mid) > 0:
+            low = mid
+        else:
+            high = mid
+    return {"status": "ok", "irr": exp((low + high) / 2) - 1, "basis": basis,
+            "source": data["source"], "currency": currency, "years": years, "annual_cashflows": values,
+            "reason": "项目独立完整生命周期现金流；不等同公司股价隐含收益率"}
 
 
 class NuclearCashModel:
@@ -125,13 +179,25 @@ class NuclearCashModel:
                     unit.get("construction_months", tech.get("construction_months"))
                 )
                 begin = month_index(unit.get("construction_start"))
+                if unit.get("construction_start") and begin is None:
+                    raise ValueError(f"{unit['id']} 非法开工日期 {unit['construction_start']}")
+                manual = unit.get("manual_override_fields") or []
+                if not isinstance(manual, list) or any(not isinstance(key, str) for key in manual):
+                    raise ValueError(f"{unit['id']} 手工输入来源标记格式无效")
+                cod_basis = ("用户手工假设，非已核实披露" if "commercial_date" in manual
+                             else "项目表给定日期（来源见项目资料，未另行验证）")
                 if cod is None:
-                    begin = self.start if begin is None else begin
+                    if begin is None:
+                        raise ValueError(f"{unit['id']} 缺少投产日和开工日，无法推算投产时间")
                     cod = begin + months
                     unit["commercial_date"] = month_text(cod)
+                    cod_basis = "由项目表开工月加工期估算，不是已披露投产日期"
                     self.notes.append(f"{unit['id']} 投产月按开工+{months}个月估算")
+                start_basis = ("用户手工假设，非已核实披露" if "construction_start" in manual
+                               else "项目表给定开工日期（来源见项目资料，未另行验证）")
                 if begin is None:
                     begin = cod - months
+                    start_basis = "按投产月减工期估算，非披露开工日期"
                 life = int(
                     unit.get("operating_life_years", tech.get("operating_life_years"))
                 )
@@ -144,9 +210,11 @@ class NuclearCashModel:
                 if months <= 0 or life <= 0:
                     raise ValueError(f"{unit['id']} 工期和运营年限必须为正")
                 static = unit.get("static_cost_cny")
-                basis = "披露静态投资"
+                cost_source = unit.get("cost_source") or "项目输入（未提供金额来源，待核实）"
+                basis = "项目输入静态投资（披露或研究假设，以金额来源为准）"
                 if static is None and unit.get("remaining_capex_cny") is None:
                     cost_mw = tech["cost_cny_per_mw"]
+                    cost_source = tech.get("source") or "同型号参考造价（缺来源，待核实）"
                     if tech.get("includes_interest"):
                         # Uniform draws: average construction debt is half the
                         # financed budget. Strip estimated IDC before adding
@@ -160,6 +228,7 @@ class NuclearCashModel:
                         )
                     static = cost_mw * unit["capacity_mw"]
                     basis = "同型号造价估算（动态造价剔除估算建设期利息）"
+                construction_begin = begin
                 remaining = unit.get("remaining_capex_cny")
                 snapshot = month_index(unit.get("capex_as_of"))
                 if remaining is not None:
@@ -167,7 +236,7 @@ class NuclearCashModel:
                         raise ValueError(f"{unit['id']} 剩余投资缺少基准日期")
                     begin = snapshot + 1
                     budget = remaining if ownership > 0 else 0
-                    basis = "披露剩余建设支出；披露后按剩余月份均摊"
+                    basis = "项目输入剩余建设支出；按基准日后剩余月份均摊（来源见金额来源）"
                 else:
                     budget = static if ownership > 0 else 0
                 if budget < 0:
@@ -183,12 +252,28 @@ class NuclearCashModel:
                         "id": unit["id"],
                         "type": unit.get("reactor_type"),
                         "commercial_date": unit["commercial_date"],
+                        "commercial_date_basis": cod_basis,
+                        "construction_start": month_text(construction_begin),
+                        "construction_start_basis": start_basis,
+                        "capex_allocation_start": month_text(begin),
+                        "construction_months": months,
+                        "construction_months_basis": ("用户手工假设" if "construction_months" in manual else
+                            "项目输入" if unit.get("construction_months") is not None else "同型号参考估算"),
+                        "construction_months_source": ("用户手工输入（待核实）" if "construction_months" in manual else
+                            unit.get("source") if unit.get("construction_months") is not None else tech.get("source")),
+                        "project_source": unit.get("source"),
+                        "ownership_pct": ownership * 100,
+                        "ownership_basis": "项目输入；上游缺值可能按100%代理",
                         "basis": basis,
-                        "source": unit.get("cost_source")
-                        or tech.get("source")
-                        or "项目输入披露（需附来源）",
+                        "source": cost_source,
+                        "capex_as_of": unit.get("capex_as_of"),
+                        "budget_cny": budget,
+                        "estimated_pre_forecast_capex_cny": max(0, min(cod, self.start) - begin)
+                        * (budget / denominator if denominator > 0 else 0),
+                        "estimated_pre_forecast_capex_basis": "按均匀支出假设推算，非实际已投入；不纳入预测期现金支出",
                         "remaining_capex_cny": max(0, cod - max(begin, self.start))
                         * (budget / denominator if denominator > 0 else 0),
+                        "project_return": project_return(unit),
                     }
                 )
             else:

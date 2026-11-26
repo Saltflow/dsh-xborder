@@ -311,6 +311,75 @@ def _date_or_month(raw: Any) -> date | None:
     return date(ym[0], ym[1], 1)
 
 
+def nuclear_timing_conflict(history, panel, project_overrides=None):
+    """Reject a dated nuclear event already inside the quoted-price history.
+
+    Nuclear cash and debt start at the latest annual statement.  The existing
+    bridge treats all later project and transaction events as future annual
+    flows; it cannot reconcile events already occurred by the quote date.
+    Month-only dates are intervals, not evidence of an exact first-of-month day.
+    """
+    nuclear_profiles = {"nuclear", "nuclear_platform"}
+    if panel.get("profile") not in nuclear_profiles and panel.get("research_profile") not in nuclear_profiles:
+        return None
+    base = history.latest.period_end
+    quoted = history.current_price_date
+    if (base.month, base.day) != (12, 31):
+        return f"核电按自然年预测，但财报基准日{base}并非12月31日；缺少跨期现金流衔接"
+    if quoted < base:
+        return f"报价日{quoted}早于财报基准日{base}，无法以事后财务数据估值"
+    filed = history.latest.filing_date
+    if filed and quoted < filed:
+        return f"报价日{quoted}早于财报披露日{filed}，无法以事后财务数据估值"
+
+    from calendar import monthrange
+
+    def overlaps(raw):
+        start = _date_or_month(raw)
+        if start is None:
+            return False
+        if len(str(raw).strip()) == 7:
+            end = date(start.year, start.month, monthrange(start.year, start.month)[1])
+        else:
+            end = start
+        return end > base and start <= quoted
+
+    tier2 = panel.get("tier2", {})
+    if not isinstance(tier2, dict):
+        return "核电项目资料格式错误：行业资料必须为对象，已停止估值"
+    if project_overrides is not None and not isinstance(project_overrides, dict):
+        return "核电项目资料格式错误：情景覆盖必须为对象，已停止估值"
+    tiers = [tier2]
+    for item in (project_overrides or {}).values():
+        if not isinstance(item, dict):
+            return "核电项目资料格式错误：情景项目资料必须为对象，已停止估值"
+        tiers.append(item)
+    for tier in tiers:
+        transaction = tier.get("transaction", {})
+        if not isinstance(transaction, dict):
+            return "核电项目资料格式错误：交易资料必须为对象，已停止估值"
+        for key, label in (("closing_date", "资产交割"),
+                           ("purchase_listing_date", "资产购买股份上市"),
+                           ("placement_listing_date", "配套融资股份上市")):
+            raw = transaction.get(key)
+            if overlaps(raw):
+                return (f"核电估值时点未对齐：{label}日期{raw}已发生或可能已发生于报价日{quoted}前，"
+                        f"现金/债务桥仍从财报基准日{base}起按全年预测；须提供同日余额及已发生现金流衔接")
+        for field in ("units", "projects"):
+            units = tier.get(field, [])
+            if not isinstance(units, list):
+                return f"核电项目资料格式错误：{field}必须为数组，已停止估值"
+            for unit in units:
+                if not isinstance(unit, dict):
+                    return "核电项目资料格式错误：每个机组必须为对象，已停止估值"
+                raw = unit.get("commercial_date")
+                if overlaps(raw):
+                    return (f"核电估值时点未对齐：项目{unit.get('id') or unit.get('unit') or '—'}"
+                            f"商运日期{raw}已发生或可能已发生于报价日{quoted}前，"
+                            f"现金/债务桥仍从财报基准日{base}起按全年预测；须提供同日余额及已发生现金流衔接")
+    return None
+
+
 def _year_fraction(year: int, start: date | None) -> float:
     """Fraction of ``year`` from ``start`` to year end (0..1, day-weighted)."""
 
@@ -434,29 +503,11 @@ def _scenario_dict(
 ) -> dict[str, DriverScenario] | None:
     """Build low/base/high drivers from the available 7/10-year panel."""
     if profile == "coal":
-        price_points = _points(panel, "comprehensive_price_cny_t")
-        cost_points = _points(panel, "self_produced_cost_cny_t")
-        if not price_points or not cost_points:
-            return None
-        price_low, price_base, price_high = _level_factors(price_points)
-        cost_low, cost_base, cost_high = _level_factors(cost_points)
-        volume_low, volume_base, volume_high = _volume_proxy(history, price_points)
+        # No synthetic split of consolidated earnings into mining and other
+        # businesses. Each scenario supplies its own documented cash plan.
         return {
-            "low": DriverScenario("悲观", {
-                "price_factor": price_low,
-                "cost_factor": cost_high,
-                "volume_growth": volume_low,
-            }, {"price": "7年P20水平", "cost": "7年P80水平", "volume": "收入-价格代理"}),
-            "base": DriverScenario("基准", {
-                "price_factor": price_base,
-                "cost_factor": cost_base,
-                "volume_growth": volume_base,
-            }, {"price": "7年中位数水平", "cost": "7年中位数水平", "volume": "收入-价格代理"}),
-            "high": DriverScenario("乐观", {
-                "price_factor": price_high,
-                "cost_factor": cost_low,
-                "volume_growth": volume_high,
-            }, {"price": "7年P80水平", "cost": "7年P20水平", "volume": "收入-价格代理"}),
+            key: DriverScenario(label, {}, {"basis": "逐年煤炭和非煤现金分部输入"})
+            for key, label in (("low", "悲观"), ("base", "基准"), ("high", "乐观"))
         }
 
     if profile == "oil_gas":
@@ -846,6 +897,59 @@ def _platform_share_schedule(
     }
 
 
+def _coal_projection(history, scenario, driver, forecast_years, panel):
+    """Value only an explicit coal/non-coal cash plan, never a made-up split."""
+    from math import isfinite
+
+    from .coal_reserves import project_coal_reserves
+
+    inputs = (panel.get("tier2") or {}).get("coal_reserve_inputs")
+    if not isinstance(inputs, dict):
+        raise ValueError("煤炭估值缺少可采储量、产量、煤/非煤现金及非煤尾值的有来源分拆；已暂停估值，不使用永续代替")
+    inputs = deepcopy(inputs)
+    as_of = inputs.pop("reserves_as_of", None)
+    if as_of != history.latest.period_end.isoformat():
+        raise ValueError("煤炭可采储量基准日须与最新完整财年末一致；其他日期须先调整并注明依据")
+    if inputs.get("currency") != history.company.financial_currency:
+        raise ValueError("煤炭和非煤现金流必须以财报币提供")
+    try:
+        data = project_coal_reserves(**inputs)
+    except TypeError as error:
+        raise ValueError(f"煤炭分部输入不完整：{error}") from error
+    rows_data = data["rows"]
+    expected = list(range(history.latest.year + 1, history.latest.year + forecast_years + 1))
+    if [row["year"] for row in rows_data] != expected:
+        raise ValueError("煤炭年度现金计划须从最新财年次年起，覆盖完整预测窗口")
+    shares = history.current_shares if history.current_shares is not None else history.latest.shares
+    if isinstance(shares, bool) or not isinstance(shares, (int, float)) or not isfinite(shares) or shares <= 0:
+        raise ValueError("煤炭估值缺少有效股本")
+    basis = {"fcff_total": "fcff", "fcfe_total": "fcfe", "dps_per_share": "dps"}[data["basis"]]
+    net_debt = 0.0
+    if basis == "fcff":
+        debt, cash = history.latest.debt, history.latest.cash
+        if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(v) or v < 0 for v in (debt, cash)):
+            raise ValueError("煤炭企业现金流需有息负债和现金，不能将缺失填零")
+        net_debt = debt - cash
+    if basis == "dps":
+        tail = data["coal_tail"]
+        if any(row["coal_cash"] < 0 or row["noncoal_cash"] < 0 for row in rows_data) or data["noncoal_tail_value"] < 0 or (tail["coal_cash_per_tonne"] is not None and tail["coal_cash_per_tonne"] < 0):
+            raise ValueError("每股股息及尾期分配不得为负；融资需求不应标记为股息")
+    rows = [ProjectionYear(year=item["year"], revenue=None, net_income=None, eps=None,
+        dps=item["total_cash"] if basis == "dps" else None, bvps=None,
+        fcf=item["total_cash"] if basis != "dps" else None, shares=shares, equity=None)
+        for item in rows_data]
+    warnings = [
+        "煤炭和非煤现金流是具来源的分部输入或明确研究假设；未从合并净利润伪造分拆。",
+        "煤炭单位现金按实际产量线性缩放；固定成本、停产和修复费用需包含在输入中。",
+        "非煤尾值是预测期末一次性资产处置或约定价值，不按不同折现率生成永续价值。",
+    ]
+    if basis == "fcff":
+        warnings.append("企业现金流的隐含折现率不代表股东 IRR；净债务仅扣除一次。")
+    return Projection(scenario=scenario, label=driver.label, years=rows, assumptions={},
+        bridge={"coal_reserves": {**data, "reserves_as_of": as_of}}, warnings=warnings,
+        cash_flow_basis=basis, net_debt=net_debt, terminal_mode="coal_finite")
+
+
 def _project(
     history: CompanyHistory,
     profile: str,
@@ -855,6 +959,8 @@ def _project(
     forecast_years: int,
     panel: dict[str, Any],
 ) -> Projection:
+    if profile == "coal":
+        return _coal_projection(history, scenario, driver, forecast_years, panel)
     latest = history.latest
     revenue0 = latest.revenue
     net_income0 = latest.net_income
@@ -884,57 +990,7 @@ def _project(
     nuclear_cash = None
 
     # The branches are kept explicit for auditability.
-    if profile == "coal":
-        price0 = _latest(panel, "comprehensive_price_cny_t") or 0.0
-        cost0 = _latest(panel, "self_produced_cost_cny_t") or 0.0
-        if price0 <= 0 or cost0 <= 0:
-            raise ValueError("coal model needs price and unit cost")
-        base_spread = price0 - cost0
-        if base_spread <= 0:
-            raise ValueError("coal model needs positive price-cost spread")
-        volume_scale = 1.0
-        for index in range(1, forecast_years + 1):
-            driver_values = annual(source_values, index - 1)
-            payout = driver_values.get("payout", payout)
-            fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
-            price = price0 * driver_values["price_factor"]
-            cost = cost0 * driver_values["cost_factor"]
-            volume_scale *= 1.0 + driver_values["volume_growth"]
-            revenue = (
-                revenue0
-                * volume_scale
-                * (price / price0)
-            )
-            margin_ratio = (price - cost) / base_spread
-            net_income = net_income0 * (revenue / revenue0) * margin_ratio
-            operating_path.append(dict(year=latest.year+index, price=price, cost=cost, volume_scale=volume_scale, spread_ratio=margin_ratio, revenue=revenue, net_income=net_income, fcf_conversion=fcf_conversion))
-            if not bridge:
-                bridge = {
-                    "year": latest.year + index,
-                    "price_cny_t": price,
-                    "unit_cost_cny_t": cost,
-                    "revenue_cny_mm": revenue / 1e6,
-                    "net_income_cny_mm": net_income / 1e6,
-                    "payout": payout,
-                    "fcff_cny_mm": net_income * fcf_conversion / 1e6,
-                }
-            rows.append(
-                ProjectionYear(
-                    year=latest.year + index,
-                    revenue=revenue,
-                    net_income=net_income,
-                    eps=net_income / shares,
-                    dps=max(0.0, net_income * payout / shares),
-                    bvps=(equity + net_income * (1.0 - payout)) / shares,
-                    fcf=net_income * fcf_conversion,
-                    shares=shares,
-                    equity=equity + net_income * (1.0 - payout),
-                )
-            )
-            equity += net_income * (1.0 - payout)
-        warnings.append("煤炭收入含电力/铁路等分部；销量用收入增长代理，毛利弹性按价差比缩放。价/成本情景水平保持不变，未额外假定每年通胀。")
-
-    elif profile == "oil_gas":
+    if profile == "oil_gas":
         price0 = _latest(panel, "realized_oil_price_usd_bbl") or 0.0
         cost0 = _latest(panel, "lifting_cost_usd_boe") or 0.0
         production0 = _latest(panel, "net_production_mmboe") or 0.0
@@ -1314,6 +1370,8 @@ def _project(
         bridge["cash_flow_schedule"] = nuclear_cash.rows
         bridge["cashflow_policy"] = nuclear_cash.policy
         bridge["construction_inputs"] = nuclear_cash.disclosures
+        from .nuclear import project_return
+        bridge["project_returns"] = [{"id": unit.get("id"), **project_return(unit)} for unit in nuclear_cash.units]
         bridge["valuation_end_year"] = nuclear_cash.end_year
         warnings.extend(nuclear_cash.notes)
         warnings.append("融资缺口按情景发行价增发，不要求原股东补资；假设缺口当年年初融资，年末现金按期末股数分配。EPS仍按披露交易日期加权。")
@@ -1440,6 +1498,9 @@ def build_driver_model(
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
     projections: dict[str, Projection] = {}
     try:
+        timing_conflict = nuclear_timing_conflict(history, panel, project_overrides)
+        if timing_conflict:
+            raise ValueError(timing_conflict)
         scenarios = _scenario_dict(profile, panel, history, assumptions)
         if not scenarios:
             return None
@@ -1454,13 +1515,13 @@ def build_driver_model(
                 item.assumptions["funding"] = "2026-11-14研究假设：可用现金后缺口增发，发行价默认现价；可按情景覆盖"
         for name, item in scenarios.items():
             assumption = assumptions.scenario(name)
-            if profile in ("coal", "oil_gas"):
+            if profile == "oil_gas":
                 basis, _, _ = resolve_cash_flow(history, profile)
                 key = "fcf_conversion" if basis == "fcff" else "payout"
                 item.drivers[key] = assumption[key]
             if profile == "bank":
                 item.drivers["payout"] = assumption["payout"]
-            if profile not in ("oil_gas", "nuclear", "nuclear_platform"):
+            if profile not in ("coal", "oil_gas", "nuclear", "nuclear_platform"):
                 item.drivers["perpetual_growth"] = assumption.get("perpetual_growth", PERPETUAL_GROWTH)
             if profile == "statement":
                 item.drivers["transition_years"] = assumptions.fixed.get("transition_years", 3)
@@ -1487,7 +1548,7 @@ def build_driver_model(
         }
     cross: dict[str, dict[str, Any]] = {}
     cross_skipped: list[str] = []
-    for name, label, drivers, calibration in ([] if any(isinstance(v, list) for item in scenarios.values() for v in item.drivers.values()) else _cross_specs(profile, scenarios)):
+    for name, label, drivers, calibration in ([] if profile == "coal" or any(isinstance(v, list) for item in scenarios.values() for v in item.drivers.values()) else _cross_specs(profile, scenarios)):
         driver = DriverScenario(label, drivers, calibration)
         try:
             projection = _project(

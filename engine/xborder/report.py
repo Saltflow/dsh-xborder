@@ -99,10 +99,10 @@ def _model_text(bundle: ReportBundle) -> list[str]:
         return [
             "**能源模型**：收入视为“产量/发电量 × 实现价格/电价”的合并结果；"
             "正常化净利率吸收全口径成本；用 (CFO − Capex)/净利润 检验资本开支后的现金转化；"
-            "油气子模型按探明储量做有限期 DCF，储量耗尽后不再永续增长；"
-            "其余能源子模型才使用 FCFF 永续增长，且无退出 PE。",
-            "**不做的部分**：没有把煤炭、电力、铁路、煤化工逐项 SOTP。结构化数据不含分部产量/价格，"
-            "强行拆分会产生伪精确；分部信息只在风险与缺失数据中提示。",
+            "油气按探明储量作有限期 DCF；煤炭必须输入有来源的可采储量、分部现金与非煤尾值，"
+            "储量耗尽后煤炭部分不使用永续增长。",
+            "**资料边界**：煤炭分部不会从合并财报猜测拆分；缺少必要资料时暂停该模型估值。"
+            "非煤尾值是输入的预测期末一次性约定价值，不是自动生成的永续终值。",
         ]
     if sector == "financial":
         return [
@@ -1075,6 +1075,32 @@ def _data_source_table(bundle: ReportBundle) -> str:
                 "5年结构化数据；2019–2020 由年报五年摘要补充",
             ]
         )
+    notes = target.source_notes
+    ttm_timing = [
+        f"{label}：{notes[key]}"
+        for key, label in (
+            ("ttm_period_end", "截止日"),
+            ("ttm_notice_date", "披露日"),
+            ("ttm_update_date", "更新日"),
+        )
+        if isinstance(notes.get(key), str) and notes[key].strip()
+    ]
+    ttm_details = [
+        f"{label}：{notes[key]}"
+        for key, label in (
+            ("ttm_basis", "方法"),
+            ("ttm_components", "组成报告期"),
+            ("ttm_point_in_time_warning", "时点提示"),
+        )
+        if isinstance(notes.get(key), str) and notes[key].strip()
+    ]
+    if ttm_timing or ttm_details:
+        rows.append([
+            "目标公司成对 TTM",
+            "Eastmoney F10" if provider.startswith("eastmoney") else (provider or "—"),
+            "；".join(ttm_timing) or "—",
+            "；".join(ttm_details) or "—",
+        ])
     if any(peer.company.market in ("HK", "A") for peer in bundle.peers):
         rows.append(
             [
@@ -1359,6 +1385,8 @@ def _kpi_value(value: float | None, unit: str) -> str:
         return "—"
     if unit == "%":
         return _pct(value)
+    if unit == "CNY/kWh":
+        return f"{value:,.4f} {unit}"
     if unit in ("x", "x PE", "x PB"):
         return _x(value)
     return f"{value:,.2f} {unit}".strip()
@@ -1516,6 +1544,17 @@ def _driver_section(bundle: ReportBundle) -> str:
             [[k, *[f"{b['funding_summary'][f] / (1 if f == 'issue_price_fin' else 1e6):,.3f}" for f in fields], str(b['funding_summary']['end_year'])]
              for k, b in bridges.items() if b.get("funding_summary")]))
     cash_bridge = bridges.get("base") or {}
+    coal = cash_bridge.get("coal_reserves")
+    if coal:
+        lines.extend(["**煤炭有限储量与非煤现金（基准情景）**", "",
+            f"储量基准日：{coal.get('reserves_as_of')}；可采储量：{coal.get('reserves_tonnes')} 吨；"
+            f"基期产量：{coal.get('base_production_tonnes')} 吨；现金口径：{coal.get('basis')}；币种：{coal.get('currency')}。",
+            "煤炭单位现金按实际产量线性缩放，非煤分部现金单列；固定成本、关闭与修复费用须在输入中明确考虑。",
+            md_table(["年", "期初储量/吨", "计划产量/吨", "实际产量/吨", "期末储量/吨", "煤炭现金", "非煤现金"],
+                [[str(row.get(k)) for k in ("year", "opening_reserves_tonnes", "planned_production_tonnes", "production_tonnes", "closing_reserves_tonnes", "coal_cash", "noncoal_cash")]
+                 for row in coal.get("rows", [])]),
+            f"有限煤炭尾期：{coal.get('coal_tail')}；非煤预测期末一次性约定价值：{coal.get('noncoal_tail_value')}。",
+            f"数据来源与研究假设：{coal.get('sources')}。", ""])
     if cash_bridge.get("annual_path"):
         lines.extend(["**逐年盈利、资金留存与现金桥（财报币百万）**", ""])
         fields = ["net_income", "reinvestment", "cash_before_funding", "cash_used", "equity_raised", "new_shares", "closing_shares", "fcfe", "dividends", "opening_equity", "closing_equity"]
@@ -1527,8 +1566,20 @@ def _driver_section(bundle: ReportBundle) -> str:
         fields = ["operating_cash", "investment_cash", "maintenance_capex", "construction_capex", "new_borrowing", "interest", "debt_repayment", "opening_cash", "placement_cash", "equity_raised", "new_shares", "closing_shares", "closing_cash", "equity_cash_flow", "closing_debt"]
         lines.append(md_table(["年", "经营现金", "投资现金收益", "维护投资", "建设支出", "借款", "利息", "还本", "期初现金", "配套融资", "缺口增发", "新增百万股", "期末百万股", "剩余储备", "归母现金", "期末债务"],
             [[str(r["year"]), *[f"{r[k] / 1e6:,.2f}" for k in fields]] for r in cash_bridge["cash_flow_schedule"]]))
+        lines.append("项目独立 IRR 与公司当前股价隐含收益率不同；推算不等于已披露事实。")
+        for project in cash_bridge.get("project_returns", []):
+            result = (_pct(project.get("irr")) + "（" + str(project.get("basis")) + "；" + str(project.get("source")) + "）"
+                      if project.get("status") == "ok" else "不可用：" + str(project.get("reason") or "缺少独立项目现金流"))
+            lines.append(f"- {project.get('id') or '项目'} 独立 IRR：{result}。")
         for item in cash_bridge["construction_inputs"]:
-            lines.append(f"- {item['id']} / {item['type']} / {item['commercial_date']}：{item['basis']}；来源：{item['source']}")
+            project = item.get("project_return") or {}
+            project_text = (_pct(project.get("irr")) + "（" + str(project.get("basis")) + "；" + str(project.get("source")) + "）"
+                            if project.get("status") == "ok" else "不可用：" + str(project.get("reason") or "缺少独立项目现金流"))
+            before = item.get("estimated_pre_forecast_capex_cny")
+            lines.append(f"- {item['id']} / {item['type']}：投产 {item['commercial_date']}（{item.get('commercial_date_basis', '—')}）；"
+                         f"开工 {item.get('construction_start', '—')}（{item.get('construction_start_basis', '—')}）；"
+                         f"{item['basis']}；来源：{item['source']}；期前投入推算 "
+                         f"{before / 1e6 if before is not None else '—'} 百万（非实际已付）；项目 IRR：{project_text}。")
     if model.get("profile") == "oil_gas":
         lines.append(
             "- 特别收益金口径：65 美元/桶起征，5 级超额累进，"
@@ -1598,7 +1649,7 @@ def _industry_section(bundle: ReportBundle) -> str:
                 [
                     item.get("label") or item.get("key"),
                     _kpi_value(item.get("value"), item.get("unit") or ""),
-                    "公告/评估报告" if item.get("source") else "—",
+                    item.get("source") or "—",
                 ]
                 for item in tier2["anchors"]
             ]
@@ -1638,6 +1689,7 @@ def _industry_section(bundle: ReportBundle) -> str:
             }
             basis_label = {
                 "approved": "批复/核准",
+                "disclosed_benchmark": "披露执行标杆",
                 "benchmark_assumed": "标杆假设",
                 "market": "市场化",
             }
@@ -2104,7 +2156,7 @@ def render_report(bundle: ReportBundle) -> str:
             ["当前价对应基准隐含折现率", _current_irr(base)],
             ["判断", status],
             ["距 7% 买入价", gap_text],
-            ["误差边界", "±15%–20%（终值/储量寿命、正常化利润率与折现率是主要误差源）"],
+            ["误差边界", "未估计统计误差；终值/储量寿命、正常化利润率及折现率均需做敏感性分析"],
         ]
     if not unavailable and company.price_currency != company.financial_currency:
         rows.insert(
@@ -2655,6 +2707,43 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(md_table(["情景", "折现率", "报价币价值"], [
             [s, str(rate), str(value)] for s, result in bundle.valuations.items()
             for rate, value in result.hurdle_prices_quote.items()]))
+        roic = workspace.get("roic_comparison") or {}
+        if roic.get("available"):
+            lines.extend(["", "### ROIC 经营资本拆解与独立 FCFF 对照", "",
+                "此项不替换主股东现金估值；输入须同币种、同期间及经营范围。"])
+            if roic.get("scenario_source"):
+                lines.append(f"- ROIC 增长及回报情景依据：{roic['scenario_source']}。")
+            history = roic.get("historical") or {}
+            if history.get("status") == "ok":
+                lines.append(f"- ROIC {_pct(history['roic'])} = 税后经营利润率 {_pct(history['nopat_margin'])} × 投入资本周转 {history['invested_capital_turnover']:.3f}。")
+                lines.append(f"- 历史输入来源：{roic.get('historical_sources')}。")
+            for rate, value in (roic.get("valuation") or {}).items():
+                if value.get("status") == "ok":
+                    lines.append(f"- 折现率 {rate}：ROIC 法每股价值（报价币）{value['equity_value_per_share_quote']}；基期数据来源 {value['input_sources']}。")
+                    lines.extend("  - " + note for note in value.get("warnings", []))
+                else:
+                    lines.append(f"- 折现率 {rate}：不可用，{value.get('reason', '数据不足')}。")
+        tax = workspace.get("investor_tax") or {}
+        historical_tax = tax.get("historical") or {}
+        if tax.get("available") or historical_tax.get("available"):
+            lines.extend(["", "### 港股通投资者股息税情景", "",
+                "国内扣税结果不是最终到账；预测派息是假设，不是公司派息承诺，公司税前估值不变。"])
+            if historical_tax.get("available"):
+                policy = historical_tax.get("policy") or {}
+                lines.append(f"- FY{historical_tax['year']} 历史财报每股股息代理 {historical_tax['gross_dividend']} "
+                             f"{bundle.target.company.financial_currency}；按选定日期政策扣国内税后 {historical_tax['after_domestic_withholding']}。"
+                             f"来源：{historical_tax['source']}；政策：{policy.get('source')}；不等于实际到账凭证。")
+                lines.extend("  - " + note for note in historical_tax.get("notes", []))
+            for scenario, result in tax.get("scenarios", {}).items():
+                if not result.get("available"):
+                    continue
+                policy = result.get("policy") or {}
+                lines.append(f"- {scenario}：{policy.get('document')}；政策来源 {policy.get('source')}；"
+                             f"核验至 {policy.get('verified_as_of')}。")
+                lines.append(f"  国内扣税后报价币价值：{result.get('after_domestic_prices_quote')}；"
+                             f"隐含收益率：{_pct(result.get('after_domestic_irr'))}。")
+                lines.extend("  - " + note for note in result.get("notes", []))
+                lines.append("  其他预提税及退税未指定，最终到账金额不可用。")
         for scenario, result in workspace["traces"].items():
             lines.extend([f"### {scenario} 逐年推导（财报币）", result["equation"],
                 md_table(["年", "收入", "利润", "股本", "每股现金"], [

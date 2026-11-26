@@ -178,7 +178,15 @@ def test_nuclear_panel_is_pre_listing_and_uses_appraisal_anchor():
     assert anchors["appraisal_value_cny_bn"] == 55.394
     assert anchors["issue_price_cny"] == 3.36
     assert anchors["per_share_appraisal_cny"] == 3.19
+    assert anchors["hy34_feasibility_equity_irr"] == pytest.approx(0.09)
+    assert anchors["hy34_feasibility_tariff"] == pytest.approx(0.406)
+    assert anchors["hy34_feasibility_hours"] == 7000
+    disclosures = {item["key"]: item for item in panel["tier2"]["anchors"]}
+    assert "反算" in disclosures["hy34_feasibility_equity_irr"]["label"]
+    assert "非实际" in disclosures["hy34_feasibility_equity_irr"]["label"]
+    assert "1224804803.PDF" in disclosures["hy34_feasibility_equity_irr"]["source"]
     projects = panel["tier2"]["projects"]
+    assert all("project_cashflows" not in project for project in projects)
     assert len(projects) == 6
     assert sum(p["capacity_mw"] for p in projects) == 7500
     assert projects[-1]["commercial_date"] is None  # estimate resolved in cash model
@@ -205,3 +213,22 @@ def test_nuclear_operators_have_unit_tables():
         assert units
         assert sum(unit["capacity_mw"] for unit in units) > 10000
         assert any(unit["status"] == "construction" for unit in units)
+
+
+def test_cnnp_zhangzhou_units_follow_2025_annual_report():
+    from xborder.drivers import _nuclear_unit_months
+
+    company = make_company('601985.SS', sector='energy', subsector='核电')
+    panel = build_industry_panel(make_history(company, [0.2] * 7), [], provider=None)
+    units = {unit['id']: unit for unit in panel['tier2']['units']}
+    assert 'ZZ' not in units
+    first, second = units['ZZ1'], units['ZZ2']
+    assert first['commercial_date'] == '2025-01'
+    assert second['commercial_date'] == '2026-01'
+    assert first['capacity_mw'] == second['capacity_mw'] == 1212
+    assert first['ownership_pct'] == second['ownership_pct'] == 51
+    assert first['tariff_cny_kwh'] == second['tariff_cny_kwh'] == pytest.approx(.3932)
+    assert _nuclear_unit_months(first, 2025) == 12
+    assert _nuclear_unit_months(second, 2025) == 0
+    assert _nuclear_unit_months(second, 2026) == 12
+    assert '2025' in first['source'] or 'a2e11b' in first['source']
