@@ -172,11 +172,11 @@ def test_cross_scenario_failure_is_isolated(monkeypatch) -> None:
 
     original = drivers_module._project
 
-    def flaky_project(history, profile, scenario, driver, assumptions, years, panel):
+    def flaky_project(history, profile, scenario, driver, assumptions, years, panel, quote_opening=None):
         if driver.label not in ("悲观", "基准", "乐观"):
             raise ValueError("synthetic cross-scenario failure")
         return original(
-            history, profile, scenario, driver, assumptions, years, panel
+            history, profile, scenario, driver, assumptions, years, panel, quote_opening
         )
 
     monkeypatch.setattr(drivers_module, "_project", flaky_project)

@@ -90,6 +90,52 @@ companies:
   "601088.SS":
     profile: coal
     label: 中国神华
+    coal_disclosures:
+      # IFRS consolidated post-acquisition group. Cash, equity and profit in CNY millions,
+      # physical amounts in million tonnes; cumulative six-/nine-month amounts.
+      interim_source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0828/2026082802662.pdf"
+      quarterly_source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1023/2026102301449.pdf"
+      operations_source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1113/2026111300568.pdf"
+      reserve_date: "2026-06-30"
+      jorc_marketable_mt: 22590
+      quarterly_end: "2026-09-30"
+      quarterly_published: "2026-10-23"
+      owner_equity_mm: 453033
+      operations_end: "2026-10-31"
+      operations_published: "2026-11-13"
+      operations_ytd_mt: 427.2
+      h1:
+        production_mt: 249.9
+        cfo: 54664
+        capex: 27367
+        rights_acquired: 2212
+        asset_disposals: 303
+        associate_dividends: 901
+        interest_paid: 2719
+        lease_principal: 377
+        lease_interest: 13
+        group_pbt: 48028
+        group_profit: 38064
+        owner_profit: 31054
+        coal_pbt: 28918
+        own_coal_gross: 43139
+        trade_gross: 1709
+      nine_months:
+        production_mt: 381.9
+        cfo: 92700
+        capex: 44969
+        rights_acquired: 2212
+        asset_disposals: 551
+        associate_dividends: 2456
+        interest_paid: 3929
+        lease_principal: 566
+        lease_interest: 19
+        group_pbt: 72721
+        group_profit: 57675
+        owner_profit: 47317
+        coal_pbt: 43862
+        own_coal_gross: 67527
+        trade_gross: 2284
     status: ok_with_definition_break
     metrics:
       self_produced_cost_cny_t:
@@ -207,7 +253,7 @@ companies:
       - {id: SM, plant: 三门, capacity_mw: 2500, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
       - {id: HN, plant: 海南, capacity_mw: 1300, ownership_pct: 100, status: operating, commercial_date: "2019-01", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 8038}
       - {id: ZZ1, reactor_type: HPR1000, plant: 漳州, unit: 1号机组, capacity_mw: 1212, ownership_pct: 51, status: operating, commercial_date: "2025-01", tariff_cny_kwh: 0.3932, tariff_basis: disclosed_benchmark, utilization_hours: 7600, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html p39；7600小时为模型研究假设，非机组披露"}
-      - {id: ZZ2, reactor_type: HPR1000, plant: 漳州, unit: 2号机组, capacity_mw: 1212, ownership_pct: 51, status: operating, commercial_date: "2026-01", tariff_cny_kwh: 0.3932, tariff_basis: disclosed_benchmark, utilization_hours: 7600, source: "https://www.9fzt.com/detail/sh_601985_9_a2e11b14671e04249dd98aaecd8c1a18.html p39；7600小时为模型研究假设，非机组披露"}
+      - {id: ZZ2, reactor_type: HPR1000, plant: 漳州, unit: 2号机组, capacity_mw: 1212, ownership_pct: 51, status: operating, commercial_date: "2026-01-01", tariff_cny_kwh: 0.3932, tariff_basis: disclosed_benchmark, utilization_hours: 7600, source: "商运日见公司公告 https://static.cninfo.com.cn/finalpage/2026-01-05/1224917197.PDF ；容量与电价依据2025年报 https://static.cninfo.com.cn/finalpage/2026-04-30/1225257680.PDF；7600小时为模型研究假设，非机组披露"}
       - {id: TW78, reactor_type: VVER1200, plant: 田湾7/8, capacity_mw: 2530, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
       - {id: HN34, reactor_type: HPR1000, plant: 海南3/4, capacity_mw: 2400, ownership_pct: 100, status: construction, commercial_date: "2026-12", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
       - {id: SM34, reactor_type: CAP1000, plant: 三门3/4, capacity_mw: 2500, ownership_pct: 100, status: construction, commercial_date: "2027-06", tariff_cny_kwh: 0.3899, tariff_basis: company_average, utilization_hours: 7600}
@@ -398,7 +444,8 @@ companies:
         utilization_hours: 7000
         source: "https://wap.sasac.gov.cn/n2588025/n2588124/c36129935/content.html；5号2026-10首罐混凝土；6号间隔10个月、工期56个月及7000小时为同型号研究估计，未核准电价沿用山东基准假设"
     transaction:
-      closing_date: "2026-01"
+      closing_date: "2025-12-31"
+      closing_date_source: "资产交割及置入资产过户完成公告 https://static.cninfo.com.cn/finalpage/2025-12-31/1224913918.PDF"
       purchase_listing_date: "2026-01-13"
       placement_listing_date: "2026-06-10"
       inject_value_cny_bn: 55.394

@@ -12,6 +12,7 @@ and is flagged in the report.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date
 from math import isfinite
@@ -59,6 +60,26 @@ def _sum(*values: Any) -> float | None:
     numbers = [_to_float(value) for value in values]
     numbers = [n for n in numbers if n is not None]
     return sum(numbers) if numbers else None
+
+
+_DEBT_COLUMNS = ("SHORT_LOAN", "LONG_LOAN", "BOND_PAYABLE", "SHORT_BOND_PAYABLE",
+                 "NONCURRENT_LIAB_1YEAR", "LEASE_LIAB")
+
+
+def _interim_balances(balance, annual_end):
+    anchors = []
+    for row in balance.values():
+        end, filed, updated = (_date(row, k) for k in ("REPORT_DATE", "NOTICE_DATE", "UPDATE_DATE"))
+        if end is None or end <= annual_end or filed is None:
+            continue
+        debt = _sum(*(row.get(k) for k in _DEBT_COLUMNS))
+        cash, equity, total, shares = (_to_float(row.get(k)) for k in
+            ("MONETARYFUNDS", "TOTAL_PARENT_EQUITY", "TOTAL_EQUITY", "SHARE_CAPITAL"))
+        if None not in (cash, debt, equity, total, shares) and cash >= 0 and debt >= 0 and 0 < equity <= total and shares > 0:
+            anchors.append(dict(period_end=end.isoformat(), filed=max(filed,updated or filed).isoformat(),
+                cash=cash, debt=debt, equity=equity, total_equity=total, shares=shares,
+                source=f"东财F10 {row.get('SECUCODE','')} 合并资产负债表"))
+    return json.dumps(anchors,ensure_ascii=False)
 
 
 def _gross_margin_value(revenue: Any, cost_of_sales: Any) -> float | None:
@@ -455,14 +476,7 @@ class EastmoneyProvider:
                     "折旧摊销、销售或减值需按公司逐项核对，不可按统一规则推广；"
                     "本次未完成 A/H 成本项目逐项对账，毛利率尚未完全调节一致，不可直接横比。"
                 )
-            debt = _sum(
-                bal.get("SHORT_LOAN"),
-                bal.get("LONG_LOAN"),
-                bal.get("BOND_PAYABLE"),
-                bal.get("SHORT_BOND_PAYABLE"),
-                bal.get("NONCURRENT_LIAB_1YEAR"),
-                bal.get("LEASE_LIAB"),
-            )
+            debt = _sum(*(bal.get(k) for k in _DEBT_COLUMNS))
 
             if dps_note and "derived" in dps_note:
                 flags.append(dps_note)
@@ -559,6 +573,7 @@ class EastmoneyProvider:
         return years, {
             "provider": "eastmoney",
             "main_url": f"{EM_BASE}?reportName={A_MAIN}&filter=(SECUCODE=\"{secucode}\")",
+            "interim_balances": _interim_balances(balance, years[-1].period_end),
             "statement_note": "A-share annual reports via Eastmoney F10; currency CNY.",
             "current_shares": str(current_shares) if current_shares else "",
             "ttm_revenue": str(ttm_revenue) if ttm_revenue is not None else "",

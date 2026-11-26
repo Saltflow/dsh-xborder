@@ -4,7 +4,9 @@ Policy and reference values live in industry_kpis.yaml. This is a transparent
 company-level proxy, not a reactor engineering budget or a bank commitment.
 """
 
+from calendar import monthrange
 from copy import deepcopy
+from datetime import date, timedelta
 from functools import lru_cache
 from math import exp, isfinite
 from pathlib import Path
@@ -91,6 +93,29 @@ def project_return(unit: dict[str, Any]) -> dict[str, Any]:
             "reason": "项目独立完整生命周期现金流；不等同公司股价隐含收益率"}
 
 
+def balance_anchor(history):
+    quoted = history.current_price_date.isoformat()
+    return max((b for b in history.interim_balances
+                if history.latest.period_end.isoformat() < b["period_end"] <= b["filed"] <= quoted),
+               key=lambda b: b["period_end"], default=None)
+
+
+def month_boundary(d):
+    return d.year * 12 + d.month - 1 + (d.day - 1) / monthrange(d.year, d.month)[1]
+
+
+def nuclear_periods(start, quote, end_year):
+    """Intervals start inclusive, end exclusive. A quote is a close-of-day price."""
+    cursor = start + timedelta(days=1)
+    first_future = quote + timedelta(days=1)
+    while cursor.year <= end_year:
+        end = date(cursor.year + 1, 1, 1)
+        if cursor < first_future < end:
+            end = first_future
+        yield cursor, end, end <= first_future
+        cursor = end
+
+
 class NuclearCashModel:
     def __init__(
         self,
@@ -129,7 +154,9 @@ class NuclearCashModel:
             )
         if latest.total_equity <= 0 or not 0 <= latest.equity <= latest.total_equity:
             raise ValueError("核电归母权益/总权益比例无效")
-        self.parent_fraction = latest.equity / latest.total_equity
+        anchor = balance_anchor(history)
+        self.anchor_date = date.fromisoformat(anchor["period_end"]) if anchor else latest.period_end
+        self.parent_fraction = anchor["equity"] / anchor["total_equity"] if anchor else latest.equity / latest.total_equity
         self.investment_cash = latest.investment_income_cash
         self.policy = {**policy, "parent_cash_fraction": self.parent_fraction}
         self.notes.append(
@@ -148,8 +175,8 @@ class NuclearCashModel:
         self.cash = policy.get("available_cash_fin", latest.cash)
         if self.cash < 0:
             raise ValueError("可用现金不得为负")
-        self.debt = latest.debt
-        self.initial_principal = latest.debt / policy["repayment_years"]
+        self.debt = anchor["debt"] if anchor else latest.debt
+        self.initial_principal = self.debt / policy["repayment_years"]
         self.new_loans = []
         self.units = deepcopy(units)
         self.disclosures = []
@@ -323,8 +350,10 @@ class NuclearCashModel:
         utilization: float = 1.0,
         *,
         issue_price: float,
+        start: date, end: date, consolidated_from: date,
     ) -> float:
         p = self.policy
+        fraction = (end - start).days / (date(year + 1, 1, 1) - date(year, 1, 1)).days
         cfo = revenue - maintenance_revenue * utilization * self.operating_cost_margin
         investment = (
             self.investment_cash * consolidation
@@ -332,38 +361,27 @@ class NuclearCashModel:
             else 0.0
         )
         maintenance = maintenance_revenue * self.maintenance_margin
-        construction = (
-            sum(
-                max(0, min((year + 1) * 12, end) - max(year * 12, begin)) * monthly
-                for begin, end, monthly in self.capex
-            )
-            * consolidation
+        construction = sum(
+            max(0, min(month_boundary(end), stop) - max(month_boundary(consolidated_from), begin)) * monthly
+            for begin, stop, monthly in self.capex
         )
         opening_debt = self.debt
         placement = 0.0
-        placement_date = month_index(self.transaction.get("placement_listing_date"))
-        if placement_date is not None and placement_date // 12 == year:
+        listing = self.transaction.get("placement_listing_date")
+        placement_date = date.fromisoformat(listing if len(listing) != 7 else listing + "-01") if listing else None
+        if placement_date is not None and start <= placement_date < end:
             placement = float(self.transaction.get("placement_raise_cny_bn") or 0) * 1e9
-        principal = min(
-            opening_debt,
-            (
-                self.initial_principal
-                if year <= self.base_year + p["repayment_years"]
-                else 0
-            )
-            + sum(
-                amount / p["repayment_years"]
-                for start, amount in self.new_loans
-                if start <= year < start + p["repayment_years"]
-            ),
-        )
+        scheduled = self.initial_principal if year <= self.base_year + p["repayment_years"] else 0.0
+        scheduled += sum(amount / p["repayment_years"] for first, amount in self.new_loans
+                         if first <= year < first + p["repayment_years"])
+        principal = min(opening_debt, fraction * scheduled)
         last_debt_year = max(
             [self.base_year + p["repayment_years"]]
             + [start + p["repayment_years"] - 1 for start, _ in self.new_loans]
         )
-        if year >= last_debt_year:
+        if year >= last_debt_year and end == date(year+1, 1, 1):
             principal = opening_debt  # contractual final payment clears float residue
-        interest = opening_debt * p["loan_rate"]
+        interest = opening_debt * p["loan_rate"] * fraction
         gap = max(
             0.0,
             construction
@@ -377,7 +395,7 @@ class NuclearCashModel:
         )
         borrowing = min(gap, construction * p["debt_fraction"])
         # Mid-year draw assumption: half a year's interest on new loans.
-        interest += borrowing * p["loan_rate"] / 2
+        interest += borrowing * p["loan_rate"] * fraction / 2
         if borrowing:
             self.new_loans.append((max(year + 1, self.last_cod_year + 1), borrowing))
         self.debt += borrowing - principal
@@ -394,12 +412,15 @@ class NuclearCashModel:
                             self.cash * self.parent_fraction + placement, issue_price)
         equity_cash = funding["distribution"]
         # Unspent reserves are released once at the finite asset's end.
-        release = funding["closing_cash"] if year == self.end_year else 0.0
+        release = funding["closing_cash"] if year == self.end_year and end == date(year+1, 1, 1) else 0.0
         funding["closing_cash"] -= release
         equity_cash += release
         self.rows.append(
             {
                 "year": year,
+                "period_start": start.isoformat(),
+                "period_end": (end - timedelta(days=1)).isoformat(),
+                "opening_debt": opening_debt,
                 "operating_cash": cfo,
                 "investment_cash": investment,
                 "parent_cash_fraction": self.parent_fraction,

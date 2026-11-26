@@ -25,7 +25,7 @@ def nuclear_bundle(*, unavailable=True):
     h = history(company("TEST", "energy", "nuclear"))
     p = panel("nuclear")
     if unavailable:
-        h.current_price_date = date(2026, 11, 20)
+        h.current_price_date = date(2025, 12, 30)  # precedes the available FY2025 statement
     model = build_driver_model(h, p, assumptions(), 7)
     if unavailable:
         assert model["status"] == "unavailable"

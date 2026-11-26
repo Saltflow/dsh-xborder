@@ -11,7 +11,12 @@ from hashlib import sha256
 from math import isfinite
 
 from . import models
-from .cashflow import cash_flow_value, terminal_value_at_horizon, valuation_years
+from .cashflow import (
+    cash_flow_value,
+    discount_year,
+    terminal_value_at_horizon,
+    valuation_years,
+)
 from .config import Settings
 from .drivers import build_driver_model, dcf_path, nuclear_timing_conflict
 from .investor_tax import dividend_tax_quote, investor_dividend_valuation
@@ -147,13 +152,14 @@ def trace(projection, hurdles, fx):
         result.append(dict(year=row.year, inputs=inputs.get(row.year, {}), calculation=details.get(row.year, {}),
             revenue=row.revenue, net_income=row.net_income, shares=row.shares,
             cash_per_share=cash, equity=row.equity,
-            pv={str(r): cash/(1+r)**i if cash is not None else None for r in hurdles}))
+            discount_years=discount_year(projection,i),
+            pv={str(r): cash/(1+r)**discount_year(projection,i) if cash is not None else None for r in hurdles}))
     terminals = {}
     for rate in hurdles:
         terminal = terminal_value_at_horizon(projection, rate)
         # Lifecycle has no terminal; reserve tail is valued at explicit horizon.
         horizon = len(projection.years)
-        terminals[str(rate)] = terminal / scale / (1+rate)**horizon if terminal is not None and scale else None
+        terminals[str(rate)] = terminal / scale / (1+rate)**discount_year(projection,horizon) if terminal is not None and scale else None
     return dict(years=result, terminal_pv=terminals,
         net_cash_per_share=-projection.net_debt/shares if projection.cash_flow_basis == "fcff" else 0,
         fx=fx, basis=projection.cash_flow_basis, terminal_mode=projection.terminal_mode,
@@ -323,8 +329,11 @@ def prepare(bundle, snapshot=None, request=None):
         project_inputs.update(requested_projects)
     elif model == "coal":
         existing = original.industry.get("tier2", {}).get("coal_reserve_inputs")
-        if existing:
-            project_inputs = {s: {"coal_reserve_inputs": deepcopy(existing)} for s in SCENARIOS}
+        for scenario in SCENARIOS:
+            projection = defaults.get("projections", {}).get(scenario)
+            plan = projection.bridge.get("coal_reserve_inputs", existing) if projection else existing
+            if plan:
+                project_inputs[scenario] = {"coal_reserve_inputs": deepcopy(plan)}
         project_inputs.update(requested_projects)
     tax_context = deepcopy((request or {}).get("investor_tax"))
     roic_inputs = deepcopy((request or {}).get("roic_inputs"))

@@ -55,6 +55,23 @@ const text = n => (n?.children || []).map(c => typeof c === 'object' ? text(c) :
 const find = (tree, predicate) => nodes(tree).find(predicate)
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+test('DCF chart separates the quotation and the short first period on the time axis', () => {
+  const points = [
+    {year: 2026, date: '2026-11-23', value: 3},
+    {year: 2026, date: '2026-12-31', value: 2},
+    {year: 2027, date: '2027-12-31', value: 1},
+  ]
+  const tree = harness().render('DriverDcfBeamChart', {t: k => k, summary: {
+    asOf: points[0].date, driverModel: {dcfPaths: {hurdle: {base: points}}},
+  }})
+  const line = find(tree, node => node.props.className === 'xb-beam-line xb-beam-base')
+  const x = Array.from(line.props.d.matchAll(/[ML]([\d.]+),/g), match => Number(match[1]))
+  assert.equal(x.length, 3)
+  assert.ok(Math.abs((x[1]-x[0])/(x[2]-x[1]) - 38/365) < 0.001)
+  assert.ok(text(tree).includes('2026-11-23'))
+  assert.ok(text(tree).includes('2027-12-31'))
+})
+
 test('Host summary preserves paired TTM provenance without inventing missing fields', () => {
   const notes = {
     ttm_period_end: '2026-09-30',
@@ -230,6 +247,12 @@ test('Host -> Python -> report/summary replay uses the same fixed snapshot', asy
     assert.equal(result.workbench.recipe.snapshot.id, workspace.recipe.snapshot.id)
     assert.equal(result.summary.buyPrice, result.workbench.prices.base['0.07'])
     assert.ok(result.report.includes(result.workbench.result_id))
+    const invalid = await fetch(`http://127.0.0.1:${server.address().port}/xborder/recalculate`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-xborder-client': 'web' },
+      body: JSON.stringify({ ...workspace.recipe, hurdles: [-1] }),
+    })
+    assert.equal(invalid.status, 422)
+    assert.equal((await invalid.json()).error, 'invalid-experiment')
     assert.equal(fs.existsSync(path.join(cache, 'research-index.json')), false)
   } finally {
     await new Promise(resolve => server.close(resolve))
@@ -341,6 +364,29 @@ test('coal plan editor sends per-scenario input without inserting amounts', () =
   find(tree, n => n.type === 'button' && text(n) === '计算并更新全部图表').props.onClick()
   assert.equal(calls[0].project_inputs.base.coal_reserve_inputs.reserves_tonnes, 100)
   assert.equal(calls[0].project_inputs.low.coal_reserve_inputs.reserves_tonnes, null)
+})
+
+test('default coal plan can be edited in real units without changing other scenarios', () => {
+  const calls = [], view = harness((url, options) => { calls.push(JSON.parse(options.body)); return new Promise(() => {}) })
+  const editor = JSON.parse(JSON.stringify(workspace))
+  editor.recipe.model_id = 'coal'
+  editor.model = { name: '煤炭', parameters: [], formulas: [], required: '储量' }
+  editor.recipe.parameters = editor.defaults = {low:{}, base:{}, high:{}}
+  const initial = {basis:'fcfe_total', currency:'CNY', reserves_as_of:'2026-09-30', reserves_tonnes:9e6,
+    annual_plan:[{year:2027, production_tonnes:4e6, coal_cash_per_tonne:85, noncoal_cash:5e8}],
+    noncoal_tail_value:2e9, sources:{noncoal_cash:'分部现金估计'}}
+  editor.recipe.project_inputs = Object.fromEntries(['low','base','high'].map(sc => [sc, {coal_reserve_inputs:structuredClone(initial)}]))
+  const props = {workspace:editor,summary,onResult(){},onDirty(){}}
+  let tree = view.render('ValuationWorkbench', props)
+  const cash = find(tree, n => n.props['aria-label'] === '基准 2027 非煤现金')
+  assert.equal(cash.props.value, 5)
+  cash.props.onChange({target:{value:'4.25'}})
+  tree = view.render('ValuationWorkbench', props)
+  find(tree, n => n.type==='button' && text(n)==='计算并更新全部图表').props.onClick()
+  const edited = calls[0].project_inputs
+  assert.equal(edited.base.coal_reserve_inputs.annual_plan[0].noncoal_cash, 4.25e8)
+  assert.match(edited.base.coal_reserve_inputs.sources.noncoal_cash,/用户调整.*分部现金估计/)
+  assert.deepEqual(edited.low.coal_reserve_inputs, initial)
 })
 
 test('investor tax and ROIC inputs replay without changing gross assumptions', () => {

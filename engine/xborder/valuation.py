@@ -21,6 +21,7 @@ from typing import Callable
 
 from .cashflow import (
     cash_flow_value,
+    discount_year,
     resolve_cash_flow,
     terminal_value_at_horizon,
     valuation_years,
@@ -429,9 +430,9 @@ def price_for_hurdle(projection: Projection, hurdle: float) -> float | None:
     terminal = perpetual_terminal_value(projection, hurdle)
     if terminal is None or not isfinite(terminal):
         return None
-    pv = sum(flow / ((1.0 + hurdle) ** index)
+    pv = sum(flow / ((1.0 + hurdle) ** discount_year(projection,index))
              for index, flow in enumerate(flows, start=1))
-    pv += terminal / ((1.0 + hurdle) ** len(years))
+    pv += terminal / ((1.0 + hurdle) ** discount_year(projection,len(years)))
     if fcff:
         shares = years[-1].shares
         if shares is None or not isfinite(shares) or shares <= 0:

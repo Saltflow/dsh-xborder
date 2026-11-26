@@ -66,6 +66,12 @@ def valuation_years(projection: Projection) -> list[ProjectionYear]:
     return [*projection.years, *projection.cash_flow_tail]
 
 
+def discount_year(projection: Projection, index: int) -> float:
+    """Time from quote close to a year-end payment (one-based period index)."""
+    timing = projection.bridge.get("cash_flow_schedule") if projection.terminal_mode == "nuclear_lifecycle" else None
+    return timing[index-1].get("discount_years", index) if timing and index else index
+
+
 def cash_flow_value(projection: Projection, year: ProjectionYear) -> float | None:
     if projection.cash_flow_basis == "fcfe":
         return year.fcf / year.shares if year.fcf is not None and year.shares and year.shares > 0 else None

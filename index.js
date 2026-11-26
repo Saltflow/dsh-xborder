@@ -703,7 +703,7 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
       if (code !== 0) {
         finish({
           ok: false,
-          error: 'research-failed',
+          error: experiment && code === 2 ? 'invalid-experiment' : 'research-failed',
           message: readableError(stderr, `研究进程退出码 ${code}`),
           detail: stderr.trim().slice(-3000),
           stderr: stderr.trim(),
@@ -1079,7 +1079,7 @@ export function apply(ctx, config) {
               )
               sendJson(
                 response,
-                result.error === 'engine-missing' ? 503 : 500,
+                result.error === 'engine-missing' ? 503 : result.error === 'invalid-experiment' ? 422 : 500,
                 result,
               )
               return

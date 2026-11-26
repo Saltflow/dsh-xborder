@@ -122,6 +122,88 @@ def project_coal_reserves(*, reserves_tonnes, base_production_tonnes, annual_pla
                 method="煤炭单位现金按实际产量线性缩放；非煤预测期后价值为独立输入")
 
 
+def disclosed_coal_plan(facts, quote, scenario, years):
+    """Estimate operating shareholder cash from two post-deal consolidated disclosures.
+
+    Amounts in both cumulative observations are RMB millions, output is in RMB.
+    Every observation uses the same consolidated perimeter, including trading.
+    Treat cash remaining after investment, leases and interest as available to
+    equity with no recurring net borrowing. Allocate the parent's portion by
+    relative profits; the residual includes consolidation and head office.
+    """
+    from datetime import date
+
+    quarterly_end = date.fromisoformat(facts["quarterly_end"])
+    if quote is None or quote < date.fromisoformat(facts["quarterly_published"]):
+        raise ValueError("报价日早于已整理煤炭分部财务披露，不能使用未来资料")
+    reserve_date = date.fromisoformat(facts["reserve_date"])
+    h1, ytd = facts["h1"], facts["nine_months"]
+    quarter = {key: value - h1[key] for key, value in ytd.items()}
+    document = facts["quarterly_source"]
+    end = quarterly_end
+    cumulative = ytd["production_mt"]
+    daily = quarter["production_mt"] / (end - reserve_date).days
+    physical_source = document
+    if quote >= date.fromisoformat(facts["operations_published"]):
+        end = date.fromisoformat(facts["operations_end"])
+        cumulative = facts["operations_ytd_mt"]
+        daily = (cumulative - ytd["production_mt"]) / (end - quarterly_end).days
+        physical_source = facts["operations_source"]
+    mined = cumulative - h1["production_mt"]
+    since = (quote - end).days
+    reserves = (facts["jorc_marketable_mt"] - mined - daily * since) * 1e6
+
+    def operating(row, months):
+        parent_cash = (row["cfo"] - row["capex"] - row["rights_acquired"] + row["asset_disposals"]
+                       + row["associate_dividends"] - row["interest_paid"] - row["lease_principal"]
+                       - row["lease_interest"]) * row["owner_profit"] / row["group_profit"]
+        mining_share = (row["coal_pbt"] / row["group_pbt"] * row["own_coal_gross"]
+                        / (row["own_coal_gross"] + row["trade_gross"]))
+        unit_cash = parent_cash * mining_share / row["production_mt"]
+        other_cash = parent_cash * (1 - mining_share) * 1e6 * 12 / months
+        output = row["production_mt"] * 1e6 * 12 / months
+        return output, unit_cash, other_cash, mining_share
+
+    base = operating(ytd, 9)
+    observations = [operating(h1, 6), base, operating(quarter, 3)]
+    # Independent downside/upside for the three editable operating assumptions.
+    # The terminal net-asset allocation uses the same observed nine-month split.
+    if scenario == "base":
+        production, unit, other = base[:3]
+    else:
+        select = {"low": min, "high": max}[scenario]
+        production, unit, other = (select(row[i] for row in observations) for i in range(3))
+    interim = facts["interim_source"]
+    basis = (f"半年报 {interim} 业务回顾及财务报表；三季报 {document} pp.10–13,17–22。"
+             "重组后合并；归母现金代理=(CFO−资本支出−新增使用权+处置回款+联营股息−付息−租赁本息)"
+             "×归母/合并净利润。假设日常净借款为零，剔除一次性收购及配套融资。"
+             "采矿权重=煤炭分部税前利润/集团税前利润×自产毛利/(自产+外购毛利)。"
+             "按利润分摊集团现金，分部未披露独立现金流；其余包含贸易、其他业务及抵销。")
+    method = {"base": "前三季度累计年化", "low": "上半年、单三季及前三季分别年化后各变量取低值",
+              "high": "上半年、单三季及前三季分别年化后各变量取高值"}[scenario]
+    calibration = "；".join(
+        f"{label}年化产量{row[0]/1e6:.2f}百万吨、采矿现金{row[1]:.2f}元/吨、其他现金{row[2]/1e8:.2f}亿元"
+        for label, row in zip(("上半年", "前三季", "单三季"), observations))
+    sources = {
+        "reserves": (f"{interim} p.30：{reserve_date} JORC可售储量{facts['jorc_marketable_mt']:g}百万吨，"
+                     f"减截至{end}已产{mined:g}百万吨（{physical_source}）；再减{since}天×"
+                     f"{daily:.6f}百万吨/日得到{quote}估算。假设商品煤产量一比一耗用可售储量、无新增储量。"),
+        "base_production": f"{document} p.10：前三季商品煤{ytd['production_mt']}百万吨×12/9。",
+        "coal_cash": f"{basis}{method}：{calibration}。自产现金除商品煤产量，销售与生产的库存变动按期间平均处理。",
+        "noncoal_cash": f"{basis}{method}。未来现金按报价日起每满12个月支付；期间现金不重复计入。",
+        "coal_tail": "经营延续假设：七年后按末期产量及单位现金开采至耗尽，末年按余量折算。",
+        "noncoal_tail": (f"{document} p.20：归母账面权益{facts['owner_equity_mm']}百万元，"
+                         f"乘其他业务税前利润估算占比{1-base[3]:.2%}。假设维持资本后期末按此账面代理退出，"
+                         "交易及运输对自有矿的依赖、实际出售折价与关闭费用可在研究情景中调整。"),
+    }
+    return dict(reserves_as_of=quote.isoformat(), reserves_tonnes=reserves,
+                base_production_tonnes=base[0], basis="fcfe_total", currency="CNY", sources=sources,
+                annual_plan=[dict(year=quote.year + i, production_tonnes=production,
+                                  coal_cash_per_tonne=unit, noncoal_cash=other) for i in range(1, years + 1)],
+                coal_tail=dict(annual_production_tonnes=production, coal_cash_per_tonne=unit),
+                noncoal_tail_value=facts["owner_equity_mm"] * 1e6 * (1 - base[3]))
+
+
 def coal_tail_value(model, rate):
     """Value the finite coal tail at the end of explicit years; exclude non-coal."""
     r = _number(rate, "折现率")

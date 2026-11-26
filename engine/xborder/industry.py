@@ -504,6 +504,7 @@ def _curated_panel(company: Company, profile: str) -> dict[str, Any]:
         "label": entry.get("label") or PROFILE_LABELS.get(profile, profile),
         "status": entry.get("status") or "partial",
         "metrics": _metrics_from_curated(entry, entry.get("status") or "partial"),
+        **({"coal_disclosures": entry["coal_disclosures"]} if "coal_disclosures" in entry else {}),
         "projects": entry.get("projects") or [],
         "units": entry.get("units") or [],
         "transaction": entry.get("transaction") or {},

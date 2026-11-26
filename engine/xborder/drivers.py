@@ -9,12 +9,13 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from statistics import median
 from typing import Any
 
 from .cashflow import (
     cash_flow_value,
+    discount_year,
     resolve_cash_flow,
     steady_equity_cash,
     terminal_value_at_horizon,
@@ -28,7 +29,7 @@ from .models import (
     Projection,
     ProjectionYear,
 )
-from .nuclear import NuclearCashModel
+from .nuclear import NuclearCashModel, balance_anchor, month_boundary, nuclear_periods
 from .paths import statement_path
 
 SUPPORTED = {"coal", "oil_gas", "insurance", "bank", "nuclear", "nuclear_platform"}
@@ -312,13 +313,7 @@ def _date_or_month(raw: Any) -> date | None:
 
 
 def nuclear_timing_conflict(history, panel, project_overrides=None):
-    """Reject a dated nuclear event already inside the quoted-price history.
-
-    Nuclear cash and debt start at the latest annual statement.  The existing
-    bridge treats all later project and transaction events as future annual
-    flows; it cannot reconcile events already occurred by the quote date.
-    Month-only dates are intervals, not evidence of an exact first-of-month day.
-    """
+    """Check input structure, fiscal calendar and absence of future disclosures."""
     nuclear_profiles = {"nuclear", "nuclear_platform"}
     if panel.get("profile") not in nuclear_profiles and panel.get("research_profile") not in nuclear_profiles:
         return None
@@ -331,18 +326,6 @@ def nuclear_timing_conflict(history, panel, project_overrides=None):
     filed = history.latest.filing_date
     if filed and quoted < filed:
         return f"报价日{quoted}早于财报披露日{filed}，无法以事后财务数据估值"
-
-    from calendar import monthrange
-
-    def overlaps(raw):
-        start = _date_or_month(raw)
-        if start is None:
-            return False
-        if len(str(raw).strip()) == 7:
-            end = date(start.year, start.month, monthrange(start.year, start.month)[1])
-        else:
-            end = start
-        return end > base and start <= quoted
 
     tier2 = panel.get("tier2", {})
     if not isinstance(tier2, dict):
@@ -358,13 +341,6 @@ def nuclear_timing_conflict(history, panel, project_overrides=None):
         transaction = tier.get("transaction", {})
         if not isinstance(transaction, dict):
             return "核电项目资料格式错误：交易资料必须为对象，已停止估值"
-        for key, label in (("closing_date", "资产交割"),
-                           ("purchase_listing_date", "资产购买股份上市"),
-                           ("placement_listing_date", "配套融资股份上市")):
-            raw = transaction.get(key)
-            if overlaps(raw):
-                return (f"核电估值时点未对齐：{label}日期{raw}已发生或可能已发生于报价日{quoted}前，"
-                        f"现金/债务桥仍从财报基准日{base}起按全年预测；须提供同日余额及已发生现金流衔接")
         for field in ("units", "projects"):
             units = tier.get(field, [])
             if not isinstance(units, list):
@@ -372,30 +348,12 @@ def nuclear_timing_conflict(history, panel, project_overrides=None):
             for unit in units:
                 if not isinstance(unit, dict):
                     return "核电项目资料格式错误：每个机组必须为对象，已停止估值"
-                raw = unit.get("commercial_date")
-                if overlaps(raw):
-                    return (f"核电估值时点未对齐：项目{unit.get('id') or unit.get('unit') or '—'}"
-                            f"商运日期{raw}已发生或可能已发生于报价日{quoted}前，"
-                            f"现金/债务桥仍从财报基准日{base}起按全年预测；须提供同日余额及已发生现金流衔接")
     return None
 
 
-def _year_fraction(year: int, start: date | None) -> float:
-    """Fraction of ``year`` from ``start`` to year end (0..1, day-weighted)."""
-
-    if start is None:
-        return 1.0
-    year_start = date(year, 1, 1)
-    year_end = date(year + 1, 1, 1)
-    if start <= year_start:
-        return 1.0
-    if start >= year_end:
-        return 0.0
-    return (year_end - start).days / (year_end - year_start).days
-
-
 def _shares_for_year(
-    year: int, pre_shares: float, segments: list[tuple[date, float]]
+    year: int, pre_shares: float, segments: list[tuple[date, float]],
+    period_start: date | None = None, period_end: date | None = None
 ) -> float:
     """Day-weighted average share count for ``year``.
 
@@ -406,6 +364,8 @@ def _shares_for_year(
 
     year_start = date(year, 1, 1)
     year_end = date(year + 1, 1, 1)
+    year_start = period_start or year_start
+    year_end = period_end or year_end
     boundaries: list[tuple[date, float]] = [(date.min, pre_shares), *segments]
     total_days = 0
     weighted = 0.0
@@ -621,18 +581,21 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]
     start_year = years[0].year - 1
     points: list[dict[str, float | int]] = []
     for horizon in range(0, len(projection.years) + 1):
+        origin = discount_year(projection, horizon)
         present = 0.0
         for index in range(horizon, count):
             cash = flows[index]
-            present += (cash or 0.0) / ((1.0 + rate) ** (index + 1 - horizon))
-        present += terminal / ((1.0 + rate) ** (count - horizon))
+            present += (cash or 0.0) / ((1.0 + rate) ** (discount_year(projection,index+1) - origin))
+        present += terminal / ((1.0 + rate) ** (discount_year(projection,count) - origin))
         if projection.cash_flow_basis == "fcff":
             shares = years[-1].shares
             present = (present - projection.net_debt) / shares if shares else 0.0
         points.append(
             {
                 "horizon": horizon,
-                "year": start_year + horizon,
+                "year": (int(projection.bridge["valuation_date"][:4]) if not horizon and "valuation_date" in projection.bridge else start_year+horizon),
+                **({"date": projection.bridge["valuation_date"] if not horizon else f"{start_year+horizon}-12-31"}
+                   if "valuation_date" in projection.bridge else {}),
                 "value": present,
             }
         )
@@ -789,6 +752,16 @@ def _nuclear_unit_revenue_detail(
     return revenue_cny, generation_twh
 
 
+def _unit_period_fraction(unit, year, active, end):
+    """Share of the unit's annual output inside the consolidated interval."""
+    months = _nuclear_unit_months(unit, year)
+    if not months:
+        return 0.0
+    cod = _date_or_month(unit.get("commercial_date"))
+    start = max(active, cod) if cod else active
+    return max(0, month_boundary(end) - month_boundary(start)) / months
+
+
 def _nuclear_unit_revenue(
     unit: dict[str, Any],
     year: int,
@@ -901,15 +874,24 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
     """Value only an explicit coal/non-coal cash plan, never a made-up split."""
     from math import isfinite
 
-    from .coal_reserves import project_coal_reserves
+    from .coal_reserves import disclosed_coal_plan, project_coal_reserves
 
-    inputs = (panel.get("tier2") or {}).get("coal_reserve_inputs")
+    tier = panel.get("tier2") or {}
+    inputs = tier.get("coal_reserve_inputs")
+    if "coal_reserve_inputs" not in tier and tier.get("coal_disclosures"):
+        inputs = disclosed_coal_plan(tier["coal_disclosures"], history.current_price_date, scenario, forecast_years)
     if not isinstance(inputs, dict):
         raise ValueError("煤炭估值缺少可采储量、产量、煤/非煤现金及非煤尾值的有来源分拆；已暂停估值，不使用永续代替")
+    original_inputs = inputs
     inputs = deepcopy(inputs)
     as_of = inputs.pop("reserves_as_of", None)
-    if as_of != history.latest.period_end.isoformat():
-        raise ValueError("煤炭可采储量基准日须与最新完整财年末一致；其他日期须先调整并注明依据")
+    quoted = history.current_price_date
+    if quoted and as_of == quoted.isoformat():
+        anchor = quoted
+    elif as_of == history.latest.period_end.isoformat():
+        anchor = history.latest.period_end
+    else:
+        raise ValueError("煤炭可采储量基准日须为报价日或财年末，须先衔接储量并注明依据")
     if inputs.get("currency") != history.company.financial_currency:
         raise ValueError("煤炭和非煤现金流必须以财报币提供")
     try:
@@ -917,9 +899,9 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
     except TypeError as error:
         raise ValueError(f"煤炭分部输入不完整：{error}") from error
     rows_data = data["rows"]
-    expected = list(range(history.latest.year + 1, history.latest.year + forecast_years + 1))
+    expected = list(range(anchor.year + 1, anchor.year + forecast_years + 1))
     if [row["year"] for row in rows_data] != expected:
-        raise ValueError("煤炭年度现金计划须从最新财年次年起，覆盖完整预测窗口")
+        raise ValueError("煤炭年度现金计划须从储量基准日起按完整年度连续预测")
     shares = history.current_shares if history.current_shares is not None else history.latest.shares
     if isinstance(shares, bool) or not isinstance(shares, (int, float)) or not isfinite(shares) or shares <= 0:
         raise ValueError("煤炭估值缺少有效股本")
@@ -946,7 +928,8 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
     if basis == "fcff":
         warnings.append("企业现金流的隐含折现率不代表股东 IRR；净债务仅扣除一次。")
     return Projection(scenario=scenario, label=driver.label, years=rows, assumptions={},
-        bridge={"coal_reserves": {**data, "reserves_as_of": as_of}}, warnings=warnings,
+        bridge={"coal_reserves": {**data, "reserves_as_of": as_of},
+                "coal_reserve_inputs": original_inputs}, warnings=warnings,
         cash_flow_basis=basis, net_debt=net_debt, terminal_mode="coal_finite")
 
 
@@ -958,6 +941,7 @@ def _project(
     assumptions: Assumptions,
     forecast_years: int,
     panel: dict[str, Any],
+    quote_opening: dict | None = None,
 ) -> Projection:
     if profile == "coal":
         return _coal_projection(history, scenario, driver, forecast_years, panel)
@@ -1252,55 +1236,107 @@ def _project(
                 )
         for unit in units:
             warnings.extend(_nuclear_unit_notes(unit, latest.year + 1))
-        for index in range(1, nuclear_cash.end_year - latest.year + 1):
-            driver_values = annual(source_values, index - 1)
-            year = latest.year + index
+        quote = history.current_price_date
+        anchor = balance_anchor(history)
+        if anchor:
+            equity = anchor["equity"]
+        elapsed_rows = []
+        share_shift = 0.0
+        if share_schedule and anchor:
+            count_at_anchor = share_schedule["pre_shares"]
+            for listed, count in share_schedule["segments"]:
+                if listed <= nuclear_cash.anchor_date:
+                    count_at_anchor = count
+            share_shift = anchor["shares"] - count_at_anchor
+        first_year = (quote + timedelta(days=1)).year
+        bridge_date = dict(valuation_date=quote.isoformat(), statement_date=nuclear_cash.anchor_date.isoformat(),
+            source=anchor["source"] if anchor else "最新完整财年合并资产负债表", elapsed_periods=elapsed_rows)
+        period_anchor = nuclear_cash.anchor_date
+        if quote_opening:
+            # A scenario starts with exactly the balances estimated using the frozen snapshot.
+            bridge_date = deepcopy(quote_opening)
+            period_anchor = quote
+            nuclear_cash.debt = quote_opening["opening_debt"]
+            nuclear_cash.new_loans = list(quote_opening["loan_schedule"])
+            nuclear_cash.cash = quote_opening["opening_consolidated_cash"]
+            reference_cash = anchor["cash"] if anchor else latest.cash
+            if driver_values.get("available_cash_fin", reference_cash) != reference_cash:
+                nuclear_cash.cash = driver_values["available_cash_fin"]
+            equity = quote_opening["opening_equity"]
+            scheduled_shares = anchor["shares"] if anchor else shares
+            if share_schedule:
+                scheduled_shares = share_schedule["pre_shares"] + share_shift
+                for listed, count in share_schedule["segments"]:
+                    if listed <= quote:
+                        scheduled_shares = count + share_shift
+            issued_shares = quote_opening["opening_shares"] - scheduled_shares
+        for start, end, elapsed in nuclear_periods(period_anchor, quote, nuclear_cash.end_year):
+            year = start.year
+            driver_values = annual(source_values, max(0, year-first_year))
+            active = max(start, closing_date) if closing_date else start
+            # Commissioning is month-based. A month-only date acts from month start.
+            consolidation = max(0,(end-active).days)/(date(year+1,1,1)-date(year,1,1)).days
             utilization_factor = driver_values["utilization_factor"]
             tariff_factor = driver_values["tariff_factor"]
+            if elapsed:
+                utilization_factor = tariff_factor = 1.0
             full_revenue = 0.0
             full_generation_twh = 0.0
             for unit in units:
                 unit_revenue, unit_generation = _nuclear_unit_revenue_detail(
                     unit, year, utilization_factor, tariff_factor
                 )
-                full_revenue += unit_revenue
-                full_generation_twh += unit_generation
-            consolidation = (
-                _year_fraction(year, closing_date)
-                if profile == "nuclear_platform"
-                else 1.0
-            )
-            # Revenue/profit follow the asset-closing date; the share count
-            # follows each issuance's own listing date (see share_schedule).
-            revenue = full_revenue * consolidation
-            net_income = full_revenue * target_margin * consolidation
-            maintenance_revenue = sum(gross_revenue(u, year, 1.0, 1.0) for u in units) * consolidation
-            cash_revenue = sum(gross_revenue(u, year, utilization_factor, tariff_factor) for u in units) * consolidation
-            equity_cash = nuclear_cash.year(year, cash_revenue, maintenance_revenue, consolidation, utilization_factor, issue_price=driver_values.get("issue_price_fin", history.current_price_fin))
-            generation_twh = full_generation_twh * consolidation
+                weight = _unit_period_fraction(unit, year, active, end)
+                full_revenue += unit_revenue * weight
+                full_generation_twh += unit_generation * weight
+            revenue = full_revenue
+            net_income = revenue * target_margin
+            maintenance_revenue = sum(gross_revenue(u, year, 1.0, 1.0)
+                * _unit_period_fraction(u, year, active, end) for u in units)
+            cash_revenue = maintenance_revenue * utilization_factor * tariff_factor
+            if not elapsed and not rows:
+                if not quote_opening:
+                    bridge_date.update(loan_schedule=list(nuclear_cash.new_loans), opening_consolidated_cash=nuclear_cash.cash)
+                bridge_date["forecast_opening_parent_cash"] = nuclear_cash.cash * nuclear_cash.parent_fraction
+            equity_cash = nuclear_cash.year(year, cash_revenue, maintenance_revenue, consolidation, utilization_factor,
+                issue_price=driver_values.get("issue_price_fin",history.current_price_fin),
+                start=start, end=end, consolidated_from=active)
+            generation_twh = full_generation_twh
+            if not rows and not elapsed and elapsed_rows and history.current_shares:
+                # Roll-forward gap issues are estimates. Replace the quoted share base
+                # with reported current shares; only subsequent issues dilute the buyer.
+                issued_shares += history.current_shares - elapsed_rows[-1]["closing_shares"]
+            quote_shares = (anchor["shares"] if anchor else shares) + issued_shares
+            if share_schedule:
+                initial = share_schedule["pre_shares"]
+                for listed, count in share_schedule["segments"]:
+                    if listed < start:
+                        initial = count
+                quote_shares = initial + share_shift + issued_shares
             if share_schedule is not None:
                 period_shares = _shares_for_year(
                     year,
                     share_schedule["pre_shares"],
-                    share_schedule["segments"],
-                )
+                    share_schedule["segments"], start, end,
+                ) + share_shift
             else:
-                period_shares = shares
+                period_shares = anchor["shares"] if anchor else shares
             # EPS uses date-weighted disclosed tranches; year-end cash belongs
             # to all shares outstanding at distribution. Assumed gap issuance
             # is booked at year start (annual convention disclosed in report).
-            end_shares = shares
+            end_shares = anchor["shares"] if anchor else shares
             if share_schedule is not None:
                 end_shares = share_schedule["pre_shares"]
-                for start, count in share_schedule["segments"]:
-                    if start <= date(year, 12, 31):
+                for listing, count in share_schedule["segments"]:
+                    if listing < end:
                         end_shares = count
+                end_shares += share_shift
             issued_shares += nuclear_cash.rows[-1]["new_shares"]
             period_shares += issued_shares
             end_shares += issued_shares
             nuclear_cash.rows[-1]["closing_shares"] = end_shares
             nuclear_cash.rows[-1]["eps_weighted_shares"] = period_shares
-            if not bridge:
+            if not bridge and not elapsed:
                 bridge = {
                     "year": year,
                     "capacity_mw": sum(unit["capacity_mw"] for unit in units),
@@ -1336,6 +1372,14 @@ def _project(
             cash_row["opening_equity"] = equity
             equity += net_income - equity_cash + cash_row["equity_raised"] + cash_row["placement_cash"]
             cash_row["closing_equity"] = equity
+            if elapsed:
+                elapsed_rows.append(nuclear_cash.rows.pop())
+                continue
+            if not rows and not quote_opening:
+                bridge_date.update(opening_parent_cash=cash_row["opening_cash"], opening_debt=cash_row["opening_debt"],
+                    opening_equity=cash_row["opening_equity"], opening_shares=quote_shares, disclosed_anchor=anchor)
+            cash_row["discount_years"] = (year-first_year) + (
+                date(first_year,12,31) - quote).days / (date(first_year+1,1,1)-date(first_year,1,1)).days
             rows.append(
                 ProjectionYear(
                     year=year,
@@ -1367,6 +1411,22 @@ def _project(
                     f"差额 {7500 - covered:.0f} MW 未进入当前机组模型。"
                 )
 
+        if not rows:
+            raise ValueError("报价日后项目表已无剩余预测期")
+        filing = anchor["filed"] if anchor else latest.filing_date or "未提供"
+        bridge_date["basis_note"] = (
+            f"余额来源为{bridge_date['source']}，报告期末 {bridge_date['statement_date']}，披露或修订日 {filing}。"
+            f"按固定项目表及基准融资假设推算至报价日 {quote} 收盘，过渡期可分配现金假定已支付。"
+            f"估算归母可用资金 {bridge_date['opening_parent_cash']/1e6:,.2f} 百万元，合并债务 "
+            f"{bridge_date['opening_debt']/1e6:,.2f} 百万元，股数 {bridge_date['opening_shares']/1e6:,.2f} 百万股。"
+        )
+        if bridge_date["forecast_opening_parent_cash"] != bridge_date["opening_parent_cash"]:
+            bridge_date["basis_note"] += f"手工调整后预测期初归母可用资金 {bridge_date['forecast_opening_parent_cash']/1e6:,.2f} 百万元。"
+        bridge["quote_bridge"] = bridge_date
+        bridge["valuation_date"] = quote.isoformat()
+        warnings.append(f"报价日桥：从{nuclear_cash.anchor_date}账面余额按项目表推算至{quote}收盘。"
+                        "过渡期采用基期利用小时和电价，有正可分配现金假设已付，未来仅折现报价日后的现金。"
+                        "月份日期按月初，建设额按月均摊；短首期按剩余天数折现，过渡期余额是估计。")
         bridge["cash_flow_schedule"] = nuclear_cash.rows
         bridge["cashflow_policy"] = nuclear_cash.policy
         bridge["construction_inputs"] = nuclear_cash.disclosures
@@ -1509,6 +1569,9 @@ def build_driver_model(
                 item.drivers["issue_price_fin"] = history.current_price_fin
                 item.drivers["available_cash_fin"] = history.latest.cash
                 if profile != "statement":
+                    anchor = balance_anchor(history)
+                    if anchor:
+                        item.drivers["available_cash_fin"] = anchor["cash"]
                     from .nuclear import references
                     policy = {**references()["policy"], **(panel.get("tier2", {}).get("cashflow_policy") or {})}
                     item.drivers.update(loan_rate=policy["loan_rate"], debt_fraction=policy["debt_fraction"])
@@ -1525,6 +1588,10 @@ def build_driver_model(
                 item.drivers["perpetual_growth"] = assumption.get("perpetual_growth", PERPETUAL_GROWTH)
             if profile == "statement":
                 item.drivers["transition_years"] = assumptions.fixed.get("transition_years", 3)
+        quote_opening = None
+        if profile in ("nuclear", "nuclear_platform") and (overrides or project_overrides):
+            baseline = _project(history, profile, "base", scenarios["base"], assumptions, forecast_years, panel)
+            quote_opening = baseline.bridge["quote_bridge"]
         scenarios, applied_overrides = _apply_overrides(scenarios, overrides)
         for scenario, driver in scenarios.items():
             scenario_panel = deepcopy(panel)
@@ -1536,7 +1603,7 @@ def build_driver_model(
                 driver,
                 assumptions,
                 forecast_years,
-                scenario_panel,
+                scenario_panel, quote_opening,
             )
     except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
         return {
@@ -1558,7 +1625,7 @@ def build_driver_model(
                 driver,
                 assumptions,
                 forecast_years,
-                panel,
+                panel, quote_opening,
             )
         except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
             # A failed auxiliary cross scenario must not take the whole report

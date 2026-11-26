@@ -46,7 +46,8 @@ def test_unregistered_identity_is_not_guessed_from_a_similar_ticker():
         get_company("999999.SZ")
 
 
-def test_original_pipeline_runs_with_structured_inputs_only(monkeypatch):
+@pytest.mark.parametrize("ticker,has_plan", [("601088.SS", True), ("601898.SS", False)])
+def test_original_pipeline_runs_with_structured_inputs_only(monkeypatch, ticker, has_plan):
     from xborder.pipeline import build_bundle
     from xborder.report import render_report
     from xborder.repository import ResearchRepository
@@ -54,14 +55,19 @@ def test_original_pipeline_runs_with_structured_inputs_only(monkeypatch):
     from tests.test_valuation import _history
 
     history = _history("energy")
-    history.company = known_company("601088.SS")
+    history.company = known_company(ticker)
     monkeypatch.setattr(ResearchRepository, "load_bundle",
                         lambda *args: (history, [], ["synthetic offline test"]))
     monkeypatch.setattr(ResearchRepository, "dual_listing_snapshot", lambda *args: None)
     bundle = build_bundle(history.company, Settings(offline=True))
     assert bundle.industry["profile"] == "coal"
     assert bundle.driver_model["profile"] == "coal"
-    assert bundle.valuations == {}
-    assert bundle.valuation_basis == "unavailable"
-    assert "可采储量" in bundle.driver_model["reason"]
+    if has_plan:
+        assert bundle.valuation_basis == "model"
+        assert set(bundle.valuations) == {"low", "base", "high"}
+        assert all(v.projection.terminal_mode == "coal_finite" for v in bundle.valuations.values())
+    else:
+        assert bundle.valuations == {}
+        assert bundle.valuation_basis == "unavailable"
+        assert "可采储量" in bundle.driver_model["reason"]
     assert "跨市场投研报告" in render_report(bundle)

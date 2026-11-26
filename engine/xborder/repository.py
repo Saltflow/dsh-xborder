@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import math
 from typing import Iterable
@@ -298,6 +299,7 @@ class ResearchRepository:
             current_price_fin=current_price_fin,
             fx_current=fx_current,
             current_shares=canonical_history.current_shares,
+            interim_balances=canonical_history.interim_balances,
             ttm_revenue=canonical_history.ttm_revenue,
             ttm_net_income=canonical_history.ttm_net_income,
             latest_yoy_revenue=canonical_history.latest_yoy_revenue,
@@ -440,6 +442,7 @@ class ResearchRepository:
 
         # Split/dividend-adjusted total return needs a continuous adjusted series.
         source_notes = dict(fundamentals_notes)
+        interim_balances = json.loads(source_notes.pop("interim_balances", "[]"))
         source_notes["price"] = (
             f"Yahoo Finance chart: {chart.symbol} (monthly close, adjusted close, dividends); "
             f"current price date {chart.current_date.isoformat()}"
@@ -463,6 +466,7 @@ class ResearchRepository:
             current_price_fin=current_price_fin,
             fx_current=fx_current,
             current_shares=current_shares,
+            interim_balances=interim_balances,
             ttm_revenue=ttm_revenue,
             ttm_net_income=ttm_net_income,
             latest_yoy_revenue=latest_yoy_revenue,

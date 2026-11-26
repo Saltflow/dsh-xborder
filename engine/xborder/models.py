@@ -199,6 +199,8 @@ class CompanyHistory:
     source_notes: dict[str, str] = field(default_factory=dict)
     flags: list[str] = field(default_factory=list)
 
+    interim_balances: list[dict[str, Any]] = field(default_factory=list)
+
     def __post_init__(self) -> None:
         self.years.sort(key=lambda y: y.period_end)
         if len(self.years) > 7:
@@ -307,6 +309,7 @@ class CompanyHistory:
             "market": [self.market[y.year].to_dict() for y in self.years if y.year in self.market],
             "tsr": self.tsr,
             "source_notes": dict(self.source_notes),
+            "interim_balances": self.interim_balances,
             "flags": list(self.flags),
         }
 

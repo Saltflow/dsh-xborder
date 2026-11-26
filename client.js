@@ -2473,14 +2473,22 @@ window.__ModuleLoader__.load({
       const impliedAvailable = Boolean(model?.dcfPaths?.implied?.base?.length)
       const effectiveMode = mode === 'implied' && !impliedAvailable ? 'hurdle' : mode
       const source = model?.dcfPaths?.[effectiveMode] || {}
+      // Fiscal year-end is the integer tick. A quote during the year lies before it.
+      const dateAxis = (iso, fallback) => {
+        if (!iso) return fallback
+        const day = Date.parse(iso)
+        if (!Number.isFinite(day)) return fallback
+        const year = new Date(day).getUTCFullYear()
+        const end = Date.UTC(year, 11, 31)
+        return year + (day - end) / (end - Date.UTC(year - 1, 11, 31))
+      }
+      const dated = Boolean(source.base?.[0]?.date)
+      const pointData = point => ({ year: dateAxis(point.date, point.year), value: finite(point.value) })
       const scenarios = ['low', 'base', 'high']
       const series = Object.fromEntries(
         scenarios.map((key) => [
           key,
-          (source[key] || []).map((point) => ({
-            year: point.year,
-            value: finite(point.value),
-          })),
+          (source[key] || []).map(pointData),
         ]),
       )
       if (!series.base?.length) return null
@@ -2489,10 +2497,7 @@ window.__ModuleLoader__.load({
       const crossSeries = Object.entries(crossPaths).map(([key, item]) => ({
         key,
         label: item.label || key,
-        points: (item.points || []).map((point) => ({
-          year: point.year,
-          value: finite(point.value),
-        })),
+        points: (item.points || []).map(pointData),
       }))
       const bridges = model?.bridges || {}
       const profile = model?.profile || ''
@@ -2502,7 +2507,8 @@ window.__ModuleLoader__.load({
           return `${key} · 油价 ${bridge.price_usd_bbl?.toFixed?.(2) ?? '—'} / 成本 ${bridge.lifting_cost_usd_boe?.toFixed?.(2) ?? '—'} / 产量 ${bridge.production_mmboe?.toFixed?.(1) ?? '—'}`
         }
         if (profile === 'coal') {
-          return `${key} · 售价 ${bridge.price_cny_t?.toFixed?.(1) ?? '—'} / 成本 ${bridge.unit_cost_cny_t?.toFixed?.(1) ?? '—'}`
+          const row = bridge.coal_reserves?.rows?.[0]
+          return `${key} · 首年煤炭现金 ${row?.coal_cash_per_tonne?.toFixed(2) ?? '—'} 元/吨`
         }
         if (profile === 'insurance') {
           return `${key} · 集团ROE ${(bridge.roe * 100)?.toFixed?.(1) ?? '—'}% / 派息 ${(bridge.payout * 100)?.toFixed?.(1) ?? '—'}%`
@@ -2533,7 +2539,7 @@ window.__ModuleLoader__.load({
         }))
         .filter((item) => Number.isFinite(item.year) && item.value != null)
       const currentYear =
-        Number(String(summary.asOf || '').slice(0, 4)) || years[years.length - 1]
+        dateAxis(dated && summary.asOf, Number(String(summary.asOf || '').slice(0, 4)) || years[years.length - 1])
       const allYears = Array.from(
         new Set([
           ...history.map((item) => item.year),
@@ -2561,7 +2567,7 @@ window.__ModuleLoader__.load({
       const span = max - min || Math.abs(max) || 1
       const x = (year) =>
         pad.left +
-        ((year - allYears[0]) / Math.max(1, allYears.length - 1)) *
+        ((year - allYears[0]) / (allYears[allYears.length - 1] - allYears[0] || 1)) *
           (width - pad.left - pad.right)
       const y = (value) =>
         pad.top + ((max - value) / span) * (height - pad.top - pad.bottom)
@@ -2714,7 +2720,7 @@ window.__ModuleLoader__.load({
               : null
           }),
           h('text', { x: pad.left, y: 12, className: 'xb-kpi-axis' }, `${t('dcfValueAxis')} · ${t('financialCurrency')}`),
-          ...allYears.map((year) =>
+          ...allYears.filter(Number.isInteger).map((year) =>
             h('text', {
               key: `year-${year}`,
               x: x(year),
@@ -2730,8 +2736,8 @@ window.__ModuleLoader__.load({
           h('thead', null, h('tr', null,
             h('th', null, t('driverPath')),
             h('th', null, t('driverScenarioDriver')),
-            h('th', null, t('dcfStart')),
-            h('th', null, t('dcfEnd')),
+            h('th', null, [t('dcfStart'), source.base?.[0]?.date].filter(Boolean).join(' · ')),
+            h('th', null, [t('dcfEnd'), source.base?.at(-1)?.date].filter(Boolean).join(' · ')),
           )),
           h('tbody', null,
             scenarios.map((key) => {
@@ -3026,6 +3032,7 @@ window.__ModuleLoader__.load({
         bridges.base?.cash_flow_schedule?.length ? h('details' , { className: 'xb-industry-note' },
           h('summary', null, '核电逐年现金流与融资桥（百万 CNY/股；缺口增发摊薄）'),
           h('p', null, bridges.base.cashflow_policy?.basis),
+          bridges.base.quote_bridge?.basis_note ? h('p', null, bridges.base.quote_bridge.basis_note) : null,
           h('p', null, bridges.base.cashflow_policy?.maintenance_basis),
           h('p', null, `归母现金比例代理：${(bridges.base.cashflow_policy.parent_cash_fraction * 100).toFixed(1)}%`),
           h('p', null, bridges.base.cashflow_policy?.source),
@@ -3035,9 +3042,10 @@ window.__ModuleLoader__.load({
           ...(bridges.base.construction_inputs || []).map((u) => h('p', { key: u.id },
             `${u.id} · ${u.type} · 投产 ${u.commercial_date}（${u.commercial_date_basis || '—'}） · 开工 ${u.construction_start || '—'}（${u.construction_start_basis || '—'}） · ${u.basis} · 剩余合并支出 ${(u.remaining_capex_cny / 1e6).toFixed(1)} · 期前投入推算 ${u.estimated_pre_forecast_capex_cny == null ? '—' : (u.estimated_pre_forecast_capex_cny / 1e6).toFixed(1)}（非实际已付） · ${u.source} · 项目IRR ${u.project_return?.status === 'ok' ? pct(u.project_return.irr) : '不可用：' + (u.project_return?.reason || '无独立项目现金流')}`)),
           h('div', { style: { overflowX: 'auto' } }, h('table', { className: 'xb-table xb-table-compact' },
-            h('thead', null, h('tr', null, ...['年', '经营现金', '投资现金收益', '维护投资', '建设支出', '借款', '利息', '还本', '期初现金', '配套融资', '缺口增发', '新增百万股', '期末百万股', '剩余储备', '归母现金', '期末债务'].map((x) => h('th', { key: x }, x)))),
+            h('thead', null, h('tr', null, ...['现金流期间', '距报价日（年）', '经营现金', '投资现金收益', '维护投资', '建设支出', '借款', '利息', '还本', '期初现金', '配套融资', '缺口增发', '新增百万股', '期末百万股', '剩余储备', '归母现金', '期末债务'].map((x) => h('th', { key: x }, x)))),
             h('tbody', null, ...bridges.base.cash_flow_schedule.map((r) => h('tr', { key: r.year },
-              h('td', null, r.year), ...['operating_cash', 'investment_cash', 'maintenance_capex', 'construction_capex', 'new_borrowing', 'interest', 'debt_repayment', 'opening_cash', 'placement_cash', 'equity_raised', 'new_shares', 'closing_shares', 'closing_cash', 'equity_cash_flow', 'closing_debt'].map((k) => h('td', { key: k }, (r[k] / 1e6).toFixed(1)))))))),
+              h('td', null, r.period_start ? `${r.period_start} 至 ${r.period_end}` : r.year),
+              h('td', null, r.discount_years == null ? '—' : r.discount_years.toFixed(4)), ...['operating_cash', 'investment_cash', 'maintenance_capex', 'construction_capex', 'new_borrowing', 'interest', 'debt_repayment', 'opening_cash', 'placement_cash', 'equity_raised', 'new_shares', 'closing_shares', 'closing_cash', 'equity_cash_flow', 'closing_debt'].map((k) => h('td', { key: k }, r[k] == null ? '—' : (r[k] / 1e6).toFixed(1)))))))),
         ) : null,
         h(DriverDcfBeamChart, { summary, t }),
         (model.warnings || []).length
@@ -3207,7 +3215,7 @@ window.__ModuleLoader__.load({
       const defaults = model => {
         const sameModel = model === editor.recipe.model_id
         void send({ ...editor.recipe, model_id: model, action: 'defaults',
-          project_inputs: sameModel ? editor.recipe.project_inputs : {},
+          project_inputs: sameModel && model !== 'coal' ? editor.recipe.project_inputs : {},
           roic_inputs: sameModel && model === 'statement' ? editor.recipe.roic_inputs : null })
       }
       const download = () => {
@@ -3264,6 +3272,45 @@ window.__ModuleLoader__.load({
         h('table', { className: 'xb-table' },
           h('thead', null, h('tr', null, ...headers.map((x,i) => h('th', { key: i }, x)))),
           h('tbody', null, ...rows.map((row,i) => h('tr', { key: i }, ...row.map((x,j) => h('td', { key: j }, x)))))))
+      const coalFields = () => {
+        let plans
+        try { plans = JSON.parse(coalDraft) } catch { return null }
+        const plan = plans?.[active]?.coal_reserve_inputs
+        if (!Array.isArray(plan?.annual_plan) || plan.annual_plan.some(row => !row || typeof row !== 'object')) return null
+        const perShare = plan.basis === 'dps_per_share'
+        const currency = plan.currency || summary.currency
+        const cashUnit = perShare ? `${currency}/股` : `亿 ${currency}`
+        const cashScale = perShare ? 1 : 1e8
+        const unitCash = perShare ? `${currency}/股/吨` : `${currency}/吨`
+        const field = (row, key, label, scale, provenance) => h('input', {
+          type: 'number', step: 'any', className: 'xb-exact-input',
+          'aria-label': `${names[active]} ${label}`,
+          value: row[key] == null ? '' : row[key] / scale,
+          onChange: e => {
+            const raw = e.target.value
+            row[key] = raw === '' ? null : Number(raw) * scale
+            const note = '用户调整；原依据：'
+            plan.sources ||= {}
+            if (!String(plan.sources[provenance] || '').startsWith(note))
+              plan.sources[provenance] = note + (plan.sources[provenance] || '未提供')
+            changed(); setCoalDraft(JSON.stringify(plans, null, 2))
+          },
+        })
+        return h('div', null,
+          h('p', null, `${names[active]} · 储量基准日 ${plan.reserves_as_of} · 现金口径 ${plan.basis}`),
+          h('label', null, '可采储量（百万吨）', field(plan, 'reserves_tonnes', '可采储量（百万吨）', 1e6, 'reserves')),
+          table(['预测期', '产量（百万吨）', `单位煤炭现金（${unitCash}）`, `非煤现金（${cashUnit}）`],
+            plan.annual_plan.map((r, i) => [`第${i+1}期 · ${r.year}`,
+              field(r, 'production_tonnes', `${r.year} 产量（百万吨）`, 1e6, 'coal_cash'),
+              field(r, 'coal_cash_per_tonne', `${r.year} 单位煤炭现金`, 1, 'coal_cash'),
+              field(r, 'noncoal_cash', `${r.year} 非煤现金`, cashScale, 'noncoal_cash')])),
+          h('details', null, h('summary', null, '尾期产量、现金与估算依据'),
+            plan.coal_tail && table(['尾期年产量（百万吨）', `单位煤炭现金（${unitCash}）`], [[
+              field(plan.coal_tail, 'annual_production_tonnes', '尾期年产量', 1e6, 'coal_tail'),
+              field(plan.coal_tail, 'coal_cash_per_tonne', '尾期单位煤炭现金', 1, 'coal_tail')]]),
+            h('label', null, `非煤期末价值（${cashUnit}）`, field(plan, 'noncoal_tail_value', '非煤期末价值', cashScale, 'noncoal_tail')),
+            ...Object.entries(plan.sources || {}).map(([key, value]) => h('p', {key}, String(value)))))
+      }
       const advanced = new Set(['incremental_tax_rate','fcf_conversion','issue_price_fin','available_cash_fin','transition_years','perpetual_growth','loan_rate','debt_fraction'])
       const parameterCard = p => {
           const view = parameterView(p, editor.recipe.model_id, summary)
@@ -3333,10 +3380,11 @@ window.__ModuleLoader__.load({
           h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => advanced.has(p.key)).map(parameterCard))),
         editor.recipe.model_id === 'coal' ? h('details', { className: 'xb-project-editor', open: true },
           h('summary', null, '煤炭有限储量与非煤分部现金计划'),
-          h('p', null, '须分别填写三个情景：财年末可采吨数、基期产量、逐年煤炭单位现金和非煤现金、有限尾期，以及预测期末非煤资产一次性价值。选择 fcff_total、fcfe_total 或 dps_per_share，并为各项注明来源或选择者及依据；缺项不能估值。'),
-          h('button', { onClick: () => { changed(); setCoalDraft(JSON.stringify(editor.coal_template, null, 2)) } }, '生成空白煤炭输入模板'),
-          h('textarea', { value: coalDraft, rows: 16, style: { width: '100%' }, 'aria-label': '煤炭分部资料 JSON',
-            onChange: e => { changed(); setCoalDraft(e.target.value) } })) : null,
+          coalFields(),
+          h('details', null, h('summary', null, '完整分部输入与来源 JSON'),
+            !editor.recipe.project_inputs?.base?.coal_reserve_inputs && h('button', { onClick: () => { changed(); setCoalDraft(JSON.stringify(editor.coal_template, null, 2)) } }, '生成空白煤炭输入模板'),
+            h('textarea', { value: coalDraft, rows: 12, style: { width: '100%' }, 'aria-label': '煤炭分部资料 JSON',
+              onChange: e => { changed(); setCoalDraft(e.target.value) } }))) : null,
         ...Object.entries(projects).filter(([sc, data]) => sc === active && Array.isArray(data.units)).map(([sc, data]) => h('details', { key: `project-${sc}`, className: 'xb-project-editor' },
           h('summary', null, `${names[sc]}：项目投产与融资时间表（修改值作为研究假设）`),
           table(['项目', ...projectFields.map(([,label]) => label)], data.units.map((unit, i) =>
@@ -4342,6 +4390,7 @@ window.__ModuleLoader__.load({
         ValuationWorkbench,
         KpiLineChart,
         DriverPanel,
+        DriverDcfBeamChart,
         DriverDcfBeamChart,
         ChartFrame,
         PriceChart,

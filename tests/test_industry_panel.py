@@ -200,7 +200,8 @@ def test_nuclear_panel_is_pre_listing_and_uses_appraisal_anchor():
     assert panel["tier2"]["transaction"]["current_shares_bn"] == pytest.approx(
         5.383418520
     )
-    assert panel["tier2"]["transaction"]["closing_date"] == "2026-01"
+    assert panel["tier2"]["transaction"]["closing_date"] == "2025-12-31"
+    assert "1224913918.PDF" in panel["tier2"]["transaction"]["closing_date_source"]
     assert panel["tier2"]["transaction"]["purchase_listing_date"] == "2026-01-13"
     assert panel["tier2"]["transaction"]["placement_listing_date"] == "2026-06-10"
 
@@ -224,7 +225,8 @@ def test_cnnp_zhangzhou_units_follow_2025_annual_report():
     assert 'ZZ' not in units
     first, second = units['ZZ1'], units['ZZ2']
     assert first['commercial_date'] == '2025-01'
-    assert second['commercial_date'] == '2026-01'
+    assert second['commercial_date'] == '2026-01-01'
+    assert '1224917197.PDF' in second['source']
     assert first['capacity_mw'] == second['capacity_mw'] == 1212
     assert first['ownership_pct'] == second['ownership_pct'] == 51
     assert first['tariff_cny_kwh'] == second['tariff_cny_kwh'] == pytest.approx(.3932)
