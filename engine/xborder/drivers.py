@@ -10,6 +10,7 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import date, timedelta
+from functools import partial
 from statistics import median
 from typing import Any
 
@@ -1592,18 +1593,19 @@ def build_driver_model(
         if profile in ("nuclear", "nuclear_platform") and (overrides or project_overrides):
             baseline = _project(history, profile, "base", scenarios["base"], assumptions, forecast_years, panel)
             quote_opening = baseline.bridge["quote_bridge"]
+        project = partial(_project, quote_opening=quote_opening) if quote_opening else _project
         scenarios, applied_overrides = _apply_overrides(scenarios, overrides)
         for scenario, driver in scenarios.items():
             scenario_panel = deepcopy(panel)
             scenario_panel.setdefault("tier2", {}).update((project_overrides or {}).get(scenario, {}))
-            projections[scenario] = _project(
+            projections[scenario] = project(
                 history,
                 profile,
                 scenario,
                 driver,
                 assumptions,
                 forecast_years,
-                scenario_panel, quote_opening,
+                scenario_panel,
             )
     except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
         return {
@@ -1618,14 +1620,14 @@ def build_driver_model(
     for name, label, drivers, calibration in ([] if profile == "coal" or any(isinstance(v, list) for item in scenarios.values() for v in item.drivers.values()) else _cross_specs(profile, scenarios)):
         driver = DriverScenario(label, drivers, calibration)
         try:
-            projection = _project(
+            projection = project(
                 history,
                 profile,
                 "base",
                 driver,
                 assumptions,
                 forecast_years,
-                panel, quote_opening,
+                panel,
             )
         except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
             # A failed auxiliary cross scenario must not take the whole report
