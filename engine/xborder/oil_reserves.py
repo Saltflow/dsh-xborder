@@ -57,6 +57,10 @@ def project_oil(history, scenario, driver, years, data, reference_prices, levy):
     segments = data.get("segment_profit_mm")
     upstream = segments["upstream"] / sum(segments.values()) if segments else 1.0
     oil, gas, cost = reference_prices
+    cost_anchor = data.get("unit_cost_usd_boe", cost)
+    cost_basis = data.get("unit_cost_basis", "未登记同期成本，以最近可用披露成本代理。")
+    if not isfinite(cost_anchor) or cost_anchor < 0:
+        raise ValueError("缺少有效的桶油成本比较基准")
     oil_exposure = data.get("oil_revenue_mm")
     gas_exposure = data.get("gas_revenue_mm")
     if segments:
@@ -72,7 +76,8 @@ def project_oil(history, scenario, driver, years, data, reference_prices, levy):
         observed_production_mmboe=production, estimated_production_mmboe=daily*elapsed,
         cash_date=str(end), disclosed_cash=data["cash_mm"]*1e6, elapsed_cash_estimate=elapsed/days*group_cash*1e6,
         dividends_paid=payment*1e6, cash=cash, debt=debt, shares=shares, parent_fraction=parent,
-        source_data=data, sources=data["sources"], rows=records, basis=data["basis"])
+        source_data=data, sources=data["sources"], rows=records, basis=data["basis"],
+        cost_anchor_usd_boe=cost_anchor, cost_basis=cost_basis)
     capacity = annual_capacity_reference(data)
     info.update(annual_capacity_reference_mmboe=capacity,observed_days=days,
                 estimated_days=elapsed,reference_year_days=(date(end.year,12,31)-date(end.year-1,12,31)).days)
@@ -98,7 +103,7 @@ def project_oil(history, scenario, driver, years, data, reference_prices, levy):
         balance += addition - produced
         price_delta = oil_exposure*(price/data["oil_price"]-1)
         gas_delta = gas_exposure*(gas_price/data["gas_price"]-1)
-        cost_delta = production*(unit_cost-cost)*fx
+        cost_delta = production*(unit_cost-cost_anchor)*fx
         levy_delta = data["domestic_oil_mmbbl"]*fx*(levy(price)-levy(data["oil_price"]))
         profit_basis = data["owner_profit_mm"]
         after_tax = (price_delta+gas_delta-cost_delta-levy_delta)*(1-v["incremental_tax_rate"])*parent
@@ -141,7 +146,7 @@ def project_oil(history, scenario, driver, years, data, reference_prices, levy):
                 price_usd_bbl=records[0]["price"],production_mmboe=records[0]["production"],
                 lifting_cost_usd_boe=records[0]["cost"],usd_cny=fx)
     return Projection(scenario=scenario,label=driver.label,years=rows,assumptions=driver.drivers,
-        bridge=bridge,warnings=[note,data["basis"]],cash_flow_basis="fcff",net_debt=(debt-cash)*parent,
+        bridge=bridge,warnings=[note,data["basis"],cost_basis],cash_flow_basis="fcff",net_debt=(debt-cash)*parent,
         terminal_mode="exhaustible",reserve_start_mmboe=info["opening_reserves_mmboe"],
         reserve_life_years=info["opening_reserves_mmboe"]/(daily*year_days),
         reserve_end_mmboe=balance,reserve_tail_years=tail_years,reserve_tail_cash_flow=annual_capacity*upstream_unit_cash*1e6)

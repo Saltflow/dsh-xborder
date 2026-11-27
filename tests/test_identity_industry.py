@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import date
 
 import pytest
 from xborder.autoprovider import resolve_target
@@ -56,6 +57,7 @@ def test_original_pipeline_runs_with_structured_inputs_only(monkeypatch, ticker)
 
     history = _history("energy")
     history.company = known_company(ticker)
+    history.current_price_date = date(2026, 11, 26)
     monkeypatch.setattr(ResearchRepository, "load_bundle",
                         lambda *args: (history, [], ["synthetic offline test"]))
     monkeypatch.setattr(ResearchRepository, "dual_listing_snapshot", lambda *args: None)

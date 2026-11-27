@@ -140,7 +140,8 @@ TV_7 = FCFF_7 × (1+g)/(h-g)   # g=2.5%，无退出 PE
 | A 股 / 港股基本面 | Eastmoney F10（公司年报/交易所披露汇总） | 年度损益、资产负债、现金流、股息历史 |
 | 美股 / 日本 20-F | SEC EDGAR companyfacts（XBRL） | 10-K/20-F 年度 frame |
 | 新加坡 DBS | StockAnalysis.com + DBS Annual Report 2020 p.188 | 2021–2025 聚合器；2019–2020 年报五年摘要 |
-| 价格/股息/汇率 | Yahoo Finance chart API | 月度 close/adj close、分红事件、USD 交叉汇率 |
+| 价格/股息 | Yahoo Finance chart API | 月度 close/adj close、分红事件 |
+| 投资现金换算 | `data/valuation_fx.yaml` | 同币种的买入、股息和退出使用同一个人民币换算率 |
 | DBS 补充 | `data/manual/dbs_2019_2020.csv` | 可核查的年报页码 |
 
 所有 HTTP 响应带 URL、参数、检索时间和 SHA-256 缓存在 `data/cache/*.meta.json`。

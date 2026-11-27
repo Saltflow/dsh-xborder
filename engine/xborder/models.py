@@ -2,8 +2,8 @@
 
 All monetary values are stored in the company's *financial reporting*
 currency.  Market prices are stored in the price currency and, where it
-differs, also converted into the financial currency with the historical FX
-rate for the same date.
+differs, also converted into the financial currency with the fixed investment FX
+rate shared across all forecast and comparison periods.
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Iterable
+
+from .config import Settings
 
 # Marker placed on years whose reported share count is internally inconsistent.
 # Such years keep their original value (current shares must not overwrite it);
@@ -155,9 +157,9 @@ class MarketYear:
     period_end: date
     price: float
     price_currency: str
-    price_fin: float
+    price_fin: float | None
     financial_currency: str
-    fx: float
+    fx: float | None
     pe: float | None = None
     pb: float | None = None
     dividend_yield: float | None = None
@@ -188,8 +190,8 @@ class CompanyHistory:
     market: dict[int, MarketYear]
     current_price: float
     current_price_date: date
-    current_price_fin: float
-    fx_current: float
+    current_price_fin: float | None
+    fx_current: float | None
     current_shares: float | None = None
     ttm_revenue: float | None = None
     ttm_net_income: float | None = None
@@ -200,6 +202,7 @@ class CompanyHistory:
     flags: list[str] = field(default_factory=list)
 
     interim_balances: list[dict[str, Any]] = field(default_factory=list)
+    cas_earnings: list[dict[str, Any]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.years.sort(key=lambda y: y.period_end)
@@ -286,7 +289,7 @@ class CompanyHistory:
     @property
     def market_cap_fin(self) -> float | None:
         shares = self.current_shares or self.latest.shares
-        if shares:
+        if shares and self.current_price_fin is not None:
             return shares * self.current_price_fin
         return None
 
@@ -421,6 +424,8 @@ class ReportBundle:
     etf_metrics: dict[str, object] = field(default_factory=dict)
     workbench: dict[str, object] = field(default_factory=dict)
     valuation_basis: str = "model"
+    hurdles: dict = field(default_factory=lambda: Settings().hurdles)
+    forecast_years: int = Settings.forecast_years
 
 
 def cagr_from_values(values: Iterable[float], periods: int) -> float | None:

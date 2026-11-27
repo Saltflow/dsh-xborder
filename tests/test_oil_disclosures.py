@@ -57,3 +57,40 @@ def test_paid_in_capital_never_becomes_a_share_count():
     assert _period_end_shares({},balance)[0] is None
     assert _period_end_shares({"BPS":16.889349404172,"TOTAL_SHARE":47529953984},balance)[0] == 47529953984
     assert _period_end_shares({"BPS":20,"TOTAL_SHARE":1},balance)[0] == 802750e6/20
+
+
+@pytest.mark.parametrize("ticker", ["0883.HK", "600938.SS"])
+def test_oil_cost_matches_profit_period_and_levy_is_separate(ticker):
+    issuer = known_company(ticker)
+    tier = _curated_panel(issuer, "oil_gas")
+    h = history(issuer)
+    h.current_price_date = date(2026, 11, 26)
+    actual = tier["oil_disclosures"]
+    h.current_shares = actual["shares"]
+    model = build_driver_model(h, dict(profile="oil_gas", tier2=tier), assumptions(), 7)
+    projection = model["projections"]["base"]
+    oil = projection.bridge["oil_reserves"]
+    first = oil["rows"][0]
+    assert oil["cost_anchor_usd_boe"] == 30.57
+    assert first["cost"] == pytest.approx(28.83)
+    assert first["cost_delta"] == pytest.approx(593.7 * (28.83 - 30.57) * 7.1429)
+    assert first["levy_delta"] != 0
+    old = deepcopy(tier)
+    old["oil_disclosures"]["unit_cost_usd_boe"] = 27.90
+    earlier = build_driver_model(h, dict(profile="oil_gas", tier2=old), assumptions(), 7)
+    for scenario, current in model["projections"].items():
+        prior = earlier["projections"][scenario]
+        bridge = current.bridge["oil_reserves"]
+        rows = bridge["rows"]
+        assert [r["levy_delta"] for r in rows] == [r["levy_delta"] for r in prior.bridge["oil_reserves"]["rows"]]
+        volume_pv = sum(r["production"] / 1.07**r["discount_years"] for r in rows)
+        t = rows[-1]["discount_years"]
+        reserves = current.reserve_end_mmboe
+        while reserves > 0:
+            t += 1
+            produced = min(reserves, bridge["tail_capacity_mmboe"])
+            volume_pv += produced / 1.07**t
+            reserves -= produced
+        change = (30.57 - 27.90) * 7.1429 * (1 - current.assumptions["incremental_tax_rate"])
+        change *= bridge["parent_fraction"] * rows[0]["fcf_conversion"] * volume_pv * 1e6 / h.current_shares
+        assert price_for_hurdle(current, .07) - price_for_hurdle(prior, .07) == pytest.approx(change)

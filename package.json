@@ -24,6 +24,7 @@
     "engine/data/manual/*.csv",
     "engine/data/events/*.yaml",
     "engine/data/*_kpis.yaml",
+    "engine/data/valuation_fx.yaml",
     "engine/requirements.txt",
     "engine/README.md"
   ],

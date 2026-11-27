@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from calendar import monthrange
 from datetime import date, datetime
 from typing import Iterable
 
@@ -25,6 +26,10 @@ CURRENCY_NAMES = {
     "EUR": "欧元",
     "GBP": "英镑",
 }
+
+
+def anniversary(day: date, year: int) -> date:
+    return day.replace(year=year, day=min(day.day, monthrange(year, day.month)[1]))
 
 
 def clip(value: float, low: float, high: float) -> float:

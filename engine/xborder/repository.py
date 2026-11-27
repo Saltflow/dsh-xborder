@@ -9,6 +9,7 @@ from typing import Iterable
 
 from .cache import Cache, DataUnavailable
 from .config import MANUAL_DIR, Settings
+from .fx import fixed_rate
 from .models import (
     SHARE_ANOMALY_MARKER,
     Company,
@@ -102,18 +103,16 @@ class ResearchRepository:
         bar = chart.at(year.period_end)
         if bar is None:
             return None
-        fx = self.yahoo.fx_rate(
-            company.price_currency, company.financial_currency, year.period_end
-        )
-        price_fin = bar.close * fx
+        fx = fixed_rate(company.price_currency, company.financial_currency)
+        price_fin = bar.close * fx if fx is not None else None
         # Prefer company-reported per-share metrics: they already reflect
         # preferred dividends / other equity instruments and avoid mixing a
         # period-end share count with a weighted-average EPS.
-        pe = price_fin / year.eps if year.eps and year.eps > 0 else None
-        pb = price_fin / year.bvps if year.bvps and year.bvps > 0 else None
+        pe = price_fin / year.eps if price_fin is not None and year.eps and year.eps > 0 else None
+        pb = price_fin / year.bvps if price_fin is not None and year.bvps and year.bvps > 0 else None
         dividend_yield = (
             year.dps / price_fin
-            if year.dps is not None and price_fin > 0
+            if year.dps is not None and price_fin is not None and price_fin > 0
             else None
         )
         return MarketYear(
@@ -129,6 +128,28 @@ class ResearchRepository:
             dividend_yield=dividend_yield,
             adj_close=bar.adj_close,
         )
+
+    @staticmethod
+    def _current_fx(price_currency: str, financial_currency: str) -> tuple[float | None, str]:
+        rate = fixed_rate(price_currency, financial_currency)
+        if rate is None:
+            return None, f"统一固定汇率表缺少 {price_currency} 或 {financial_currency}"
+        cny = fixed_rate(price_currency, "CNY")
+        basis = f"固定换算：1 {price_currency} = {cny:g} CNY。"
+        if financial_currency not in {price_currency, "CNY"}:
+            basis += f"1 {financial_currency} = {fixed_rate(financial_currency, 'CNY'):g} CNY。"
+        return rate, basis + "买入、分红和期末价值均使用同一张表。"
+
+    @staticmethod
+    def _market_gaps(years: list[FiscalYear], market: dict[int, MarketYear]) -> list[str]:
+        gaps = []
+        for year in years:
+            point = market.get(year.year)
+            if point is None:
+                gaps.append(f"FY{year.year} 缺少期末已收盘行情，年末市价与倍数留空")
+            elif point.fx is None:
+                gaps.append(f"FY{year.year} 缺少相应币种的固定换算率，保留原币收盘价，财报币价格与倍数留空")
+        return gaps
 
     @staticmethod
     def _reconcile_annual_shares(
@@ -270,10 +291,9 @@ class ResearchRepository:
             point = self._market_year(financial_company, year, chart)
             if point is not None:
                 market[year.year] = point
-        fx_current = self.yahoo.fx_rate(
+        fx_current, fx_note = self._current_fx(
             company.price_currency,
             financial_company.financial_currency,
-            chart.current_date,
         )
         current_price_fin = chart.current_price * fx_current if fx_current else None
         source_notes = dict(canonical_history.source_notes)
@@ -286,10 +306,7 @@ class ResearchRepository:
             f"Yahoo Finance chart: {chart.symbol} (monthly close, adjusted close, "
             f"dividends); current price date {chart.current_date.isoformat()}"
         )
-        source_notes["fx"] = (
-            f"Yahoo Finance FX (USD cross); {company.price_currency}->"
-            f"{financial_company.financial_currency} current rate {fx_current:.4f}"
-        )
+        source_notes["fx"] = fx_note
         history = CompanyHistory(
             company=financial_company,
             years=years,
@@ -300,6 +317,7 @@ class ResearchRepository:
             fx_current=fx_current,
             current_shares=canonical_history.current_shares,
             interim_balances=canonical_history.interim_balances,
+            cas_earnings=canonical_history.cas_earnings,
             ttm_revenue=canonical_history.ttm_revenue,
             ttm_net_income=canonical_history.ttm_net_income,
             latest_yoy_revenue=canonical_history.latest_yoy_revenue,
@@ -312,6 +330,7 @@ class ResearchRepository:
             source_notes=source_notes,
             flags=[
                 *canonical_history.flags,
+                *self._market_gaps(years, market),
                 f"A/H 经营基础统一：财务数据取 A 股 {canonical_company.key}；"
                 f"价格/币种/市场倍数按 {company.key} 单独计算",
             ],
@@ -350,13 +369,13 @@ class ResearchRepository:
         market: dict[int, MarketYear] = {}
         fx_current = None
         current_price_fin = None
+        for year in years:
+            point = self._market_year(company, year, chart)
+            if point is not None:
+                market[year.year] = point
         if currency:
-            for year in years:
-                point = self._market_year(company, year, chart)
-                if point is not None:
-                    market[year.year] = point
-            fx_current = self.yahoo.fx_rate(
-                company.price_currency, currency, chart.current_date
+            fx_current, fx_note = self._current_fx(
+                company.price_currency, currency
             )
             if fx_current:
                 current_price_fin = chart.current_price * fx_current
@@ -428,11 +447,10 @@ class ResearchRepository:
         if company.price_currency != company.financial_currency:
             flags.append(
                 f"价格币种 {company.price_currency} 与财报币种 {company.financial_currency} "
-                f"不同；估值按期末/当前汇率折算，汇率变动会影响本币回报"
+                f"不同；估值使用统一固定汇率换算股东现金与报价"
             )
+        flags.extend(self._market_gaps(years, market))
         for year in years:
-            if currency and year.year not in market:
-                flags.append(f"FY{year.year} 缺少年末价格，PE/PB/股息率留空")
             if year.eps is None:
                 flags.append(f"FY{year.year} 缺 EPS")
             if year.bvps is None:
@@ -448,10 +466,7 @@ class ResearchRepository:
             f"current price date {chart.current_date.isoformat()}"
         )
         if currency:
-            source_notes["fx"] = (
-                f"Yahoo Finance FX (USD cross); {company.price_currency}->"
-                f"{currency} current rate {fx_current:.4f}"
-            )
+            source_notes["fx"] = fx_note
         else:
             source_notes["fx"] = "财报币种无法识别：未做汇率折算，价格/估值计算暂停"
             flags.append(
@@ -467,6 +482,7 @@ class ResearchRepository:
             fx_current=fx_current,
             current_shares=current_shares,
             interim_balances=interim_balances,
+            cas_earnings=json.loads(source_notes.pop("cas_earnings", "[]")),
             ttm_revenue=ttm_revenue,
             ttm_net_income=ttm_net_income,
             latest_yoy_revenue=latest_yoy_revenue,
@@ -706,14 +722,16 @@ class ResearchRepository:
         if not info:
             return None
         chart = self.yahoo.chart(info["yahoo"], range_="10y")
-        fx = self.yahoo.fx_rate(
-            info["price_currency"], company.financial_currency, chart.current_date
-        )
-        price_fin = chart.current_price * fx
+        fx, fx_note = self._current_fx(info["price_currency"], company.financial_currency)
+        price_fin = chart.current_price * fx if fx is not None else None
         target = self._histories.get(company.key)
         if target is None:
             target = self.load_company(company)
-        premium = target.current_price_fin / price_fin - 1.0 if price_fin else None
+        premium = (
+            target.current_price_fin / price_fin - 1.0
+            if price_fin and target.current_price_fin is not None
+            and target.current_price_date == chart.current_date else None
+        )
         return {
             "name": info["name"],
             "key": info["key"],
@@ -722,5 +740,6 @@ class ResearchRepository:
             "price_fin": price_fin,
             "fx": fx,
             "a_share_premium": premium,
+            "fx_source": fx_note,
             "date": chart.current_date.isoformat(),
         }

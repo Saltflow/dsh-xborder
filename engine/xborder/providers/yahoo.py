@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import logging
+from calendar import monthrange
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime
+from math import isfinite
 from urllib.parse import quote
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from ..cache import Cache, DataUnavailable
 
@@ -31,16 +34,17 @@ class Chart:
     bars: list[Bar]
 
     def month_bar(self, year: int, month: int) -> Bar | None:
-        matches = [bar for bar in self.bars if bar.date.year == year and bar.date.month == month]
-        if matches:
-            return matches[-1]
-        # Fallback: nearest bar within 45 days.
-        target = date(year, month, 28)
-        candidates = [bar for bar in self.bars if abs((bar.date - target).days) <= 45]
-        return min(candidates, key=lambda bar: abs((bar.date - target).days)) if candidates else None
+        month_end = date(year, month, monthrange(year, month)[1])
+        return next((bar for bar in self.bars if bar.date == month_end), None)
 
     def at(self, target: date) -> Bar | None:
-        return self.month_bar(target.year, target.month)
+        """Only a completed month-end or a quote actually dated on this day."""
+        observed = next((bar for bar in self.bars if bar.date == target), None)
+        if observed is not None:
+            return observed
+        if target == self.current_date:
+            return Bar(target, self.current_price, None)
+        return None
 
     def dividends_between(self, start: date, end: date) -> float:
         return sum(
@@ -75,7 +79,20 @@ class YahooProvider:
             raise DataUnavailable(f"Yahoo chart unavailable for {symbol}: {error}")
         result = results[0]
         meta = result.get("meta") or {}
+        # Yahoo labels monthly buckets at exchange-local midnight. In Hong
+        # Kong and during London's summer time this is still the prior UTC month.
+        try:
+            exchange_tz = ZoneInfo(meta.get("exchangeTimezoneName") or "")
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise DataUnavailable(f"{symbol}: 无法确定交易所时区，无法归属月线") from exc
+
+        def local_date(timestamp: int) -> date:
+            return datetime.fromtimestamp(int(timestamp), tz=exchange_tz).date()
+
+        market_time = meta.get("regularMarketTime")
+        quote_date = local_date(market_time) if market_time is not None else None
         timestamps = result.get("timestamp") or []
+        last_stamp = max((local_date(t) for t in timestamps), default=None)
         quote_data = ((result.get("indicators") or {}).get("quote") or [{}])[0]
         closes = quote_data.get("close") or []
         adj_data = ((result.get("indicators") or {}).get("adjclose") or [{}])[0]
@@ -90,48 +107,47 @@ class YahooProvider:
             amount = event.get("amount")
             if timestamp is None or amount is None:
                 continue
-            event_date = datetime.fromtimestamp(int(timestamp), tz=timezone.utc).date()
+            event_date = local_date(timestamp)
             dividends_by_date[event_date] = dividends_by_date.get(event_date, 0.0) + float(amount)
 
-        bars: list[Bar] = []
+        by_date: dict[date, Bar] = {}
         for index, timestamp in enumerate(timestamps):
             close = closes[index] if index < len(closes) else None
             if close is None:
                 continue
-            bar_date = datetime.fromtimestamp(int(timestamp), tz=timezone.utc).date()
-            # Monthly bars are dated at the month start; attach any dividend
-            # in that month to the bar for total-return bookkeeping.
+            bar_date = local_date(timestamp)
+            month_end = bar_date.replace(day=monthrange(bar_date.year, bar_date.month)[1])
+            # The stamp identifies the month, not when its closing price was known.
+            # Without a quote date only a later bucket proves a month completed.
+            if quote_date is None:
+                if last_stamp is None or month_end >= last_stamp:
+                    continue
+            elif month_end > quote_date:
+                continue
             month_dividend = sum(
                 amount
                 for div_date, amount in dividends_by_date.items()
                 if div_date.year == bar_date.year and div_date.month == bar_date.month
             )
             adj = adj_closes[index] if index < len(adj_closes) else None
-            bars.append(
-                Bar(
-                    date=bar_date,
-                    close=float(close),
-                    adj_close=float(adj) if adj is not None else None,
-                    dividend=month_dividend or None,
-                )
+            by_date[month_end] = Bar(
+                date=month_end,
+                close=float(close),
+                adj_close=float(adj) if adj is not None else None,
+                dividend=month_dividend or None,
             )
 
+        bars = sorted(by_date.values(), key=lambda bar: bar.date)
         current_price = meta.get("regularMarketPrice")
-        if current_price is None:
+        if current_price is None or quote_date is None:
             if not bars:
-                raise DataUnavailable(f"Yahoo chart has no price for {symbol}")
-            current_price = bars[-1].close
-        current_timestamp = meta.get("regularMarketTime")
-        current_date = (
-            datetime.fromtimestamp(int(current_timestamp), tz=timezone.utc).date()
-            if current_timestamp
-            else date.today()
-        )
+                raise DataUnavailable(f"Yahoo chart has no dated price for {symbol}")
+            current_price, quote_date = bars[-1].close, bars[-1].date
         chart = Chart(
             symbol=symbol,
             currency=str(meta.get("currency") or ""),
             current_price=float(current_price),
-            current_date=current_date,
+            current_date=quote_date,
             bars=bars,
         )
         self._charts[cache_key] = chart
@@ -149,19 +165,28 @@ class YahooProvider:
 
     def fx_rate(self, from_currency: str, to_currency: str, at: date | None = None) -> float:
         """Return units of ``to_currency`` per one unit of ``from_currency``."""
+        if not from_currency or not to_currency:
+            raise DataUnavailable("换汇需要明确的原币和目标币种")
         if from_currency == to_currency:
             return 1.0
-        if from_currency == "USD":
-            if to_currency == "USD":
-                return 1.0
-            chart = self._fx_chart(to_currency)
-            bar = chart.at(at) if at else None
-            return float(bar.close) if bar else chart.current_price
-        if to_currency == "USD":
-            chart = self._fx_chart(from_currency)
-            bar = chart.at(at) if at else None
-            per_usd = float(bar.close) if bar else chart.current_price
-            return 1.0 / per_usd
-        from_per_usd = self.fx_rate(from_currency, "USD", at)
-        to_per_usd = self.fx_rate("USD", to_currency, at)
-        return from_per_usd * to_per_usd
+        charts = {
+            currency: self._fx_chart(currency)
+            for currency in (from_currency, to_currency) if currency != "USD"
+        }
+        if at is None:
+            dates = {chart.current_date for chart in charts.values()}
+            if len(dates) != 1:
+                raise DataUnavailable(f"{from_currency}->{to_currency}: 美元交叉汇率报价日期不同")
+            at = dates.pop()
+        rates = {"USD": 1.0}
+        missing = []
+        for currency, chart in charts.items():
+            bar = chart.at(at)
+            if bar is None or not isfinite(bar.close) or bar.close <= 0:
+                missing.append(f"USD/{currency}")
+            else:
+                rates[currency] = bar.close
+        if missing:
+            dates = "，".join(f"USD/{ccy} 最新报价 {c.current_date}" for ccy, c in charts.items())
+            raise DataUnavailable(f"{at} 缺少 {'、'.join(missing)} 当日汇率；{dates}")
+        return rates[to_currency] / rates[from_currency]

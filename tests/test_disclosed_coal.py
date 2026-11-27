@@ -6,8 +6,11 @@ from xborder.coal_reserves import (
     present_value,
     project_coal_reserves,
 )
+from xborder.coal_succession import earnings_anchor
 from xborder.industry import _curated_company
 from xborder.universe import get_company
+
+from tests.test_driver_models import history
 
 
 def facts():
@@ -39,7 +42,7 @@ def test_quote_date_plan_reconciles_consolidated_cash_and_independent_dcf():
     assert p["noncoal_tail_value"] == pytest.approx(exit_value)
     pv = (
         sum(cash * (1 - mining_share) / 1.07**t for t in range(1, 8))
-        + exit_value / 1.07**7
+        + cash * (1 - mining_share) / .07 / 1.07**7
     )
     # Both mine budgets are in million CNY. Estimate mine 2's progress from mine 1.
     ratio = 29710/15042
@@ -67,6 +70,9 @@ def test_quote_date_plan_reconciles_consolidated_cash_and_independent_dcf():
         **{k: v for k, v in p.items() if k != "reserves_as_of"}
     )
     assert present_value(model, 0.07)["cash_flow_pv"] == pytest.approx(pv)
+    exit_model = project_coal_reserves(**{k: v for k, v in dict(p, noncoal_tail_mode="exit").items() if k != "reserves_as_of"})
+    assert present_value(exit_model, .07)["cash_flow_pv"] == pytest.approx(
+        pv + (exit_value - cash * (1 - mining_share) / .07) / 1.07**7)
     for scenario in ("low", "high"):
         alt = disclosed_coal_plan(facts(), quote, scenario, 7)
         assert alt["annual_plan"] != p["annual_plan"]
@@ -93,8 +99,47 @@ def test_coal_peers_reconcile_reported_eps_and_actual_distribution(ticker, reser
     plan = disclosed_coal_plan(facts, quote, "base", 7)
     assert plan["reserves_tonnes"]/1e6 == pytest.approx(reserve_mt - ten_months*(1+12/10*26/365))
     rows = project_coal_reserves(**{k: v for k,v in plan.items() if k != "reserves_as_of"})["rows"]
-    assert rows[0]["total_cash"] == pytest.approx(expected_dps)
+    # At the reference selling price the disclosed dividend anchor reconciles before
+    # the attributable project spend. Include the commissioning/retirement bridge.
+    schedule = plan["mine_schedule"]
+    assert schedule["mine_dps"] + plan["annual_plan"][0]["noncoal_cash"] == pytest.approx(expected_dps)
+    assert rows[0]["development_cash"] == pytest.approx(rows[0]["parent_spend_bn"] / schedule["shares_bn"] * schedule["payout"])
     assert 0 < rows[0]["coal_cash"] < rows[0]["total_cash"]
     assert "自产毛利" in plan["sources"]["coal_cash"]
+    assert "三景共用" in plan["sources"]["coal_cash"]
     with pytest.raises(ValueError, match="报价日早于"):
         disclosed_coal_plan(facts, date(2026,10,1), "base", 7)
+
+
+def test_successor_earnings_use_dated_comparable_reports_in_every_scenario():
+    h = history(get_company("601898.SS"))
+    h.source_notes["main_url"] = "fixture A-share CAS main indicators"
+    facts = _curated_company(h.company)["coal_disclosures"]
+    shares = facts["shares_bn"] * 1e9
+
+    def report(day, filed, eps):
+        return dict(period_end=day, filed=filed, updated=filed, profit=shares*eps, eps=eps, shares=shares)
+
+    current = report("2026-09-30", "2026-10-24", .96)
+    prior = report("2025-09-30", "2025-10-28", .94)
+    annual = report("2025-12-31", "2026-03-28", 1.35)
+    next_annual = report("2026-12-31", "2027-03-15", 1.61)
+    h.cas_earnings = [current, prior, annual, next_annual]
+    quote = date(2026, 11, 26)
+    for scenario in ("low", "base", "high"):
+        schedule = disclosed_coal_plan(facts, quote, scenario, 7, h)["mine_schedule"]
+        chosen = schedule["earnings_anchor"]
+        assert chosen["eps"] == pytest.approx(1.37)
+        assert (chosen["period_start"], chosen["period_end"], chosen["published"]) == (
+            "2025-10-01", "2026-09-30", "2026-10-24")
+    assert earnings_anchor(facts, date(2027, 3, 15), h)["eps"] == pytest.approx(1.61)
+    h.cas_earnings.append(report("2027-06-30", "2027-08-15", .5))
+    later = earnings_anchor(facts, date(2027, 8, 15), h)
+    assert later["eps"] == 1 and later["method"] == "累计6个月年化"
+    for incompatible in (dict(shares=shares*2), dict(filed=None), dict(updated="2026-12-01"),
+                         dict(eps=.8), dict(profit=None)):
+        h.cas_earnings = [current, {**prior, **incompatible}, annual, next_annual]
+        retained = earnings_anchor(facts, quote, h)
+        assert retained["eps"] == pytest.approx(.96 * 12/9) and "累计" in retained["method"]
+    h.cas_earnings = [current, prior, {**annual, "eps": 1.1, "profit": shares*1.1}]
+    assert earnings_anchor(facts, quote, h)["method"] == "累计9个月年化"

@@ -11,14 +11,17 @@ from hashlib import sha256
 from math import isfinite
 
 from . import models
+from .business import overview
 from .cashflow import (
     cash_flow_value,
+    cash_period,
     discount_year,
     terminal_value_at_horizon,
     valuation_years,
 )
 from .config import Settings
 from .drivers import build_driver_model, dcf_path, nuclear_timing_conflict
+from .fx import in_cny
 from .investor_tax import dividend_tax_quote, investor_dividend_valuation
 from .model_specs import SCENARIOS, SPECS, catalog, version
 from .roic import enterprise_dcf, historical_roic
@@ -76,11 +79,11 @@ def digest(value):
 
 def make_snapshot(bundle):
     base = deepcopy(bundle)
-    count = len(next(iter(bundle.valuations.values())).projection.years) if bundle.valuations else 7
+    count = len(next(iter(bundle.valuations.values())).projection.years) if bundle.valuations else 0
     for key in ("valuations", "driver_model", "workbench", "cross_check", "heatmap"):
         setattr(base, key, {})
     base.sensitivity = []
-    data = dict(bundle=encode(base), forecast_years=count)
+    data = dict(bundle=encode(base), forecast_years=count or bundle.forecast_years)
     return dict(id=digest(data), data=data)
 
 
@@ -90,6 +93,10 @@ def restore(snapshot):
     bundle = decode(snapshot["data"]["bundle"])
     if not isinstance(bundle, models.ReportBundle):
         raise ValueError("缺少研究快照")
+    bundle.forecast_years = snapshot["data"]["forecast_years"]
+    if "hurdles" not in snapshot["data"]["bundle"]["fields"]:
+        buy = bundle.assumptions.fixed.get("buy_hurdle", Settings.buy_hurdle)
+        bundle.hurdles = Settings(buy_hurdle=buy).hurdles
     return bundle
 
 
@@ -161,11 +168,12 @@ def trace(projection, hurdles, fx):
                 {"id": deposit["id"], "unit_label": deposit["unit_label"], **row})
     result = []
     for i, row in enumerate(rows, 1):
+        period = cash_period(projection, i)
         cash = cash_flow_value(projection, row)
         cash = cash / scale if cash is not None and scale else None
         result.append(dict(year=row.year, inputs=inputs.get(row.year, {}), calculation=details.get(row.year, {}),
             revenue=row.revenue, net_income=row.net_income, shares=row.shares,
-            cash_per_share=cash, equity=row.equity,
+            cash_per_share=cash, equity=row.equity, period_start=period.get("period_start"), period_end=period.get("period_end"),
             discount_years=discount_year(projection,i),
             pv={str(r): cash/(1+r)**discount_year(projection,i) if cash is not None else None for r in hurdles}))
     terminals = {}
@@ -350,11 +358,25 @@ def prepare(bundle, snapshot=None, request=None):
                     parameter["display"] = dict(label="年化开采能力", unit="百万桶油当量/年",
                                                 scale=capacity, offset=1,
                                                 reference=oil.get("operations_date"))
+        row = base_projection.bridge.get("operating_path", [{}])[0]
+        baseline = base_projection.bridge.get("parameter_path", [{}])[0]
+        for p in spec["parameters"]:
+            for key, field, label, unit in (("price_factor", "price", "原油实现价", "美元/桶"),
+                                            ("gas_price_factor", "gas_price", "天然气实现价", "美元/千立方英尺"),
+                                            ("cost_factor", "cost", "桶油当量成本", "美元/桶油当量")):
+                if p["key"] == key and row.get(field) is not None and baseline.get(key):
+                    p["display"] = dict(label=label, unit=unit, scale=row[field]/baseline[key], offset=0)
+    if model in ("nuclear", "nuclear_platform") and base_projection:
+        from .nuclear_business import nuclear_displays
+        mappings = nuclear_displays(original.industry)
+        for p in spec["parameters"]:
+            if p["key"] in mappings:
+                p["display"] = mappings[p["key"]]
     if "payout" in active and not any(p["key"] == "payout" for p in spec["parameters"]):
         spec["parameters"].append(dict(key="payout", label="派息率", unit="%", path=False))
         spec["formulas"] = spec["formulas"][:2] + ["本快照缺少债务：每股分红=max(利润,0)×派息率÷股本；只折现分红，不作净现金调整", "油气沿剩余储量有限期延续，不按煤炭永续处理"]
     parameters = {s: deepcopy((bundle.driver_model.get("scenarios", {}).get(s) or {}).get("drivers", {})) for s in SCENARIOS}
-    rates = list(next(iter(bundle.valuations.values())).hurdle_prices) if bundle.valuations else [.05, .07, .09]
+    rates = bundle.hurdles["grid"]
     display_rates = (request or {}).get("hurdles") or rates
     project_inputs = {}
     if model in ("nuclear", "nuclear_platform"):
@@ -375,6 +397,7 @@ def prepare(bundle, snapshot=None, request=None):
     roic_inputs = deepcopy((request or {}).get("roic_inputs"))
     recipe = dict(snapshot=snapshot, model_id=model, model_version=version(), parameters=parameters, hurdles=display_rates, project_inputs=project_inputs, investor_tax=tax_context, roic_inputs=roic_inputs)
     return dict(recipe=recipe, result_id=digest(recipe), catalog=catalog(), model=spec, missing=missing,
+        business=overview(bundle, model) if not (request or {}).get("action") else None,
         investor_tax=investor_tax_summary(bundle, request, rates),
         roic_comparison=roic_comparison(bundle, request, rates),
         coal_template=coal_input_template(original, years, model) if model in SOLID_INPUT else None,
@@ -383,6 +406,8 @@ def prepare(bundle, snapshot=None, request=None):
         history=defaults.get("history", {}),
         traces={s: trace(v.projection, rates, bundle.target.fx_current) for s, v in bundle.valuations.items()},
         prices={s: {str(r): p for r, p in v.hurdle_prices_quote.items()} for s,v in bundle.valuations.items()},
+        prices_cny={s: {str(r): in_cny(p, v.price_currency) for r, p in v.hurdle_prices_quote.items()}
+                    for s, v in bundle.valuations.items()},
         chart_notes=["历史实际值保持原样；所有预测使用当前已计算假设。",
             "DCF图仅展示预测窗口，末点包含后续现金价值，不是寿命末终值。"])
 
@@ -469,6 +494,16 @@ def calculate(request):
             bundle.driver_model = {"profile": model, "status": "unavailable",
                                    "reason": str(error), "scenarios": {}}
         return prepare(bundle, request["snapshot"], request)
+    rates = request["hurdles"]
+    if not isinstance(rates, list) or not rates or any(
+        isinstance(r, bool) or not isinstance(r, (int, float)) or not isfinite(r) or r <= -1 for r in rates
+    ) or len(set(rates)) != len(rates):
+        raise ValueError("hurdle须为不重复、有限且大于-100%的折现率")
+    roles = bundle.hurdles
+    settings = Settings(offline=True, forecast_years=years, hurdle_grid=tuple(rates),
+                        buy_hurdle=roles["buy"], sell_hurdle=roles["sell"],
+                        sensitivity_hurdle=roles["sensitivity"])
+    bundle.hurdles = settings.hurdles
     timing_conflict = nuclear_timing_conflict(bundle.target, selected_panel(bundle, model), projects)
     if timing_conflict:
         note = f"行业模型不可用：{timing_conflict}；已停止估值，未用通用模型替代"
@@ -482,12 +517,6 @@ def calculate(request):
         return bundle
     defaults = default_model(bundle, model, years, projects)
     overrides = validated_parameters(model, request["parameters"], defaults, years)
-    rates = request["hurdles"]
-    if not isinstance(rates, list) or not rates or len(set(rates)) != len(rates) or any(
-        isinstance(r, bool) or not isinstance(r, (int, float)) or not isfinite(r) or r <= -1 for r in rates):
-        raise ValueError("hurdle须为不重复、有限且大于-100%的折现率")
-    # Keep existing 5/7/9 headline anchors; the custom grid adds independent rates.
-    settings = Settings(offline=True, forecast_years=years, hurdle_grid=tuple(sorted(set([.05, .07, .09, *rates]))))
     panel = selected_panel(bundle, model)
     if projects and model not in SOLID_INPUT and model not in ("nuclear", "nuclear_platform"):
         raise ValueError("当前模型不接受项目或煤炭分部输入")

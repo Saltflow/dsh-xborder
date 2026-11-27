@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from .fx import in_cny
 from .models import SHARE_ANOMALY_MARKER, CompanyHistory
 from .util import median, safe_div
 
@@ -22,7 +23,7 @@ def _period_years(history: CompanyHistory) -> float:
 def growth_summary(history: CompanyHistory) -> dict[str, Any]:
     years = _period_years(history)
     first, last = history.first, history.latest
-    payouts = [value for value in history.series("payout") if 0.0 <= value <= 1.5]
+    payouts = history.series("payout")
     summary: dict[str, Any] = {
         "years": len(history.years),
         "period_years": years,
@@ -104,7 +105,7 @@ def central_price_series(history: CompanyHistory) -> list[dict[str, Any]]:
     """Price implied by a rolling 5-year PE/PB median, per fiscal year."""
 
     multiple_label = "PB" if history.company.is_financial else "PE"
-    multiples: list[float] = []
+    multiples: dict[int, float] = {}
     rows: list[dict[str, Any]] = []
     for year in history.years:
         point = history.market.get(year.year)
@@ -113,10 +114,10 @@ def central_price_series(history: CompanyHistory) -> list[dict[str, Any]]:
         multiple = point.pb if history.company.is_financial else point.pe
         per_share = year.bvps if history.company.is_financial else year.eps
         if multiple is not None and multiple > 0:
-            multiples.append(multiple)
-        rolling = rolling_median(multiples, 5)
+            multiples[year.year] = multiple
+        rolling = rolling_median([v for y, v in multiples.items() if y > year.year - 5], 5)
         central_price_fin = (
-            rolling * per_share if rolling and per_share else None
+            rolling * per_share if rolling is not None and per_share is not None else None
         )
         central_price_quote = (
             central_price_fin / point.fx
@@ -136,6 +137,31 @@ def central_price_series(history: CompanyHistory) -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def central_price_payload(history: CompanyHistory) -> dict:
+    points = central_price_series(history)
+    latest = history.latest
+    per_share = latest.bvps if history.company.is_financial else latest.eps
+    rolling = rolling_median([p["multiple"] for p in points if p["year"] > latest.year - 5])
+    central_fin = rolling * per_share if rolling is not None and per_share is not None else None
+    central_quote = (
+        central_fin / history.fx_current
+        if central_fin is not None and history.fx_current
+        else None
+    )
+    return {
+        "label": "PB" if history.company.is_financial else "PE",
+        "points": points,
+        "current": {
+            "year": history.current_price_date.isoformat(),
+            "price": history.current_price,
+            "multiple": safe_div(history.current_price_fin, per_share),
+            "rollingMultiple": rolling,
+            "centralPrice": central_quote,
+            "centralPriceFin": central_fin,
+        },
+    }
 
 
 def tsr_components(history: CompanyHistory) -> dict[str, float | None]:
@@ -195,8 +221,8 @@ def peer_metrics(history: CompanyHistory) -> dict[str, Any]:
         else None
     )
     current_yield = (
-        latest.dps / history.current_price_fin
-        if latest.dps is not None and history.current_price_fin > 0
+        safe_div(latest.dps, history.current_price_fin)
+        if history.current_price_fin is not None and history.current_price_fin > 0
         else None
     )
     return {
@@ -209,6 +235,8 @@ def peer_metrics(history: CompanyHistory) -> dict[str, Any]:
         "current_pb": current_pb,
         "current_div_yield": current_yield,
         "market_cap": history.market_cap_fin,
+        "market_cap_cny": in_cny(history.market_cap_fin, history.company.financial_currency),
+        "current_price_cny": in_cny(history.current_price, history.company.price_currency),
         "latest_eps": latest.eps,
         "latest_bvps": latest.bvps,
         "current_eps": ttm_eps if ttm_eps is not None else latest.eps,

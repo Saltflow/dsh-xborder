@@ -1,0 +1,15 @@
+# Investor comparison assumption, CNY per one unit of the named currency.
+# Initial levels rounded to three significant digits from Yahoo Finance chart daily
+# closes on 2026-11-12 (symbols HKDCNY=X, USDCNY=X, etc.). No runtime FX fetch.
+# Change this shared table to rebase all listings and all periods together.
+cny_per_unit:
+  CNY: 1
+  HKD: 0.85
+  USD: 6.67
+  SGD: 5.19
+  JPY: 0.0418
+  EUR: 7.40
+  GBP: 8.86
+  TWD: 0.203
+  KRW: 0.00499
+  AUD: 4.56

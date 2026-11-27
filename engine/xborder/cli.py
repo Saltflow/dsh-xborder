@@ -11,9 +11,10 @@ from pathlib import Path
 
 from . import __version__
 from .autoprovider import resolve_target
-from .config import resolve_peer_keys, settings_for
+from .config import Settings, resolve_peer_keys, settings_for
 from .events import events_from_candidates, save_events
-from .history import central_price_series, indexed_trajectory, peer_metrics
+from .fx import cny_per_unit, in_cny
+from .history import central_price_payload, indexed_trajectory, peer_metrics
 from .models import ReportBundle
 from .pipeline import build_bundle
 from .report import render_report
@@ -50,33 +51,6 @@ def _configure_logging(verbose: bool) -> None:
         level=logging.DEBUG if verbose else logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-
-
-def _central_payload(history) -> dict:
-    points = central_price_series(history)
-    latest = history.latest
-    per_share = latest.bvps if history.company.is_financial else latest.eps
-    rolling = points[-1]["rolling_multiple"] if points else None
-    central_fin = rolling * per_share if rolling and per_share else None
-    central_quote = (
-        central_fin / history.fx_current
-        if central_fin is not None and history.fx_current
-        else None
-    )
-    return {
-        "label": "PB" if history.company.is_financial else "PE",
-        "points": points,
-        "current": {
-            "year": history.current_price_date.isoformat(),
-            "price": history.current_price,
-            "multiple": (
-                history.current_price_fin / per_share if per_share else None
-            ),
-            "rollingMultiple": rolling,
-            "centralPrice": central_quote,
-            "centralPriceFin": central_fin,
-        },
-    }
 
 
 def _trajectory_payload(bundle: ReportBundle) -> dict:
@@ -150,6 +124,10 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         "workbench": bundle.workbench,
         "schema_version": 2,
         "engine_version": __version__,
+        "currency_basis": {"mode": "fixed", "numeraire": "CNY", "cny_per_unit": dict(cny_per_unit())},
+        "current_price_cny": in_cny(bundle.target.current_price, bundle.target.company.price_currency),
+        "hurdles": bundle.hurdles,
+        "forecast_years": bundle.forecast_years,
         "generated_at": bundle.generated_at.isoformat(),
         "target": bundle.target.to_dict(),
         "peers": [peer.to_dict() for peer in bundle.peers],
@@ -165,6 +143,7 @@ def _bundle_json(bundle: ReportBundle) -> dict:
             scenario: {
                 "label": result.label,
                 "hurdle_prices": {str(k): v for k, v in result.hurdle_prices.items()},
+                "hurdle_prices_cny": {str(k): in_cny(v, result.price_currency) for k, v in result.hurdle_prices_quote.items()},
                 "hurdle_prices_quote": {
                     str(k): v for k, v in result.hurdle_prices_quote.items()
                 },
@@ -205,9 +184,12 @@ def _bundle_json(bundle: ReportBundle) -> dict:
                         "shares": year.shares,
                         "equity": year.equity,
                         "roe": (year.net_income / opening.equity
-                                if opening.equity and year.net_income is not None else None),
+                                if opening is not None and opening.equity and year.net_income is not None else None),
                     }
-                    for opening, year in zip([bundle.target.latest, *result.projection.years[:-1]], result.projection.years)
+                    for opening, year in zip(
+                        [bundle.target.latest if bundle.target.years else None, *result.projection.years[:-1]],
+                        result.projection.years,
+                    )
                 ],
             }
             for scenario, result in bundle.valuations.items()
@@ -229,7 +211,7 @@ def _bundle_json(bundle: ReportBundle) -> dict:
             if bundle.target.company.is_etf
             else [peer_metrics(peer) for peer in bundle.peers]
         ),
-        "central": None if bundle.target.company.is_etf else _central_payload(bundle.target),
+        "central": None if bundle.target.company.is_etf else central_price_payload(bundle.target),
         "trajectories": (
             None if bundle.target.company.is_etf else _trajectory_payload(bundle)
         ),
@@ -297,27 +279,20 @@ def cmd_report(args: argparse.Namespace) -> int:
         )
         return 0
     buy = base.buy_price_quote
-    if buy is None:
-        buy = 0.0
-    if current and buy > 0:
-        distance = (
-            f"need_drop={(1 - buy / current) * 100:.1f}%"
-            if current > buy
-            else f"below_buy={(1 - current / buy) * 100:.1f}%"
-        )
-    else:
-        distance = ""
+    distance_key = {"drop": "need_drop", "margin": "below_buy"}.get(base.distance_kind)
+    distance = f"{distance_key}={base.distance:.1%}" if distance_key and base.distance is not None else ""
+    display_buy = f"{buy:.2f}" if buy is not None else "—"
     if bundle.valuation_basis == "pre_listing_appraisal":
+        issue = f"{base.sell_price_quote:.2f}" if base.sell_price_quote is not None else "—"
         print(
             f"{bundle.target.company.name}: current={current:.2f} "
-            f"appraisal={buy:.2f} issue={base.sell_price_quote or 0:.2f} "
-            "(交易口径；未生成7% hurdle)"
+            f"appraisal={display_buy} issue={issue} (交易口径)"
         )
     else:
-        print(
-            f"{bundle.target.company.name}: current={current:.2f} "
-            f"7%_buy={buy:.2f} {distance}"
-        )
+        scope = ("distribution_pv" if (bundle.driver_model or {}).get("profile") == "insurance_sotp"
+                 or (base.projection.terminal_mode == "coal_finite" and base.projection.cash_flow_basis == "dps") else "buy")
+        print(f"{bundle.target.company.name}: current={current:.2f} "
+              f"{settings.buy_hurdle * 100:g}%_{scope}={display_buy} {distance}")
     return 0
 
 
@@ -451,11 +426,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     report.add_argument("--out", help="Markdown output path")
     report.add_argument("--json", help="optional JSON output path")
-    report.add_argument("--history-years", type=int, default=7)
-    report.add_argument("--forecast-years", type=int, default=7)
-    report.add_argument("--buy-hurdle", type=float, default=0.07)
-    report.add_argument("--sell-hurdle", type=float, default=0.05)
-    report.add_argument("--sensitivity-hurdle", type=float, default=0.09)
+    report.add_argument("--history-years", type=int, default=Settings.history_years)
+    report.add_argument("--forecast-years", type=int, default=Settings.forecast_years)
+    report.add_argument("--buy-hurdle", type=float, default=Settings.buy_hurdle)
+    report.add_argument("--sell-hurdle", type=float, default=Settings.sell_hurdle)
+    report.add_argument("--sensitivity-hurdle", type=float, default=Settings.sensitivity_hurdle)
     report.add_argument("--offline", action="store_true")
     report.add_argument("--refresh", action="store_true")
     report.add_argument("--verbose", action="store_true")

@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 from xborder.config import settings_for
 from xborder.events import EventSet
+from xborder.history import central_price_payload, growth_summary
 from xborder.models import Assumptions, ReportBundle
 from xborder.report import _data_source_table, _kpi_value, render_report
 from xborder.risk import model_failure_conditions, risks_for
@@ -160,3 +161,18 @@ def test_unavailable_valuation_report_renders_failure_state_without_prices():
     assert "已停止估值，未用通用模型替代" in markdown
     assert "| 基准 7% 买入价 | —（未估值） |" in markdown
     assert "买入价约 ¥" not in markdown
+
+
+def test_historical_payout_includes_special_and_loss_years():
+    history = _history("energy")
+    for fiscal, value in zip(history.years, [-0.2, 1.6, 1.8, 0.2, 2.0, 1.9, 0.1], strict=True):
+        fiscal.payout = value
+    assert growth_summary(history)["avg_payout"] == 1.6
+
+def test_current_and_historical_centres_use_only_the_last_five_fiscal_years():
+    history = _history("energy")
+    for year in history.years[-5:]:
+        history.market[year.year].pe = None
+    central = central_price_payload(history)
+    assert central["points"][-1]["rolling_multiple"] is None
+    assert central["current"]["centralPrice"] is None

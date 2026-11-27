@@ -162,7 +162,7 @@ def test_default_report_does_not_show_second_generic_model(monkeypatch) -> None:
 
     default = build_bundle(hist.company, Settings(offline=True))
     markdown = render_report(default)
-    assert "基准情景七年预测" in markdown
+    assert f"基准情景{default.forecast_years}年预测" in markdown
     assert "generic 7% 买入价" not in markdown
     assert default.cross_check == {}
 

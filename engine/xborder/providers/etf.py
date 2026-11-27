@@ -20,6 +20,7 @@ import requests
 from bs4 import BeautifulSoup
 
 from ..cache import Cache, DataUnavailable
+from ..models import PERPETUAL_GROWTH
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +46,8 @@ INDEX_LIST_PAYLOAD = {
     },
 }
 _INDEX_ROWS: list[dict[str, Any]] | None = None
+# Research assumption for a slower distribution-growth path (docs/llm/etf_20261113.md).
+LOW_TERMINAL_GROWTH = 0.01
 MIN_HISTORY_YEARS = 7
 MIN_TRADING_DAYS = 60
 
@@ -635,11 +638,11 @@ class EtfProvider:
             }
             scenario_roe = {"low": None, "base": None, "high": None}
             warnings.append("ROE 或派息率不足，利润增长退回历史 EPS 增长情景")
-        terminal_growth = {"low": 0.01, "base": 0.025, "high": 0.025}
+        terminal_growth = {"low": LOW_TERMINAL_GROWTH, "base": PERPETUAL_GROWTH, "high": PERPETUAL_GROWTH}
         if scenario_roe["low"] is not None:
             warnings.append(
                 "利润增长取 min(ROE×留存率, 历史EPS增长)，避免把留存利润既当增长又当"
-                "可分配现金流；低情景终值增长1%表达ROE下行/估值缓慢压缩"
+                f"可分配现金流；低情景使用 {LOW_TERMINAL_GROWTH:.0%} 的长期分配增长研究假设"
             )
         return {
             "fund_code": code,

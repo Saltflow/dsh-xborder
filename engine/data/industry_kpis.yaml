@@ -3,6 +3,27 @@ version: 1
 # from the standard financial statements.  A missing/partial series stays
 # partial; the report must never imply 7-year coverage from one observation.
 companies:
+  "600519.SS":
+    profile: baijiu
+    label: 贵州茅台 · 茅台酒及系列酒
+    status: ok
+    unit_sales_facts:
+      "2023":
+        products: [{name: 茅台酒, tonnes: 42109.50, sales_wan: 12658906.67}, {name: 系列酒, tonnes: 31164.54, sales_wan: 2062992.96}]
+        finance_principal: {customer_deposits_received: -810223002.76, loans_advanced: -2051930316.19, bank_deposits_placed: 1570003429.01, interbank_lending: 2500000000.00}
+        group_profit: 77521476277.80
+        source: "2023年报 酒类产销情况、合并利润表 https://www.moutai.com.cn/mtgf/attachDir/2024/05/2024050716531754477.pdf"
+      "2024":
+        products: [{name: 茅台酒, tonnes: 46412.95, sales_wan: 14592807.60}, {name: 系列酒, tonnes: 36919.81, sales_wan: 2468376.21}]
+        finance_principal: {customer_deposits_received: 11060205782.10, loans_advanced: 262376929.65, bank_deposits_placed: -4585245646.29, interbank_lending: -400000000.00}
+        group_profit: 89334728025.90
+        source: "2024年报 酒类产销情况、合并利润表 https://static.cninfo.com.cn/finalpage/2025-04-03/1222993920.PDF"
+      "2025":
+        products: [{name: 茅台酒, tonnes: 46750.66, sales_wan: 14649990.65}, {name: 系列酒, tonnes: 38353.48, sales_wan: 2227467.87}]
+        finance_principal: {customer_deposits_received: -5099271966.87, loans_advanced: -848113545.25, bank_deposits_placed: 12847265866.72, interbank_lending: -900000000.00}
+        group_profit: 85310324833.67
+        source: "2025年报 酒类产销情况、合并利润表 https://static.cninfo.com.cn/finalpage/2026-04-17/1225114741.PDF"
+    notes: ["售价为两类酒销售收入除以实际吨数。综合现金支出含税费和必要投资，从集团现金流剔除财务公司存贷款和拆借本金流动、保留其利息净额，再按归母份额估算。本金四项来自同期合并现金流量表。"]
   "0883.HK":
     profile: oil_gas
     label: 中国海洋石油
@@ -27,6 +48,8 @@ companies:
       domestic_oil_mmbbl: 309.7
       oil_price: 86.32
       gas_price: 8.13
+      unit_cost_usd_boe: 30.57
+      unit_cost_basis: "2026年前三季度桶油主要成本，含作业费、折旧折耗、弃置费、销售管理费和除所得税外其他税金。特别收益金按境内油量和油价变化单算。"
       oil_revenue_mm: 265358
       gas_revenue_mm: 39996
       revenue_mm: 355574
@@ -45,6 +68,9 @@ companies:
         reserves: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900764.pdf#page=11"
         production_target: "https://www.cnoocltd.com/english/presscenter/pressreleases/2026/202608/t20260826_122439.html"
         quarterly: "https://ltd.cnooc.com.cn/tzzgx/dqbg/jb/202610/P020261030624515059877.pdf#page=3"
+        unit_cost: "https://www.cnoocltd.com/english/investorrelations/resultspresentations/results/202610/P020261030603688585622.pdf#page=7"
+        cost_components: "https://www.cnoocltd.com/tzzgx/yjhtjcl/yj/202510/P020251030571772395155.pdf#page=12"
+        levy: "2025年报合并损益表第78页及附注10(ii)、10(iii)，除所得税外其他税金与石油特别收益金分别列示。https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0409/2026040900764.pdf"
         dividend: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0826/2026082600545_c.pdf"
         shares: "https://static.cninfo.com.cn/finalpage/2026-08-27/1225512987.PDF"
         fx: "https://www.stats.gov.cn/english/PressRelease/202602/t20260228_1962661.html"
@@ -198,11 +224,82 @@ companies:
       output_unit: "商品煤吨；中国口径可采储量未扣洗选损耗，按一比一换算为商品煤可产量上限"
       actual_mt: {annual: 135.10, nine_months: 93.38, ten_months: 104.27}
       cas_eps: {prior_fy: 1.45, fy: 1.35, nine_months: 0.96}
+      eps_period: {start: "2026-01-01", end: "2026-09-30", basis: cas_basic_eps_cny}
       annual_distribution_bn: 5.0739822
       shares_bn: 13.2586634
       owner_equity_bn: 168.432937
+      segment_measure: 2025年报第20页，分部毛利（亿元，含内部交易），集团其余毛利407.00−317.85。
+      other_segment_profit: {贸易煤: 5.66, 煤化工: 26.90, 煤矿装备: 20.28, 金融: 14.55}
       own_mining_gross: 317.85
       total_gross: 407.00
+      succession:
+        as_of: "2026-11-17"
+        ref_price: 557
+        cost: 298.66
+        prices: {low: 474, base: 557, high: 619.12}
+        capacity_mt: 137.57
+        elasticity: 1.0
+        policy: >-
+          自产商品煤元/吨。低、基准依次取2025、2026年前三季度实际均价，高取2026单三季度
+          （521.07−321.90亿元）/（9359−6142万吨）=619.12元/吨。成本取2026年前三季度自产商品煤单位销售成本。
+          存量有效能力取2024年实际商品煤产量137.57百万吨；弹性1为研究假设，即实现价相对变动1%调整利用率1%，受有效能力约束。长协和安全监管会限制实际调度。
+          https://static.cninfo.com.cn/finalpage/2026-10-24/1225619050.PDF
+          https://static.cninfo.com.cn/finalpage/2026-08-22/1225488919.PDF
+          https://static.cninfo.com.cn/finalpage/2026-03-28/1225047161.PDF
+        projects:
+          - name: 里必矿井及选煤厂
+            raw_mt: 4
+            service_years: 27.4
+            yield_ratio: 0.8832
+            ownership: 0.51
+            start: {low: "quote", base: "quote", high: "quote"}
+            online: {low: "2029-12-31", base: "2028-12-31", high: "2028-06-30"}
+            ramp_months: {low: 24, base: 12, high: 6}
+            balance_date: "2026-06-30"
+            remaining_bn: 3.74565915
+            half_spend_bn: 0.161816
+            source: >-
+              中报预计2028年底首采。低假设再延一年，高假设提前半年；达产时间24/12/6个月均为研究假设。
+              中报附注在建工程同表预算94.947亿元、投入60.55%、半年新增1.61816亿元；折算余投37.4566亿元，新增在建作为现金进度代理。
+              环评原煤扣矸石产率11.68%估商品率。中煤华晋持有项目公司全部股权，上市公司持华晋51%。
+              现有采矿证覆盖43.4158平方公里，设计可采原煤15357万吨，服务27.4年；按设计年限×年产商品煤量在集团总量内分配。
+              https://www.zmzb.com/cms/channel/ywgg1fw/52543.htm
+              https://static.cninfo.com.cn/finalpage/2026-08-22/1225488919.PDF
+              https://www.mee.gov.cn/ywdt/gs/wqgs_1/201903/W020190308532512747008.pdf
+              https://huajin.chinacoal.com/col/col6267/art/2022/art_6267_532741.html
+          - name: 苇子沟煤矿及选煤厂
+            raw_mt: 2.4
+            service_years: 84.7
+            yield_ratio: 0.93741667
+            ownership: 0.49944
+            start: {low: "quote", base: "quote", high: "quote"}
+            online: {low: "2028-12-31", base: "2027-12-31", high: "2027-06-30"}
+            ramp_months: {low: 24, base: 12, high: 6}
+            balance_date: "2026-06-30"
+            remaining_bn: 0.825
+            half_spend_bn: 0.075
+            source: >-
+              中报预计2027年底首采。研究假设晚一年/早半年和达产24/12/6个月。常规规模240万吨，60万吨应急储备另列。
+              旧矿已关闭，模型从零起算。环评240万吨减15.02万吨洗选矸石；母公司持上海能源62.43%，后者持新疆鸿新煤业80%。矿方现行介绍披露服务84.7年。
+              上海能源半年报计划投入39.85亿元、累计31.60亿元，年末累计30.85亿元，半年新增0.75亿元。
+              https://static.cninfo.com.cn/finalpage/2026-08-22/1225489954.PDF
+              https://static.cninfo.com.cn/finalpage/2026-03-28/1225047145.PDF
+              https://static.cninfo.com.cn/finalpage/2026-08-22/1225488919.PDF
+              https://www.mee.gov.cn/ywdt/gs/wqgs_1/201904/W020190419559027028207.pdf
+              https://sdtny.chinacoal.com/col6275/art/2021/art_6275_237518.html
+        exits:
+          - name: 安家岭露天矿（延迟续证）
+            date: {low: "2029-05-01", base: null, high: null}
+            resume: {low: "2030-05-01", base: null, high: null}
+            capacity_mt: 20.05588
+            source: >-
+              募集说明书列采矿证到期日2029-05-01，低情景假设停产办理续证，2030-05-01复产。停采一年为压力测试，后续采矿权和永久失去的储量未获确认。
+              原煤核定能力2500万吨/年。2026年11月政府公告对已有两矿采坑与证载区域进行勘测，未给出停采指令或剩余矿量。
+              https://www.ccgp.gov.cn/cggg/dfgg/gkzb/202611/t20261108_27642477.htm
+              估算商品煤能力=25×平朔截至2025年底累计外运商品煤16.51亿吨/原煤20.58亿吨。外运比是矿区代理，含内用和库存差异，单矿产率未披露。
+              https://static.sse.com.cn/bond/bridge2/disclosure/announcement/c/202603/b9a3f4_20260331_TV3W.pdf
+              https://pingshuo.chinacoal.com/col1508/art/2024/art_1508_817178.html
+              https://pingshuo.chinacoal.com/col/col1511/art/2026/art_79095472f53a4ed3890e055ae21dd9a5.html
   "601225.SS":
     profile: coal
     label: 陕西煤业
@@ -219,17 +316,86 @@ companies:
       output_unit: "煤炭吨；按集团披露煤炭产量一比一耗用中国口径可采储量"
       actual_mt: {annual: 174.88898762, nine_months: 135.48, ten_months: 150.83}
       cas_eps: {prior_fy: 2.31, fy: 1.73, nine_months: 1.76}
+      eps_period: {start: "2026-01-01", end: "2026-09-30", basis: cas_basic_eps_cny}
       annual_distribution_bn: 9.189
       shares_bn: 9.695
       owner_equity_bn: 107.45355362908
       own_mining_gross: 4118564.20
       total_gross: 4596464.93
+      succession:
+        as_of: "2026-11-07"
+        ref_price: 477.13
+        cost: 284.78
+        prices: {low: 420.41, base: 477.13, high: 538.33}
+        capacity_mt: 182.349
+        elasticity: 1.0
+        policy: >-
+          自产煤经营售价，低/基准/高分别取2025H1/2026H1/2024H1（元/吨）。成本用2026H1自产煤营业成本237.581亿元/自产煤销量8342.63万吨估算；
+          财报含一票制结算，单位销售成本与经营售价的运费口径仍有差别。该成本是集团平均代理。
+          2026H1实际商品煤产量9117.45万吨年化为存量有效能力。韩家湾按市场情况调整采、配、洗；利用率对实现价的弹性1为研究假设。
+          https://static.cninfo.com.cn/finalpage/2026-08-28/1225516359.PDF
+          https://static.cninfo.com.cn/finalpage/2025-08-28/1224588418.PDF
+          https://sncoal.com/view/31349
+        projects:
+          - name: 小壕兔一号及三号前期工程
+            raw_mt: 0
+            yield_ratio: 1
+            ownership: 1
+            start: {low: "quote", base: "quote", high: "quote"}
+            online: {low: "2032-06-30", base: "2029-12-31", high: "2027-12-31"}
+            ramp_months: {low: 1, base: 1, high: 1}
+            balance_date: "2026-06-30"
+            remaining_bn: 0.1384
+            half_spend_bn: 0.01160077039
+            source: >-
+              全资神南矿业一、三号合计在建工程预算10亿元，半年末累计投入86.16%，余额1.384亿元。半年在建增加1160.077万元作支出进度代理。
+              此阶段仅付前期资本开支。按半年速度约六年用完，低情景取2032年中；基准/高假设提速至2029年底/2027年底结清。均无采煤收入。
+              https://static.cninfo.com.cn/finalpage/2026-08-28/1225516359.PDF
+              https://static.cninfo.com.cn/finalpage/2024-04-26/1219815158.PDF
+          - name: 小壕兔一号矿（核准后建设）
+            raw_mt: 8
+            service_years: 44.5
+            yield_ratio: 0.9449
+            ownership: 1
+            start: {low: null, base: null, high: "2028-01-01"}
+            online: {low: null, base: null, high: "2031-01-01"}
+            ramp_months: {low: 12, base: 12, high: 12}
+            balance_date: "2026-06-30"
+            remaining_bn: 7.78244
+            half_spend_bn: 0
+            source: >-
+              小壕兔一号规划800万吨/年，开工时间未核准。仅高情景假设2028年初获批动工，建设36个月（参考2024-03-26郭家滩招标35个月，不含联合试运转），达产另计12个月。
+              全矿估87.8244亿元=郭家滩总投资109.7805亿元×800/1000；假设两矿前期合计10亿元全计入一号，按最大重叠扣除，主体另需77.8244亿元。实际分摊及概算未知。
+              商品率按邻近小壕兔三号规划的800万吨原煤、精煤560.68万吨、混煤195.24万吨折算，仅作类比。
+              2022年神南矿业股权评估第37页按有偿处置资源对一号矿计入44.50年，此处作有条件经营年限代理；报告列可研理论103.17年。
+              https://dataclouds.cninfo.com.cn/shgonggao/2022/2022-10-29/45293ae8569c11edba7cfa163e26e5de.pdf
+              https://sthjt.shaanxi.gov.cn/sy/gs/202312/P020241011622577018148.pdf
+              https://sxcgzb.com/portal/notice/detail/id/1534.html
+              https://sndrc.shaanxi.gov.cn/sy/xwxx/gggg/202304/P020241107355151760153.pdf
+              https://roadshow.sseinfo.com/stayTuned/41389
+        exits:
+          - name: 韩家湾煤矿
+            date: {low: "2030-10-01", base: "2031-10-01", high: "2032-10-01"}
+            capacity_mt: 4.0
+            source: >-
+              2026年10月业绩会预计剩余约五年，假设退出在2031年10月，悲/乐提前/延后一年。核定400万吨是损失上限；单矿实际产销量未知。
+              https://roadshow.sseinfo.com/stayTuned/41389
+              https://www.sncoal.com/view/25169
+          - name: 陈家山煤矿
+            date: {low: "2030-10-01", base: "2031-10-01", high: "2032-10-01"}
+            capacity_mt: 1.8
+            source: >-
+              与韩家湾同次业绩会估计剩余约五年，按相同窗口估算退出。核定180万吨是损失上限；单矿实际产销量未知。
+              https://roadshow.sseinfo.com/stayTuned/41389
+              https://www.nea.gov.cn/133734004_14139432139211n.pdf
   "601088.SS":
     profile: coal
     label: 中国神华
     coal_disclosures:
       # IFRS consolidated post-acquisition group. Cash, equity and profit in CNY millions,
       # physical amounts in million tonnes; cumulative six-/nine-month amounts.
+      segment_measure: 2026年三季报第16页，分部税前利润（百万元，含内部交易），各情景沿用同一分部结构。
+      other_segment_profit: {电力: 8223, 铁路: 11433, 港口: 2197, 航运: 576, 煤化工: 3198}
       interim_source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0828/2026082802662.pdf"
       quarterly_source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1023/2026102301449.pdf"
       operations_source: "https://www1.hkexnews.hk/listedco/listconews/sehk/2026/1113/2026111300568.pdf"
@@ -339,6 +505,24 @@ companies:
   "01339.HK":
     profile: insurance
     label: 中国人民保险集团
+    insurance_disclosures:
+      period_end: "2026-09-30"
+      published: "2026-10-30"
+      accounting: "中国企业会计准则，金额均为人民币百万元，股本为股。"
+      # 财险为人保财险子公司，香港财险等其余业务在集团对账项。
+      ownership: {property: 0.6898, life: 0.80, health: 0.9545}
+      shares: 44223990583
+      dividend_fy_mm: 9729
+      nine_month_tax_mm: 8613
+      nine_month_pretax_mm: 51451
+      fy: {parent: 46646, property: 40307, life: 11774, health: 8182, property_revenue: 511594, underwriting: 12443, life_revenue: 25337, health_revenue: 30433}
+      prior_interim: {parent: 46822, property: 40268, life: 13974, health: 7856, property_revenue: 385921, underwriting: 14865, life_revenue: 19786, health_revenue: 23238}
+      interim: {parent: 31817, property: 25954, life: 10091, health: 3346, property_revenue: 395049, underwriting: 16545, life_revenue: 20738, health_revenue: 24786}
+      sources:
+        fy: "2025年报摘要 pp.3–4、12–13，总股本、集团分配与财险/寿险/健康险经营；https://static.cninfo.com.cn/finalpage/2026-03-26/1225038110.PDF"
+        prior_interim: "2025年前三季度 pp.4–6；https://www.picc.com.cn/jttzzgx/dqbg/202510/P020251030698898765180.pdf"
+        interim: "2026年前三季度 pp.5–7、10–11；https://www.picc.com.cn/jttzzgx/dqbg/202610/P020261030638265404094.pdf"
+        ownership: "2026年中报摘要，公司业务简介，披露集团直接及间接持股；https://static.cninfo.com.cn/finalpage/2026-08-29/1225531341.PDF"
     status: ok_with_definition_break
     metrics:
       combined_ratio:
@@ -622,9 +806,16 @@ companies:
       - "这是上市前/交易口径，不是普通 7 年上市公司历史；不要与旧东方能源财报直接拼接。"
       - "评估基准日 2025-06-30；后经 2025-09 增值税返还所得税口径调整为 553.94 亿元。"
       - "海阳 3/4 号机组在评估基准日没有批复电价，0.3949 为山东燃煤标杆假设，不是核准电价。"
+      - "海阳5/6：国家电投集团披露总投资352亿元、2025年末累计完成投资61亿元（集团2026年债券募集说明书，第81页）：https://static.sse.com.cn/disclosure/bond/announcement/company/c/new/2026-05-29/245318_20260529_NQEP.pdf"
+      - "海阳三期：上市公司2026年半年报列预算381.05亿元、6月底在建工程账面67.37亿元，其中累计资本化利息1.92亿元。累计完成投资、账面成本与已付工程款口径不同，预算的未来利息拆分未披露。5/6号机组仍采用同型号建造成本估计，贷款利息单列。半年报“重要在建工程项目本期变动情况”：https://disc.static.szse.cn/download/disc/disk03/finalpage/2026-08-28/f798ea5d-2c21-42b2-b687-f5a636760da8.PDF"
 
 # 2026-11-14: disclosure-first nuclear estimates; user authorized analogue estimates.
 nuclear_estimation:
+  # Multipliers against each project's input; editable stress cases, not observed quantiles.
+  scenario_defaults:
+    utilization_factor: {low: 0.92, base: 1.0, high: 1.05}
+    tariff_factor: {low: 0.97, base: 1.0, high: 1.03}
+    basis: "XBorder 核电研究假设：沿用原有利用小时和电价压力情景，基准维持项目输入。"
   policy:
     loan_rate: 0.0223
     debt_fraction: 0.8

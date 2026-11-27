@@ -2,14 +2,16 @@
 
 from copy import deepcopy
 from dataclasses import replace
+from datetime import date
 
 import pytest
 from xborder.cashflow import terminal_value_at_horizon
 from xborder.config import Settings
 from xborder.diagnostics import growth_diagnostics
-from xborder.drivers import build_driver_model
+from xborder.drivers import build_driver_model, dcf_path
 from xborder.events import load_events
-from xborder.valuation import derive_assumptions, price_for_hurdle
+from xborder.valuation import derive_assumptions, price_for_hurdle, solve_irr
+from xborder.workbench import trace
 
 from tests.test_driver_models import assumptions, company, history, panel
 
@@ -31,6 +33,47 @@ def test_ttm_levels_are_paired_and_not_multiplied_again():
     assert statement(h).years[0].revenue == 400
     h.ttm_net_income = None
     assert statement(h).years[0].revenue == h.latest.revenue
+
+
+@pytest.mark.parametrize("profile", ["statement", "bank", "insurance", "coal"])
+def test_whole_year_cash_is_paid_on_each_quote_anniversary(profile):
+    h = history(company("TEST.SS", "test", profile))
+    h.current_price_date = date(2028, 2, 29)
+    industry = panel(profile)
+    if profile == "coal":
+        data = industry["tier2"]["coal_reserve_inputs"]
+        data["reserves_as_of"] = "2028-02-29"
+        for index, row in enumerate(data["annual_plan"], 1):
+            row["year"] = 2028 + index
+    # Keep a positive payout so the implied rate is identifiable.
+    overrides = {"provision_ratio": 0.038} if profile == "bank" else None
+    p = build_driver_model(h, industry, assumptions(profile in ("bank", "insurance")),
+                           7, overrides=overrides)["projections"]["base"]
+    rows = trace(p, [.07], 1)["years"]
+    curve = dcf_path(p, .07)
+    assert [point["date"] for point in curve[:2]] == ["2028-02-29", "2029-02-28"]
+    assert rows[0]["period_start"] == "2028-03-01"
+    assert rows[3]["period_end"] == "2032-02-29"
+    for i, row in enumerate(rows, 1):
+        assert row["year"] == p.years[i - 1].year == 2028 + i
+        assert row["period_end"] == curve[i]["date"] and row["discount_years"] == i
+        assert row["pv"]["0.07"] == pytest.approx(row["cash_per_share"] / 1.07**i)
+    assert solve_irr(curve[0]["value"], p) == pytest.approx(.07)
+
+
+def test_rolling_opening_uses_only_published_balances_and_identifies_the_proxy():
+    h = history(company("TEST.SS", "consumer", "test"))
+    h.interim_balances = [dict(period_end="2026-06-30", filed="2026-08-01", equity=65, cash=3),
+                          dict(period_end="2026-09-30", filed="2026-11-11", equity=80, cash=9)]
+    p = statement(h)
+    first = p.bridge["annual_path"][0]
+    assert (first["opening_equity"], first["opening_cash"]) == (65, 3)
+    assert p.bridge["balance_reference_date"] == "2026-06-30"
+    assert "未经重构" in p.bridge["cash_timing_basis"]
+    h.ttm_revenue, h.ttm_net_income = 200, 30
+    h.source_notes.update(ttm_period_end="2026-09-30", ttm_notice_date="2026-11-11")
+    rejected = build_driver_model(h, panel("statement"), assumptions(), 7)
+    assert rejected["status"] == "unavailable" and "晚于报价日" in rejected["reason"]
 
 
 def test_history_collapse_is_not_repeated_and_order_includes_long_run():

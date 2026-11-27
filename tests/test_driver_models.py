@@ -382,3 +382,18 @@ def test_nuclear_prelisting_uses_unit_schedule_and_transaction_bridge():
     bridge = model["projections"]["base"].bridge
     assert bridge["capacity_mw"] > 0
     assert "closing_date" in bridge
+
+
+def test_nuclear_calibration_identifies_disclosure_or_assumption_for_each_input():
+    from xborder.drivers import _scenario_dict
+    from xborder.nuclear import references
+
+    # Only tariffs have observations. An input can have a different basis from its neighbour.
+    panel = {"tier2": {"metrics": [{"key": "average_tariff",
+             "points": [{"value": 0.25}, {"value": 0.50}]}]}}
+    cases = _scenario_dict("nuclear", panel, None, None)
+    for name, case in cases.items():
+        assert case.drivers["utilization_factor"] == references()["scenario_defaults"]["utilization_factor"][name]
+        assert "研究假设" in case.assumptions["utilization_factor"]
+        assert "2期历史观测" in case.assumptions["tariff_factor"]
+    assert cases["base"].drivers["tariff_factor"] == 0.75

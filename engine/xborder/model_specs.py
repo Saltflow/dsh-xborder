@@ -18,6 +18,9 @@ LABELS = {
     "incremental_tax_rate": "增量所得税率", "nim": "净息差",
     "provision_ratio": "拨贷比压力代理", "asset_growth": "资产增速",
     "roe": "集团归母ROE", "payout": "派息率",
+    "sales_tonnes": "年销量", "realization_wan_t": "平均每吨实现售价", "cash_outlay_wan_t": "归母现金口径每吨综合支出",
+    "pc_cor": "财险综合成本率", "life_margin": "寿险净利润/保险服务收入",
+    "health_margin": "健康险净利润/保险服务收入",
     "fcf_conversion": "利润到现金的历史转换系数（代理）",
     "tariff_factor": "电价/基期电价", "utilization_factor": "利用小时/基期小时",
     "issue_price_fin": "假设增发价", "available_cash_fin": "期初可用资金",
@@ -35,7 +38,7 @@ SPECS = {
               "transition_years", "perpetual_growth"),
         paths=("revenue_growth", "net_margin", "reinvestment_roe", "issue_price_fin"),
         axes=("net_margin", "revenue_growth", .01, .02),
-        formulas=["收入[t] = 收入[t−1] × (1 + 增速[t])；首期使用TTM/年报起点",
+        formulas=["收入[t] = 收入[t−1] × (1 + 增速[t])；常数假设首期使用TTM/年报起点，显式逐年增速从该起点执行第一年",
             "利润[t] = 收入[t] × 净利率[t]",
             "再投资[t] = max(利润[t] − 利润[t−1], 0) ÷ 再投资ROE[t]",
             "融资前现金[t] = 利润[t] − 再投资[t]",
@@ -56,8 +59,10 @@ SPECS = {
     "coal": dict(name="煤炭有限储量与非煤现金分部", required="同日可采储量、产量、煤炭/非煤现金计划、非煤尾值及来源",
         keys=(), paths=(), axes=("price_factor", "cost_factor", .05, .05),
         formulas=["期末可采储量 = 期初 + 单列新增 − 核减 − 实际采量；投产只改变可采产能",
+            "有接续表时，实际采量 =（既有有效产能 − 退出 + 新矿爬坡）× 随自产实现售价调整的利用率，受剩余储量约束。",
+            "接续分红代理：吨煤分配随单位价差变化，新矿按权益计收益，剩余发展投入按归属、股本和派息率折算。",
             "煤炭现金 = 实际产量 × 单位现金；加回已含开发款，扣除计划开发款，另计非煤现金",
-            "煤炭尾期按剩余储量有限开采，非煤尾值为预测期末一次性约定资产价值",
+            "煤炭尾期按剩余储量有限开采；其他业务按选择的持续分配、一次退出或期后零分配估计",
             "FCFF 扣有息负债加现金并除股本；FCFE 除股本；每股股息不重复转换"]),
     "bank": dict(name="银行NIM与拨备压力代理", required="收入、利润、权益、股本、净息差",
         keys=("nim", "provision_ratio", "asset_growth", "payout", "perpetual_growth"),
@@ -67,6 +72,20 @@ SPECS = {
             "额外拨备 = max(拨贷比−基期拨贷比, 0) × 基期权益×7×累计资产变化",
             "归母利润 = 基线利润 − 额外拨备×(1−税率)；分红 = max(利润,0)×派息率",
             "期末权益 = 期初权益 + 利润 − 分红；末期每股分红进入永续终值"]),
+    "unit_sales": dict(name="销量、实现售价与每吨现金", required="同年度的实物销量、销售收入、现金流、归母比例和股数",
+        keys=("sales_tonnes", "realization_wan_t", "cash_outlay_wan_t"),
+        paths=("sales_tonnes", "realization_wan_t", "cash_outlay_wan_t"),
+        axes=("realization_wan_t", "cash_outlay_wan_t", 1., 1.),
+        formulas=["股东可分配现金估计 = 年销量 ×（每吨实现价 − 每吨综合现金支出）；万元换算为元",
+                  "各年按当年股数折成每股现金。末年销量与吨现金延续，长期增长取零"]),
+    "insurance_sotp": dict(name="保险分部正常化盈利与股息估值", required="同口径集团与子公司损益、持股、分红及普通股数",
+        keys=("pc_cor", "life_margin", "health_margin", "payout"),
+        paths=("pc_cor", "life_margin", "health_margin", "payout"),
+        axes=("pc_cor", "payout", .01, .01),
+        formulas=["财险利润 = 滚动净利润 + 滚动保险服务收入 × (滚动综合成本率 − 情景成本率) × (1 − 增量税率代理)",
+                  "寿险及健康险各自利润 = 本分部滚动保险服务收入 × 情景净利率，已含投资与保险负债效应",
+                  "集团归母利润 = 三家公司估计净利各乘持股比例 + 滚动集团归母利润与三项归属利润之差",
+                  "每股分配 = 归母利润 × 集团派息率 ÷ 股数。末期分配维持不变，按相同折现率计永续现值"]),
     "insurance": dict(name="保险集团ROE与分红代理", required="归母权益、股本、历史ROE和分红",
         keys=("roe", "payout", "perpetual_growth"), paths=("roe", "payout"),
         axes=("roe", "payout", .01, .05),
@@ -106,6 +125,8 @@ def catalog():
         parameters = []
         for name in spec["keys"]:
             unit = "倍" if name in FACTOR_KEYS else "%"
+            if name in SPECS["unit_sales"]["keys"]:
+                unit = "吨/年" if name == "sales_tonnes" else "万元/吨"
             if name in FUNDING:
                 unit = "财报币/股" if name == "issue_price_fin" else "财报币"
             if name == "finding_cost_cny_boe":

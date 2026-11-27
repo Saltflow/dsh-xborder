@@ -9,7 +9,7 @@ from xborder.config import Settings
 from xborder.drivers import build_driver_model, dcf_path
 from xborder.models import ReportBundle
 from xborder.report import render_report
-from xborder.valuation import evaluate
+from xborder.valuation import derive_assumptions, evaluate
 from xborder.workbench import calculate, prepare
 
 from tests.test_valuation_consistency import _driver_case
@@ -30,6 +30,22 @@ def recipe(b):
     return json.loads(json.dumps(prepare(b)["recipe"]))
 
 
+def test_extra_discount_rates_preserve_configured_roles_on_replay():
+    result = bundle()
+    settings = Settings(buy_hurdle=.06, sell_hurdle=.045, sensitivity_hurdle=.085)
+    result.hurdles = settings.hurdles
+    result.valuations = evaluate(result.target, result.assumptions, settings,
+                                 result.driver_model, industry_panel=result.industry)
+    request = recipe(result)
+    request["hurdles"] = [.08]
+    replay = calculate(request)
+    assert replay.hurdles == {**settings.hurdles, "grid": [.045, .06, .08, .085]}
+    assert replay.valuations["base"].buy_price_quote == result.valuations["base"].buy_price_quote
+    assert replay.sensitivity[0]["price_quote"] == replay.valuations["base"].buy_price_quote
+    assert _bundle_json(replay)["hurdles"] == replay.hurdles
+    assert replay.workbench["recipe"]["hurdles"] == [.08]
+
+
 def test_fixed_snapshot_replay_never_constructs_provider(monkeypatch):
     from xborder.repository import ResearchRepository
     request = recipe(bundle())
@@ -42,6 +58,31 @@ def test_fixed_snapshot_replay_never_constructs_provider(monkeypatch):
     assert first.workbench["recipe"]["snapshot"] == request["snapshot"]
     assert first.sensitivity[0]["price"] == first.valuations["base"].hurdle_prices[.07]
     assert first.heatmap == {}
+
+
+def test_crossed_price_thresholds_preserve_both_discounted_prices():
+    result = bundle()
+    result.hurdles = Settings(buy_hurdle=.04, sell_hurdle=.05).hurdles
+    replay = calculate(recipe(result))
+    base = replay.valuations["base"]
+    assert base.buy_price_quote > base.sell_price_quote > 0
+    assert (base.zone, base.distance, base.distance_kind) == ("unknown", None, "overlap")
+    assert any("区间重叠" in warning for warning in base.warnings)
+
+
+@pytest.mark.parametrize(("kind", "sector", "fallbacks"), [
+    ("statement", "consumer", {"net_margin": .08, "fcf_conversion": .75, "payout": .45}),
+    ("insurance", "financial", {"roe": .09, "payout": .40}),
+])
+def test_missing_history_labels_model_assumptions(kind, sector, fallbacks):
+    target = bundle(kind, sector, sector == "financial").target
+    for period in target.years:
+        for key in fallbacks:
+            setattr(period, key, None)
+    assumptions = derive_assumptions(target, Settings())
+    for key, value in fallbacks.items():
+        assert assumptions.base[key] == value
+        assert "默认研究假设" in assumptions.rationale[key]
 
 
 def test_manual_values_survive_sensitivity_and_exports():

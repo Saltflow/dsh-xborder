@@ -570,9 +570,17 @@ class EastmoneyProvider:
             ttm_net_income = None
         latest_yoy_revenue = _latest_yoy(all_main, "TOTALOPERATEREVE")
         latest_yoy_net_income = _latest_yoy(all_main, "PARENTNETPROFIT")
+        # The latest two fiscal years cover the preceding annual and matching
+        # YTD for a rolling period on either side of the last annual release.
+        comparative_start = date(years[max(0, len(years) - 2)].year, 1, 1)
         return years, {
             "provider": "eastmoney",
             "main_url": f"{EM_BASE}?reportName={A_MAIN}&filter=(SECUCODE=\"{secucode}\")",
+            "cas_earnings": json.dumps([
+                dict(period_end=str(end), filed=str(row.get("NOTICE_DATE") or "")[:10] or None,
+                     updated=str(row.get("UPDATE_DATE") or "")[:10] or None, profit=_to_float(row.get("PARENTNETPROFIT")),
+                     eps=_to_float(row.get("EPSJB")), shares=_to_float(row.get("TOTAL_SHARE")))
+                for row in all_main if (end := _date(row)) and end >= comparative_start]),
             "interim_balances": _interim_balances(balance, years[-1].period_end, {str(row["REPORT_DATE"])[:10]: row for row in all_main}),
             "statement_note": "A-share annual reports via Eastmoney F10; currency CNY.",
             "current_shares": str(current_shares) if current_shares else "",

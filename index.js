@@ -175,100 +175,6 @@ function number(value, fallback = null) {
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
-function round(value, digits = 2) {
-  return Number.isFinite(value) ? Number(value.toFixed(digits)) : null
-}
-
-function mean(values) {
-  const clean = values.filter((value) => Number.isFinite(value))
-  return clean.length ? clean.reduce((sum, value) => sum + value, 0) / clean.length : null
-}
-
-function median(values) {
-  const clean = values.filter((value) => Number.isFinite(value)).sort((a, b) => a - b)
-  if (!clean.length) return null
-  const middle = Math.floor(clean.length / 2)
-  return clean.length % 2 ? clean[middle] : (clean[middle - 1] + clean[middle]) / 2
-}
-
-function cagr(first, last, periods) {
-  if (!Number.isFinite(first) || !Number.isFinite(last) || first <= 0 || last <= 0 || !(periods > 0)) {
-    return null
-  }
-  return (last / first) ** (1 / periods) - 1
-}
-
-function marketOf(key) {
-  const value = String(key || '')
-  if (/\.(SS|SZ|BJ)$/.test(value)) return 'A'
-  if (/\.HK$/.test(value)) return 'HK'
-  if (/\.SI$/.test(value)) return 'SG'
-  if (/\.T$/.test(value)) return 'JP'
-  return 'US'
-}
-
-function yearsBetween(first, last) {
-  const start = Date.parse(first)
-  const end = Date.parse(last)
-  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return 0
-  return (end - start) / (365.25 * 86_400_000)
-}
-
-function metricsFor(history) {
-  const years = Array.isArray(history?.years) ? history.years : []
-  const markets = new Map((history?.market || []).map((point) => [point.year, point]))
-  const first = years[0]
-  const last = years[years.length - 1]
-  if (!first || !last) return null
-  const firstMarket = markets.get(first.year) || {}
-  const lastMarket = markets.get(last.year) || {}
-  const periods = yearsBetween(first.period_end, last.period_end)
-  const tsr = number(history.tsr)
-  const priceReturn = cagr(firstMarket.price, lastMarket.price, periods)
-  const dividend =
-    tsr !== null && priceReturn !== null && priceReturn > -1
-      ? (1 + tsr) / (1 + priceReturn) - 1
-      : null
-  const epsCagr = cagr(first.eps, last.eps, periods)
-  const bvpsCagr = cagr(first.bvps, last.bvps, periods)
-  const peChange = cagr(firstMarket.pe, lastMarket.pe, periods)
-  const pbChange = cagr(firstMarket.pb, lastMarket.pb, periods)
-  const key = history.company ?? null
-  return {
-    name: history.name ?? null,
-    key,
-    market: marketOf(key),
-    tsr: round(tsr, 4),
-    priceReturn: round(priceReturn, 4),
-    epsCagr: round(epsCagr, 4),
-    bvpsCagr: round(bvpsCagr, 4),
-    peChange: round(peChange, 4),
-    pbChange: round(pbChange, 4),
-    dividend: round(dividend, 4),
-    avgRoe: round(mean(years.map((year) => number(year.roe))), 4),
-    currentPe: round(
-      number(history.current_price_fin) / last.eps,
-      2,
-    ),
-    currentPb: round(
-      number(history.current_price_fin) / last.bvps,
-      2,
-    ),
-    currentDivYield:
-      Number.isFinite(last.dps) && Number.isFinite(history.current_price_fin)
-        ? round(last.dps / history.current_price_fin, 4)
-        : null,
-    revenueCagr: round(cagr(first.revenue, last.revenue, periods), 4),
-    netIncomeCagr: round(cagr(first.net_income, last.net_income, periods), 4),
-    fcfCagr: round(cagr(first.fcf, last.fcf, periods), 4),
-    avgNetMargin: round(mean(years.map((year) => number(year.net_margin))), 4),
-    avgPayout: round(
-      median(years.map((year) => number(year.payout)).filter((value) => value >= 0 && value <= 1.5)),
-      4,
-    ),
-  }
-}
-
 function hostMetrics(raw) {
   if (!raw) return null
   return {
@@ -320,11 +226,6 @@ function historySeries(history) {
   })
 }
 
-function rollingMedian(values, window = 5) {
-  const clean = values.slice(-window).filter((value) => Number.isFinite(value) && value > 0)
-  return median(clean)
-}
-
 function hostCentral(raw) {
   if (!raw || !Array.isArray(raw.points)) return null
   const points = raw.points.map((point) => ({
@@ -335,7 +236,6 @@ function hostCentral(raw) {
     centralPrice: number(point.central_price),
     centralPriceFin: number(point.central_price_fin),
   }))
-  const last = points[points.length - 1]
   const current = raw.current
     ? {
         year: raw.current.year ?? null,
@@ -345,65 +245,11 @@ function hostCentral(raw) {
         centralPrice: number(raw.current.centralPrice),
         centralPriceFin: number(raw.current.centralPriceFin),
       }
-    : last
-      ? {
-          year: null,
-          price: null,
-          multiple: null,
-          rollingMultiple: last.rollingMultiple,
-          centralPrice: last.centralPrice,
-          centralPriceFin: last.centralPriceFin,
-        }
-      : null
+    : null
   return {
     label: raw.label || null,
     points,
     current,
-  }
-}
-
-function centralSeries(history, financial) {
-  const markets = new Map((history?.market || []).map((point) => [point.year, point]))
-  const multiples = []
-  const points = []
-  for (const year of history?.years || []) {
-    const point = markets.get(year.year)
-    if (!point) continue
-    const multiple = financial ? point.pb : point.pe
-    const perShare = financial ? year.bvps : year.eps
-    if (Number.isFinite(multiple) && multiple > 0) multiples.push(multiple)
-    const rolling = rollingMedian(multiples, 5)
-    const fx = number(point.fx) || 1
-    points.push({
-      year: year.year,
-      price: number(point.price),
-      multiple: round(multiple, 3),
-      rollingMultiple: round(rolling, 3),
-      centralPrice: round(rolling && perShare ? (rolling * perShare) / fx : null, 2),
-      centralPriceFin: round(rolling && perShare ? rolling * perShare : null, 2),
-    })
-  }
-  const last = history?.years?.[history.years.length - 1]
-  const lastRolling = points.length ? points[points.length - 1].rollingMultiple : null
-  const perShare = last ? (financial ? last.bvps : last.eps) : null
-  return {
-    label: financial ? 'PB' : 'PE',
-    points,
-    current: {
-      year: history?.current_price_date ?? null,
-      price: number(history?.current_price),
-      multiple: perShare
-        ? round(number(history?.current_price_fin) / perShare, 2)
-        : null,
-      rollingMultiple: lastRolling,
-      centralPrice: round(
-        lastRolling && perShare
-          ? (lastRolling * perShare) / (number(history?.fx_current) || 1)
-          : null,
-        2,
-      ),
-      centralPriceFin: round(lastRolling && perShare ? lastRolling * perShare : null, 2),
-    },
   }
 }
 
@@ -448,6 +294,8 @@ function summarize(bundle) {
     (base.terminal_mode !== 'nuclear_lifecycle' || base.cash_flow_basis === 'fcfe')
   const mode = validTerminal ? base.terminal_mode : null
   const basis = validTerminal ? base.cash_flow_basis : null
+  const model = bundle?.workbench?.recipe?.model_id ?? bundle?.driver_model?.profile
+  const fixedDividends = model === 'insurance_sotp' && mode === 'perpetual' && basis === 'dps' && base.perpetual_growth === 0
   let terminalBasis = null
   if (mode === 'nuclear_lifecycle' && basis === 'fcfe') {
     terminalBasis = '核电投产表 · 有限期股东现金流（含融资估算）'
@@ -457,25 +305,19 @@ function summarize(bundle) {
       : `${basisLabels[basis]} 煤炭有限储量 DCF（含非煤约定尾值）`
   } else if (mode === 'exhaustible') {
     terminalBasis = `${basisLabels[basis]} 有限储量 DCF`
+  } else if (fixedDividends) {
+    terminalBasis = '固定派息现值（末年每股分配持平）'
   } else if (mode === 'perpetual' || mode === 'equity_reinvestment') {
     const growth = typeof base.perpetual_growth === 'number' && Number.isFinite(base.perpetual_growth)
       ? `g=${base.perpetual_growth * 100}%` : 'g 未提供'
     terminalBasis = `${basisLabels[basis]} 永续 DCF（${growth}）`
   }
-  const prices = base.hurdle_prices ?? {}
-  const sameCurrency =
-    target.price_currency && target.price_currency === target.financial_currency
-  const fallbackPrice = (hurdle) => (sameCurrency ? number(prices[hurdle]) : null)
+  const hurdles = bundle?.hurdles ?? {}
   const current = number(base.current_price ?? target.current_price)
-  const buy = number(base.buy_price_quote ?? fallbackPrice('0.07'))
-  const sell = number(base.sell_price_quote ?? fallbackPrice('0.05'))
-  const sensitivity = number(
-    base.sensitivity_price_quote ?? fallbackPrice('0.09'),
-  )
   const financial = bundle?.assumptions?.sector === 'financial'
-  const zone = ['buy', 'hold', 'sell'].includes(base.zone) ? base.zone : 'unknown'
-  const distance = number(base.distance)
-  const distanceKind = ['drop', 'margin'].includes(base.distance_kind)
+  const zone = !fixedDividends && ['buy', 'hold', 'sell'].includes(base.zone) ? base.zone : 'unknown'
+  const distance = fixedDividends ? null : number(base.distance)
+  const distanceKind = !fixedDividends && ['drop', 'margin'].includes(base.distance_kind)
     ? base.distance_kind
     : 'unknown'
   const scenarios = ['low', 'base', 'high']
@@ -485,18 +327,18 @@ function summarize(bundle) {
       return {
         key,
         label: result.label,
-        buy7: number(result.buy_price_quote),
-        sell5: number(result.sell_price_quote),
-        sensitivity9: number(result.sensitivity_price_quote),
+        buyPrice: number(result.buy_price_quote),
+        sellPrice: number(result.sell_price_quote),
+        sensitivityPrice: number(result.sensitivity_price_quote),
         irr: number(result.current_irr),
         impliedDiscountRate: number(result.implied_discount_rate ?? result.current_irr),
       }
     })
     .filter(Boolean)
-  const targetMetrics = hostMetrics(bundle?.target_metrics) ?? metricsFor(target)
+  const targetMetrics = hostMetrics(bundle?.target_metrics)
   const peerMetrics = Array.isArray(bundle?.peer_metrics)
     ? bundle.peer_metrics.map(hostMetrics).filter(Boolean)
-    : (bundle?.peers || []).map(metricsFor).filter(Boolean)
+    : []
   const cacheEntries = Array.isArray(bundle?.cache_manifest)
     ? bundle.cache_manifest
     : []
@@ -510,6 +352,7 @@ function summarize(bundle) {
     schemaVersion: bundle?.schema_version ?? null,
     engineVersion: bundle?.engine_version ?? null,
     finiteDistributions: mode === 'coal_finite' && basis === 'dps',
+    fixedDividends,
     generatedAt: bundle?.generated_at ?? null,
     symbol: target.company ?? null,
     name: target.name ?? null,
@@ -519,9 +362,15 @@ function summarize(bundle) {
     sector: bundle?.assumptions?.sector ?? null,
     currentPrice: current,
     currentPriceFin: number(target.current_price_fin),
-    buyPrice: buy,
-    sellPrice: sell,
-    sensitivityPrice: sensitivity,
+    currentPriceCny: number(bundle?.current_price_cny),
+    buyPriceCny: number(base.hurdle_prices_cny?.[hurdles?.buy]),
+    sellPriceCny: number(base.hurdle_prices_cny?.[hurdles?.sell]),
+    fxSource: sourceText('fx'),
+    hurdles,
+    forecastYears: bundle?.forecast_years ?? null,
+    buyPrice: number(base.buy_price_quote),
+    sellPrice: number(base.sell_price_quote),
+    sensitivityPrice: number(base.sensitivity_price_quote),
     currentIrr: number(base.current_irr),
     impliedDiscountRate: number(base.implied_discount_rate ?? base.current_irr),
     zone,
@@ -537,7 +386,7 @@ function summarize(bundle) {
       base: forecastSeries(bundle, 'base', financial),
       high: forecastSeries(bundle, 'high', financial),
     },
-    central: hostCentral(bundle?.central) ?? centralSeries(target, financial),
+    central: hostCentral(bundle?.central),
     assumptions: bundle?.assumptions?.base ?? {},
     rationale: bundle?.assumptions?.rationale ?? {},
     fixed: bundle?.assumptions?.fixed ?? {},
@@ -769,11 +618,9 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
 /** Pure helpers exposed for local smoke tests. */
 export const __test = {
   summarize,
-  metricsFor,
   hostMetrics,
   issueAuthToken,
   authTokenValid,
-  centralSeries,
   historySeries,
   forecastSeries,
 }

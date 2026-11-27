@@ -15,13 +15,16 @@ from statistics import median
 from typing import Any
 
 from .cashflow import (
+    anniversary_period,
     cash_flow_value,
+    cash_period,
     discount_year,
     resolve_cash_flow,
     steady_equity_cash,
     terminal_value_at_horizon,
     valuation_years,
 )
+from .insurance_parts import insurance_defaults, project_insurance_parts
 from .model_specs import annual
 from .models import (
     PERPETUAL_GROWTH,
@@ -30,16 +33,25 @@ from .models import (
     Projection,
     ProjectionYear,
 )
-from .nuclear import NuclearCashModel, balance_anchor, month_boundary, nuclear_periods
+from .nuclear import (
+    NuclearCashModel,
+    balance_anchor,
+    month_boundary,
+    nuclear_periods,
+    references,
+)
 from .oil_reserves import annual_capacity_reference, project_oil, replacement_cost
 from .paths import statement_path
+from .unit_sales import sales_cases, sales_projection
 
 FINITE_MINES = {"coal", "mineral_mining"}
-SUPPORTED = {*FINITE_MINES, "oil_gas", "insurance", "bank", "nuclear", "nuclear_platform"}
+SUPPORTED = {*FINITE_MINES, "unit_sales", "oil_gas", "insurance_sotp", "insurance", "bank", "nuclear", "nuclear_platform"}
 PROFILE_DRIVER_LABELS = {
     "coal": "煤炭业务驱动",
     "mineral_mining": "矿产分矿储量与现金流",
+    "unit_sales": "售酒量价与归母现金估计",
     "oil_gas": "油气业务驱动",
+    "insurance_sotp": "财险、寿险、健康险和集团对账项的股东分配",
     "insurance": "保险集团ROE/分红代理",
     "bank": "银行业务驱动",
     "nuclear": "核电业务驱动（机组投产）",
@@ -490,6 +502,14 @@ def _scenario_dict(
             "volume": "历史产量变化的一次性首年情景，此后持平；不是年份指引"})
             for i, (key, label) in enumerate((("low", "悲观"), ("base", "基准"), ("high", "乐观")))}
 
+    if profile == "unit_sales":
+        facts = panel.get("tier2", {}).get("unit_sales_facts") or {}
+        cases = sales_cases(history, facts)
+        return {s: DriverScenario(label, cases[s][0], {"basis": f"同年度实销量价和归母现金估计，参考 {cases[s][1]}；未来维持情景单位现金"})
+                for s, label in (("low", "悲观"), ("base", "基准"), ("high", "乐观"))}
+    if profile == "insurance_sotp":
+        return {s: DriverScenario(label, values, origins)
+                for s, (label, values, origins) in insurance_defaults(panel["tier2"], history).items()}
     if profile == "insurance":
         return {
             key: DriverScenario(label, {
@@ -532,30 +552,22 @@ def _scenario_dict(
         }
 
     if profile in ("nuclear", "nuclear_platform"):
-        util_points = _points(panel, "utilization_hours")
-        tariff_points = _points(panel, "average_tariff")
-        if util_points:
-            util_low, util_base, util_high = _level_factors(util_points)
-        else:
-            util_low, util_base, util_high = 0.92, 1.0, 1.05
-        if tariff_points:
-            tariff_low, tariff_base, tariff_high = _level_factors(tariff_points)
-        else:
-            tariff_low, tariff_base, tariff_high = 0.97, 1.0, 1.03
-        return {
-            "low": DriverScenario("悲观", {
-                "utilization_factor": util_low,
-                "tariff_factor": tariff_low,
-            }, {"utilization": "7年P20水平", "tariff": "7年P20水平"}),
-            "base": DriverScenario("基准", {
-                "utilization_factor": util_base,
-                "tariff_factor": tariff_base,
-            }, {"utilization": "7年中位数水平", "tariff": "7年中位数水平"}),
-            "high": DriverScenario("乐观", {
-                "utilization_factor": util_high,
-                "tariff_factor": tariff_high,
-            }, {"utilization": "7年P80水平", "tariff": "7年P80水平"}),
-        }
+        defaults = references()["scenario_defaults"]
+        cases = {s: DriverScenario(label, {}, {}) for s, label in
+                 (("low", "悲观"), ("base", "基准"), ("high", "乐观"))}
+        for key, metric in (("utilization_factor", "utilization_hours"), ("tariff_factor", "average_tariff")):
+            points = _points(panel, metric)
+            observed = bool(points and float(points[-1]["value"]) > 0)
+            factors = _level_factors(points) if observed else None
+            for i, (scenario, case) in enumerate(cases.items()):
+                factor = factors[i] if observed else defaults[key][scenario]
+                statistic = ("P20", "中位数", "P80")[i]
+                case.drivers[key] = factor
+                case.assumptions[key] = (
+                    f"{len(points)}期历史观测的{statistic} / 最近观测值"
+                    if observed else f"缺少可用历史基准。{defaults['basis']} 系数 {factor:g} 倍。"
+                )
+        return cases
 
     if profile == "statement":
         return _statement_scenarios(assumptions)
@@ -563,7 +575,7 @@ def _scenario_dict(
     return None
 
 
-def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]]:
+def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int | str]]:
     """Equity DCF value path: PV of remaining cash flows + Gordon terminal.
 
     Points cover only the explicit forecast window (seven years by default).
@@ -583,7 +595,7 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]
     if projection.cash_flow_basis == "fcff" and (not years[-1].shares or years[-1].shares <= 0):
         return []
     start_year = years[0].year - 1
-    points: list[dict[str, float | int]] = []
+    points: list[dict[str, float | int | str]] = []
     for horizon in range(0, len(projection.years) + 1):
         origin = discount_year(projection, horizon)
         present = 0.0
@@ -594,12 +606,13 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int]
         if projection.cash_flow_basis == "fcff":
             shares = years[-1].shares
             present = (present - projection.net_debt) / shares if shares else 0.0
+        point_date = (cash_period(projection, horizon).get("period_end") if horizon
+                      else projection.bridge.get("valuation_date"))
         points.append(
             {
                 "horizon": horizon,
-                "year": (int(projection.bridge["valuation_date"][:4]) if not horizon and "valuation_date" in projection.bridge else start_year+horizon),
-                **({"date": projection.bridge["valuation_date"] if not horizon else f"{start_year+horizon}-12-31"}
-                   if "valuation_date" in projection.bridge else {}),
+                "year": int(point_date[:4]) if point_date else start_year + horizon,
+                **({"date": point_date} if point_date else {}),
                 "value": present,
             }
         )
@@ -893,7 +906,7 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
             from .mineral import disclosed_mineral_plan
             inputs = disclosed_mineral_plan(tier["mineral_disclosures"], history.current_price_date, scenario, forecast_years)
         elif not mineral and tier.get("coal_disclosures"):
-            inputs = disclosed_coal_plan(tier["coal_disclosures"], history.current_price_date, scenario, forecast_years)
+            inputs = disclosed_coal_plan(tier["coal_disclosures"], history.current_price_date, scenario, forecast_years, history)
     if not isinstance(inputs, dict):
         label = "矿产" if mineral else "煤炭"
         raise ValueError(f"{label}估值缺少可采储量、产量、采掘与其他业务现金及尾值的有来源分拆；已暂停估值，不使用永续代替")
@@ -915,6 +928,8 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
     expected = list(range(anchor.year + 1, anchor.year + forecast_years + 1))
     if [row["year"] for row in rows_data] != expected:
         raise ValueError("采掘年度现金计划须从储量基准日起按完整年度连续预测")
+    for index, row in enumerate(rows_data, 1):
+        row.update(anniversary_period(quoted, index))
     shares = history.current_shares if history.current_shares is not None else history.latest.shares
     if isinstance(shares, bool) or not isinstance(shares, (int, float)) or not isfinite(shares) or shares <= 0:
         raise ValueError("采掘业务估值缺少有效股本")
@@ -927,7 +942,12 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
         net_debt = debt - cash
     if basis == "dps":
         mine_paths = data.get("deposits", [data])
-        if any(row["coal_cash"] < 0 or row["noncoal_cash"] < 0 for row in rows_data) or data["noncoal_tail_value"] < 0 or any((part["coal_tail"]["coal_cash_per_tonne"] or 0) < 0 for part in mine_paths):
+        # A scheduled mine loss can use the other segment's cash before the group distributes.
+        negative_dps = (any(row["total_cash"] < 0 for row in rows_data) if inputs.get("mine_schedule")
+                        else any(row["coal_cash"] < 0 or row["noncoal_cash"] < 0 for row in rows_data))
+        tails = [mine for part in mine_paths for mine in part["coal_tail"].get("mines", [part["coal_tail"]])]
+        if negative_dps or data["noncoal_tail_value"] < 0 or any(
+                (t.get("coal_cash_per_tonne") or 0) < 0 and t["full_years"] + t["final_fraction"] > 0 for t in tails):
             raise ValueError("每股股息及尾期分配不得为负；融资需求不应标记为股息")
     rows = [ProjectionYear(year=item["year"], revenue=None, net_income=None, eps=None,
         dps=item["total_cash"] if basis == "dps" else None, bvps=None,
@@ -936,12 +956,12 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
     warnings = [
         "采掘及其他业务现金的分配依据见各情景资料；按利润分摊的现金属于研究估计。",
         "采掘单位现金按实际产量线性缩放；固定成本、停产和修复费用需包含在输入中。",
-        "其他业务尾值是预测期末一次性资产处置或约定价值，不按不同折现率生成永续价值。",
+        {"continue": "其他业务按末期年度分配持平持续经营。", "none": "其他业务在预测期后不再分配。"}.get(data.get("noncoal_tail_mode"), "其他业务按约定期末一次性回收。"),
     ]
     if basis == "fcff":
         warnings.append("企业现金流的隐含折现率不代表股东 IRR；净债务仅扣除一次。")
     return Projection(scenario=scenario, label=driver.label, years=rows, assumptions={},
-        bridge={"coal_reserves": {**data, "reserves_as_of": as_of},
+        bridge={"valuation_date": as_of, "coal_reserves": {**data, "reserves_as_of": as_of},
                 inputs_key: original_inputs}, warnings=warnings,
         cash_flow_basis=basis, net_debt=net_debt, terminal_mode="coal_finite")
 
@@ -956,6 +976,10 @@ def _project(
     panel: dict[str, Any],
     quote_opening: dict | None = None,
 ) -> Projection:
+    if profile == "unit_sales":
+        return sales_projection(history, scenario, driver, forecast_years)
+    if profile == "insurance_sotp":
+        return project_insurance_parts(history, scenario, driver, forecast_years, panel["tier2"])
     if profile in FINITE_MINES:
         return _coal_projection(history, scenario, driver, forecast_years, panel)
     latest = history.latest
@@ -964,6 +988,15 @@ def _project(
     if (revenue0 is None and profile != "insurance") or net_income0 is None:
         raise ValueError("driver model needs revenue and net income")
     equity0 = latest.equity or (latest.bvps or 0.0) * (latest.shares or 0.0)
+    balance = None
+    if profile in ("bank", "insurance", "statement"):
+        quote = history.current_price_date
+        if quote is None or latest.period_end > quote or (latest.filing_date and latest.filing_date > quote):
+            raise ValueError("全年经营代理需要报价日及当时可用的年度报表")
+        balance = balance_anchor(history) or dict(period_end=latest.period_end.isoformat(),
+                                                  equity=latest.equity, cash=latest.cash)
+        if balance["equity"] is not None:
+            equity0 = balance["equity"]
     shares = history.current_shares or latest.shares or 0.0
     if shares <= 0:
         raise ValueError("driver model needs shares")
@@ -1058,7 +1091,7 @@ def _project(
                 net_income0 / 1e6 + (oil_delta + gas_delta - cost_delta - levy_delta) * (1-tax_rate)
             )
             net_income = net_income_cny_mm * 1e6
-            operating_path.append(dict(year=latest.year+index, price=price, cost=cost, production=production, remaining_reserves=remaining_reserves, oil_delta=oil_delta, gas_delta=gas_delta, cost_delta=cost_delta, levy_delta=levy_delta, tax_rate=tax_rate, usd_cny=fx, net_income=net_income, fcf_conversion=fcf_conversion))
+            operating_path.append(dict(**anniversary_period(history.current_price_date, index), price=price, cost=cost, production=production, remaining_reserves=remaining_reserves, oil_delta=oil_delta, gas_delta=gas_delta, cost_delta=cost_delta, levy_delta=levy_delta, tax_rate=tax_rate, usd_cny=fx, net_income=net_income, fcf_conversion=fcf_conversion))
             revenue = scale * (revenue0 + (oil_delta + gas_delta) * 1e6)
             if bridge_year is None:
                 bridge_year = {
@@ -1092,6 +1125,7 @@ def _project(
             )
             equity += net_income * (1.0 - payout)
         bridge = bridge_year or {}
+        bridge["valuation_date"] = history.current_price_date.isoformat()
         reserve_end_mmboe = max(0.0, remaining_reserves)
         # last_production is tracked on the actual (reserve-constrained) path.
         if remaining_reserves > 0 and last_production > 0:
@@ -1111,8 +1145,8 @@ def _project(
         if payout < 0:
             raise ValueError("派息率不能为负；资本追加须单独建模")
         path = []
-        volume_scale = 1.0
         for index in range(1, forecast_years + 1):
+            period = anniversary_period(quote, index)
             driver_values = annual(source_values, index - 1)
             payout = driver_values.get("payout", payout)
             fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
@@ -1124,11 +1158,11 @@ def _project(
             dividend = max(net_income, 0.0) * payout
             equity += net_income - dividend
             rows.append(ProjectionYear(
-                year=latest.year + index, revenue=None, net_income=net_income,
+                year=period["year"], revenue=None, net_income=net_income,
                 eps=net_income / shares, dps=dividend / shares,
                 bvps=equity / shares, fcf=None, shares=shares, equity=equity,
             ))
-            path.append(dict(year=latest.year + index, opening_equity=opening,
+            path.append(dict(**period, opening_equity=opening,
                              net_income=net_income, dividends=dividend,
                              closing_equity=equity, roe=roe, payout=payout))
         bridge = dict(roe=roe, payout=payout, annual_path=path,
@@ -1151,6 +1185,7 @@ def _project(
         loan_proxy0 = equity0 * BANK_LOANS_TO_EQUITY
         volume_scale = 1.0
         for index in range(1, forecast_years + 1):
+            period = anniversary_period(quote, index)
             driver_values = annual(source_values, index - 1)
             payout = driver_values.get("payout", payout)
             fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
@@ -1174,11 +1209,11 @@ def _project(
             extra_provision_pretax = max(0.0, provision - prov0) * loan_proxy
             pretax = base_pretax - extra_provision_pretax
             net_income = pretax * (1.0 - TAX_RATE)
-            operating_path.append(dict(year=latest.year+index, nim=nim, provision_ratio=provision, asset_scale=scale, loan_proxy=loan_proxy, extra_provision=extra_provision_pretax, tax_rate=TAX_RATE, net_income=net_income, payout=payout))
+            operating_path.append(dict(**period, nim=nim, provision_ratio=provision, asset_scale=scale, loan_proxy=loan_proxy, extra_provision=extra_provision_pretax, tax_rate=TAX_RATE, net_income=net_income, payout=payout))
             roe = net_income / equity if equity > 0 else None
             if not bridge:
                 bridge = {
-                    "year": latest.year + index,
+                    "year": period["year"],
                     "nim": nim,
                     "provision_ratio": provision,
                     "asset_growth": asset_growth,
@@ -1197,7 +1232,7 @@ def _project(
                 }
             rows.append(
                 ProjectionYear(
-                    year=latest.year + index,
+                    year=period["year"],
                     revenue=revenue,
                     net_income=net_income,
                     eps=net_income / shares,
@@ -1458,13 +1493,20 @@ def _project(
         warnings.append("融资缺口按情景发行价增发，不要求原股东补资；假设缺口当年年初融资，年末现金按期末股数分配。EPS仍按披露交易日期加权。")
     elif profile == "statement":
         rows, bridge, path_warnings = statement_path(
-            history, source_values, assumptions, forecast_years, shares
+            history, source_values, assumptions, forecast_years, shares, balance
         )
         warnings.extend(path_warnings)
         driver_values = annual(source_values, forecast_years - 1)
         terminal_mode = "equity_reinvestment"
 
 
+    if balance:
+        timing_note = (f"自报价日 {quote} 收盘后逐个完整十二个月预测，假设每期末收到该期现金。"
+                       f"历史经营数据只作全年水平参照；{balance['period_end']} 披露余额代理期初，"
+                       "报告期末至报价日的余额变动未经重构。")
+        bridge.update(valuation_date=quote.isoformat(), balance_reference_date=balance["period_end"],
+                      cash_timing_basis=timing_note)
+        warnings.append(timing_note)
     if operating_path:
         bridge["operating_path"] = operating_path
     bridge["parameter_path"] = [dict(year=row.year, **annual(source_values, i)) for i, row in enumerate(rows)]
@@ -1576,6 +1618,10 @@ def build_driver_model(
     project_overrides: dict | None = None,
 ) -> dict[str, Any] | None:
     requested_profile = panel["profile"]
+    if requested_profile == "baijiu" and panel.get("tier2", {}).get("unit_sales_facts") and not panel.get("research_profile"):
+        requested_profile = "unit_sales"
+    if requested_profile == "insurance" and "insurance_disclosures" in panel.get("tier2", {}) and not panel.get("research_profile"):
+        requested_profile = "insurance_sotp"
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
     projections: dict[str, Projection] = {}
     try:
@@ -1588,12 +1634,9 @@ def build_driver_model(
         if profile in ("statement", "nuclear", "nuclear_platform"):
             for item in scenarios.values():
                 item.drivers["issue_price_fin"] = history.current_price_fin
-                item.drivers["available_cash_fin"] = history.latest.cash
+                anchor = balance_anchor(history) if history.current_price_date else None
+                item.drivers["available_cash_fin"] = anchor["cash"] if anchor else history.latest.cash
                 if profile != "statement":
-                    anchor = balance_anchor(history)
-                    if anchor:
-                        item.drivers["available_cash_fin"] = anchor["cash"]
-                    from .nuclear import references
                     policy = {**references()["policy"], **(panel.get("tier2", {}).get("cashflow_policy") or {})}
                     item.drivers.update(loan_rate=policy["loan_rate"], debt_fraction=policy["debt_fraction"])
                 item.assumptions["funding"] = "2026-11-14研究假设：可用现金后缺口增发，发行价默认现价；可按情景覆盖"
@@ -1619,7 +1662,7 @@ def build_driver_model(
                         fcf_conversion="同一季度集团经营现金减购建支出/集团净利润")
             if profile == "bank":
                 item.drivers["payout"] = assumption["payout"]
-            if profile not in (*FINITE_MINES, "oil_gas", "nuclear", "nuclear_platform"):
+            if profile not in (*FINITE_MINES, "unit_sales", "insurance_sotp", "oil_gas", "nuclear", "nuclear_platform"):
                 item.drivers["perpetual_growth"] = assumption.get("perpetual_growth", PERPETUAL_GROWTH)
             if profile == "statement":
                 item.drivers["transition_years"] = assumptions.fixed.get("transition_years", 3)
@@ -1677,7 +1720,11 @@ def build_driver_model(
         len(metric.get("points") or [])
         for metric in (panel.get("tier2") or {}).get("metrics") or []
     ]
-    lookback = min(len(history.years), max(metric_lengths) if metric_lengths else 0)
+    if profile == "unit_sales":
+        lookback = sum(str(y.year) in panel["tier2"]["unit_sales_facts"] and y.filing_date is not None
+                       and y.filing_date <= history.current_price_date for y in history.years)
+    else:
+        lookback = min(len(history.years), max(metric_lengths) if metric_lengths else 0)
     return {
         "profile": profile,
         "project_overrides": project_overrides or {},

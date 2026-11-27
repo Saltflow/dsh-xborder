@@ -1,8 +1,10 @@
 """Explicit equity-cash proxies; policy assumptions are visible in the bridge."""
 
+from .cashflow import anniversary_period
 from .funding import fund_cash
 from .model_specs import annual
 from .models import ProjectionYear
+from .util import parse_date
 
 # Research policy 2026-11-14, not company guidance: transition over three
 # forecast observations (first observation is paired TTM, otherwise annual).
@@ -10,9 +12,14 @@ from .models import ProjectionYear
 TRANSITION_YEARS = 3
 
 
-def statement_path(history, drivers, assumptions, years, shares):
+def statement_path(history, drivers, assumptions, years, shares, balance):
     latest = history.latest
     paired_ttm = history.ttm_revenue is not None and history.ttm_net_income is not None
+    if paired_ttm:
+        dates = [parse_date(history.source_notes.get(key)) for key in
+                 ("ttm_period_end", "ttm_notice_date", "ttm_update_date")]
+        if any(day and day > history.current_price_date for day in dates):
+            raise ValueError("TTM 经营数据的报告、披露或更新日期晚于报价日，无法作为当期基准")
     revenue = history.ttm_revenue if paired_ttm else latest.revenue
     profit = history.ttm_net_income if paired_ttm else latest.net_income
     if revenue is None or revenue <= 0 or profit is None:
@@ -28,18 +35,19 @@ def statement_path(history, drivers, assumptions, years, shares):
         raise ValueError("transition_years 必须为正整数")
     recent = assumptions.diagnostics.get("recent_growth")
     recent = drivers["revenue_growth"] if recent is None else recent
-    equity = latest.equity
+    equity = balance["equity"]
     if equity is None:
         raise ValueError("财务路径缺少归母权益，无法衔接留存资金")
     # No unobserved liquidation proceeds on contraction; asset release is not
     # inferred from negative growth. Expansion consumes capital at the stated ROE.
-    available_cash = drivers.get("available_cash_fin", latest.cash)
+    opening_cash = available_cash = drivers.get("available_cash_fin", balance["cash"])
     issue_price = drivers.get("issue_price_fin", history.current_price_fin)
     if available_cash is None:
         raise ValueError("缺少可用资金：提供现金数据或明确覆盖 available_cash_fin")
     previous_profit = profit
     rows, path = [], []
     for i in range(years):
+        period = anniversary_period(history.current_price_date, i + 1)
         drivers = annual(source_values, i)
         roe = drivers["reinvestment_roe"]
         issue_price = drivers.get("issue_price_fin", issue_price)
@@ -51,7 +59,8 @@ def statement_path(history, drivers, assumptions, years, shares):
             growth = drivers["revenue_growth"]
         if growth < -1:
             raise ValueError("收入增速低于-100%，输入无效")
-        if i:
+        apply_growth = i > 0 or isinstance(source_values["revenue_growth"], list)
+        if apply_growth:
             revenue *= 1 + growth
         current_margin = margin + weight * (drivers["net_margin"] - margin)
         if isinstance(source_values["net_margin"], list):
@@ -66,7 +75,7 @@ def statement_path(history, drivers, assumptions, years, shares):
         equity += income - cash + funding["equity_raised"]
         rows.append(
             ProjectionYear(
-                year=latest.year + i + 1,
+                year=period["year"],
                 revenue=revenue,
                 net_income=income,
                 eps=income / shares,
@@ -79,8 +88,8 @@ def statement_path(history, drivers, assumptions, years, shares):
         )
         path.append(
             dict(
-                year=latest.year + i + 1,
-                revenue_growth=growth if i else None,
+                **period,
+                revenue_growth=growth if apply_growth else None,
                 reinvestment_roe=roe,
                 net_margin=current_margin,
                 net_income=income,
@@ -100,6 +109,8 @@ def statement_path(history, drivers, assumptions, years, shares):
         net_margin=margin,
         revenue_growth=drivers["revenue_growth"],
         anchor="paired_ttm" if paired_ttm else "paired_annual",
+        operating_reference_date=(history.source_notes.get("ttm_period_end") if paired_ttm
+                                  else latest.period_end.isoformat()),
         transition_years=transition,
         reinvestment_roe=roe,
         annual_path=path,
@@ -112,7 +123,7 @@ def statement_path(history, drivers, assumptions, years, shares):
         "使用杠杆后归母盈利，债务不重复扣除；期初现金作为融资储备，未另加分派或终值；其收益仍在盈利代理中。",
     ]
     warnings.append(
-        f"融资假设：可用现金={drivers.get('available_cash_fin', latest.cash):g}；"
+        f"融资假设：可用现金={opening_cash:g}；"
         f"发行价={issue_price:g}财报币/股，默认调用时现价，可按情景覆盖；"
         "全部账面现金可用是研究假设，非受限资金核实。缺口当年增发、年末分配按期末股数，"
         "原股东不追加出资；不模拟额外贷款或资产出售。"

@@ -19,7 +19,7 @@ def test_codex_plugin_layout_and_entrypoint(tmp_path, monkeypatch):
     manifest = json.loads((plugin / ".codex-plugin/plugin.json").read_text("utf-8"))
     assert manifest["name"] == entry["name"]
     assert (plugin / manifest["skills"] / "research/SKILL.md").is_file()
-    for path in ("index.js", "client.js", "engine/data/industry_kpis.yaml", "engine/data/mineral_kpis.yaml",
+    for path in ("index.js", "client.js", "engine/data/industry_kpis.yaml", "engine/data/mineral_kpis.yaml", "engine/data/valuation_fx.yaml",
                  "engine/xborder/valuation.py"):
         assert (plugin / path).read_bytes() == (root / path).read_bytes()
     assert not (plugin / "engine/data/cache").exists()

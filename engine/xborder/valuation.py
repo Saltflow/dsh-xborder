@@ -43,6 +43,8 @@ from .models import (
 from .paths import TRANSITION_YEARS
 from .util import median as median_or_none
 
+OVERLAPPING_PRICES = "买入门槛对应价格高于卖出门槛价格，买卖区间重叠。两档估值分别列示。"
+
 
 def _first_available(*values: float | None) -> float:
     """Missing values may use a default; measured zero must survive."""
@@ -86,22 +88,15 @@ def derive_assumptions(
     )
 
     if company.sector in ("energy", "consumer", "generic"):
-        raw_growth = history.cagr("revenue") or 0.0
+        raw_growth = history.cagr("revenue")
+        growth_reference = f"{raw_growth:.1%}" if raw_growth is not None else "缺失"
         growth = float(diagnostics.get("base_growth") or 0.0)
         low_growth = float(diagnostics.get("low_growth") or 0.0)
         high_growth = float(diagnostics.get("high_growth") or 0.0)
-        margin = float(
-            _first_available(
-                diagnostics.get("normalized_margin"),
-                median_or_none(history.series("net_margin")), 0.08
-            )
-        )
-        conversion = float(
-            _first_available(
-                diagnostics.get("normalized_fcf_conversion"),
-                median_or_none(history.series("fcf_conversion")), 0.75
-            )
-        )
+        historical_margin = median_or_none(history.series("net_margin"))
+        historical_conversion = median_or_none(history.series("fcf_conversion"))
+        margin = _first_available(diagnostics.get("normalized_margin"), historical_margin, 0.08)
+        conversion = _first_available(diagnostics.get("normalized_fcf_conversion"), historical_conversion, 0.75)
         payout_series = history.series("payout")
         # Current capital-return policy matters more than a seven-year median,
         # especially after a deliberate dividend increase.
@@ -129,19 +124,24 @@ def derive_assumptions(
             "revenue_growth": (
                 f"{diagnostics.get('rationale', '')} "
                 f"基准 {growth * 100:.1f}%（悲观 {low_growth * 100:.1f}%，"
-                f"乐观 {high_growth * 100:.1f}%）。7年首尾CAGR {raw_growth * 100:.1f}%，"
+                f"乐观 {high_growth * 100:.1f}%）。历史首尾CAGR {growth_reference}，"
                 "未直接外推。"
             ),
-            "net_margin": (
-                f"路径目标净利率 {margin * 100:.1f}%（历史不可比时采用最新值）；"
-                f"最新报告期 {float(diagnostics.get('latest_margin') or 0) * 100:.1f}%。"
-            ),
+            "net_margin": f"路径目标净利率 {margin:.1%}（历史不可比时采用当期口径）。",
             "fcf_conversion": (
                 f"7年去极值(CFO-Capex)/净利润 {conversion * 100:.0f}%，"
                 "用于检验分红可持续性"
             ),
             "payout": f"最近3年派息率中位数 {payout * 100:.0f}%（反映当前资本分配政策）",
         }
+        if diagnostics.get("normalized_margin") is None:
+            rationale["net_margin"] = (f"历史净利率中位数 {margin:.1%}" if historical_margin is not None
+                                       else f"缺少净利率资料，使用默认研究假设 {margin:.1%}")
+        if diagnostics.get("normalized_fcf_conversion") is None:
+            rationale["fcf_conversion"] = (f"历史现金转化率中位数 {conversion:.0%}" if historical_conversion is not None
+                                           else f"缺少现金转化率资料，使用默认研究假设 {conversion:.0%}")
+        if not payout_series:
+            rationale["payout"] = f"缺少历史派息率，使用默认研究假设 {payout:.0%}"
         reinvestment_roe = diagnostics.get("normalized_roe")
         if reinvestment_roe is None and history.latest.equity:
             reinvestment_roe = history.latest.net_income / history.latest.equity
@@ -185,6 +185,10 @@ def derive_assumptions(
         "roe": f"最近3年ROE均值 {roe * 100:.1f}%，作为正常化ROE（比7年中位数更贴近当前监管/利率环境）",
         "payout": f"最近3年派息率中位数 {payout * 100:.0f}%，保留公司当前资本分配政策",
     }
+    if not recent_roe:
+        rationale["roe"] = f"缺少历史ROE，使用默认研究假设 {roe:.1%}"
+    if not payout_series:
+        rationale["payout"] = f"缺少历史派息率，使用默认研究假设 {payout:.0%}"
     for scenario in (base, low, high):
         scenario["perpetual_growth"] = PERPETUAL_GROWTH
     rationale["perpetual_growth"] = "沿用2026-11-13插件策略的2.5%长期假设，可显式覆盖；非公司指引"
@@ -446,7 +450,10 @@ def solve_irr(price: float, projection: Projection) -> float | None:
         return None
     if projection.terminal_mode == "coal_finite":
         coal = projection.bridge.get("coal_reserves") or {}
+        if coal.get("noncoal_tail_mode") == "continue" and coal["rows"][-1]["noncoal_cash"] < 0:
+            return None  # A negative perpetual business can reverse the cash stream.
         tails = [(d.get("coal_tail") or {}) for d in (coal.get("deposits") or [coal])]
+        tails = [mine for t in tails for mine in t.get("mines", [t])]
         if coal.get("noncoal_tail_value", 0) < 0 or any((t.get("coal_cash_per_tonne") or 0) < 0 for t in tails):
             return None  # a negative later cash component can create multiple roots
     if projection.cash_flow_basis in ("fcfe", "dps"):
@@ -468,6 +475,9 @@ def solve_irr(price: float, projection: Projection) -> float | None:
         if projection.terminal_mode in ("exhaustible", "coal_finite", "nuclear_lifecycle")
         else max(-0.95, projection.perpetual_growth + 1e-6)
     )
+    if projection.terminal_mode == "coal_finite" and coal.get("noncoal_tail_mode") == "continue":
+        if coal["rows"][-1]["noncoal_cash"] != 0:
+            low = 1e-6  # A non-zero stream at zero perpetual growth requires r > 0.
     high = 1.50
     f_low, f_high = f(low), f(high)
     if f_low is None or f_high is None:
@@ -848,7 +858,7 @@ def evaluate(
         invalid = [rate for rate, value in hurdle_prices.items() if value is None]
         if invalid:
             final = projection.years[-1] if projection.years else None
-            last_cash = (final.fcf if projection.cash_flow_basis == "fcff" else final.dps) if final else None
+            last_cash = cash_flow_value(projection, final) if final else None
             reason = (
                 f"{scenario} 情景 DCF 不适用：折现率 {invalid}，"
                 f"终年现金流 {last_cash}，"
@@ -864,7 +874,7 @@ def evaluate(
         warnings = list(projection.warnings)
         warnings.append("当前价反解折现率仅作辅助：在声明区间内二分，不保证所有路径有唯一解；不影响指定折现率估值。")
         if irr is None:
-            warnings.append("当前价反解未给出单值（区间无解、非单调现金路径或公式不适用）；5%/7%/9%价格独立计算。")
+            warnings.append("当前价反解未给出单值（区间无解、非单调现金路径或公式不适用）；各指定折现率的价格独立计算。")
         if any(value <= 0 for value in hurdle_prices.values()):
             warnings.append("模型股权价值非正：保留原始值，未换模型；不生成买卖区间结论")
         if scenario == "base":
@@ -882,12 +892,14 @@ def evaluate(
         }
         zone, distance, distance_kind = classify_price(
             current,
-            hurdle_prices.get(settings.buy_hurdle, 0.0),
-            hurdle_prices.get(settings.sell_hurdle, 0.0),
+            hurdle_prices[settings.buy_hurdle],
+            hurdle_prices[settings.sell_hurdle],
         )
-        if projection.terminal_mode == "coal_finite" and projection.cash_flow_basis == "dps":
+        if distance_kind == "overlap":
+            warnings.append(OVERLAPPING_PRICES)
+        if (projection.terminal_mode == "coal_finite" and projection.cash_flow_basis == "dps") or chain.profile == "insurance_sotp":
             zone, distance, distance_kind = "unknown", None, "unknown"
-            warnings.append("有限期股息现值仅包含计划分配及单列期末价值。留存部分未完整计价。")
+            warnings.append("股息现值仅包含计划分配及单列期末价值。留存部分未完整计价。")
         results[scenario] = ValuationResult(
             scenario=scenario,
             label=projection.label,
@@ -987,9 +999,9 @@ def _driver_sensitivity_rows(
         if key not in base_drivers or isinstance(base_drivers[key], list):
             continue
         label = LABELS.get(key, key)
-        size = int(round(step * 100))
-        tests.append((label, key, -step, f"-{size}pp {label}"))
-        tests.append((label, key, step, f"+{size}pp {label}"))
+        change = f"{step:g}万元/吨" if profile == "unit_sales" else f"{step*100:g}pp"
+        tests.append((label, key, -step, f"-{change} {label}"))
+        tests.append((label, key, step, f"+{change} {label}"))
     # Explicit perturbations, not caps: expose the new capital-efficiency and
     # gas-price inputs on the same projection chain as the headline.
     for key, label in (("reinvestment_roe", "再投资ROE"), ("gas_price_factor", "气价因子")):
@@ -998,7 +1010,7 @@ def _driver_sensitivity_rows(
             tests.extend([(label, key, -step, "-10% " + label),
                           (label, key, step, "+10% " + label)])
     terminal_key = "perpetual_growth"
-    if chain.profile not in ("coal", "mineral_mining", "nuclear", "nuclear_platform", "oil_gas") and terminal_key in chain.assumptions.base:
+    if terminal_key in base_drivers:
         tests.append(("永续增长 g", terminal_key, -0.005, "-0.5pp g"))
         tests.append(("永续增长 g", terminal_key, 0.005, "+0.5pp g"))
 
@@ -1051,9 +1063,9 @@ def sensitivity(
 
 
 def classify_price(
-    current_price: float,
-    buy_price: float,
-    sell_price: float,
+    current_price: float | None,
+    buy_price: float | None,
+    sell_price: float | None,
 ) -> tuple[str, float | None, str]:
     """Return zone, positive distance and whether distance is drop/margin.
 
@@ -1063,6 +1075,8 @@ def classify_price(
 
     if current_price is None or current_price <= 0 or buy_price is None or buy_price <= 0 or sell_price is None or sell_price <= 0:
         return "unknown", None, "unknown"
+    if buy_price > sell_price:
+        return "unknown", None, "overlap"
     if current_price <= buy_price:
         return "buy", 1.0 - current_price / buy_price, "margin"
     if current_price <= sell_price:
@@ -1079,9 +1093,9 @@ def price_discipline(
 
     zone, distance, _ = classify_price(current_price, buy_price, sell_price)
     labels = {
-        "buy": "满足7% hurdle（可买区）",
-        "hold": "仅满足5% hurdle，不满足7%（持有/等待区）",
-        "sell": "不满足5% hurdle（高估/卖出区）",
+        "buy": "满足买入门槛（可买区）",
+        "hold": "位于买入与卖出门槛之间（持有/等待区）",
+        "sell": "低于卖出回报门槛（高估/卖出区）",
         "unknown": "—",
     }
     return labels.get(zone, "—"), distance

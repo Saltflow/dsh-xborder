@@ -6,6 +6,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 import pytest
+from xborder import cli
 from xborder.autoprovider import AutoProvisioner
 from xborder.cache import Cache, DataUnavailable
 from xborder.config import Settings
@@ -197,7 +198,8 @@ def _scenario_metrics() -> dict:
     }
 
 
-def test_pipeline_etf_builds_three_scenarios_and_report(monkeypatch) -> None:
+@pytest.mark.parametrize(("horizon", "buy"), [(7, 0.07), (3, 0.06)])
+def test_pipeline_etf_builds_three_scenarios_and_report(monkeypatch, horizon, buy) -> None:
     target = etf_history()
     monkeypatch.setattr(
         ResearchRepository,
@@ -207,24 +209,26 @@ def test_pipeline_etf_builds_three_scenarios_and_report(monkeypatch) -> None:
     monkeypatch.setattr(
         EtfProvider, "fetch_index_metrics", lambda self, company: _scenario_metrics()
     )
-    bundle = build_bundle(target.company, Settings(offline=True))
+    bundle = build_bundle(target.company, Settings(offline=True, forecast_years=horizon, buy_hurdle=buy))
     assert bundle.valuation_basis == "etf_index"
     assert set(bundle.valuations) == {"low", "base", "high"}
     base = bundle.valuations["base"]
     eps0 = 3.36 / 10.0
     cf0 = eps0 * 0.4
-    earnings = [cf0 * (1.05**t) for t in range(1, 8)]
+    earnings = [cf0 * (1.05**t) for t in range(1, horizon + 1)]
     expected = sum(
-        earning / (1.07 ** (index + 1))
+        earning / ((1 + buy) ** (index + 1))
         for index, earning in enumerate(earnings)
-    ) + (earnings[-1] * 1.025 / (0.07 - 0.025)) / (1.07**7)
+    ) + (earnings[-1] * 1.025 / (buy - 0.025)) / ((1 + buy)**horizon)
     assert base.buy_price_quote == pytest.approx(expected)
+    assert bundle.hurdles["buy"] == buy
+    assert bundle.forecast_years == base.projection.assumptions["horizon_years"] == horizon
     markdown = render_report(bundle)
     assert "ETF 永续 DCF" in markdown
     assert "三情景" in markdown
     assert "7 年年度历史" in markdown
     assert "估值扩张 vs 利润改善" in markdown
-    assert "基准 7% 买入价" in markdown
+    assert f"基准 {100 * buy:g}% 买入价" in markdown
     assert "永续 DCF" in markdown
 
 
@@ -246,3 +250,14 @@ def test_pipeline_etf_data_unavailable_is_explicit(monkeypatch) -> None:
     markdown = render_report(bundle)
     assert "未估值" in markdown
     assert "完整年度" in markdown
+
+
+def test_cli_displays_missing_etf_hurdle_without_zero(monkeypatch, capsys, tmp_path):
+    target = etf_history()
+    monkeypatch.setattr(cli, "resolve_target", lambda *args: (target.company, []))
+    monkeypatch.setattr(ResearchRepository, "load_bundle", lambda *args, **kwargs: (target, [], []))
+    monkeypatch.setattr(EtfProvider, "fetch_index_metrics", lambda *args: _scenario_metrics())
+    args = cli.build_parser().parse_args(["report", "510880", "--offline", "--buy-hurdle", ".01",
+                                          "--out", str(tmp_path / "report.md")])
+    assert args.func(args) == 0
+    assert "1%_buy=—" in capsys.readouterr().out

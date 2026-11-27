@@ -7,9 +7,11 @@ basis. Every headline, sensitivity and DCF path uses these same helpers.
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from math import exp, expm1, isfinite, log1p
 
 from .models import CompanyHistory, Projection, ProjectionYear
+from .util import anniversary
 
 FINANCIAL_PROFILES = frozenset({"bank", "insurance"})
 
@@ -34,7 +36,7 @@ def resolve_cash_flow(
     net_debt = float(debt) - float(cash)
     warnings.append(
         "FCFF 代理：净利润×历史[(CFO−资本开支)/净利润]，未完成利息/税项去杠杆调整；"
-        "5%/7%/9% 是企业现金流代理的折现情景，不是股东要求回报率；"
+        "各指定折现率用于折现企业现金流代理；"
         "当前价反解值为隐含折现率，不代表股东 IRR"
     )
     return "fcff", net_debt, warnings
@@ -69,12 +71,24 @@ def valuation_years(projection: Projection) -> list[ProjectionYear]:
     return [*projection.years, *projection.cash_flow_tail]
 
 
+def anniversary_period(quote: date, index: int) -> dict:
+    """A full forecast year starts after quote close and pays at its anniversary."""
+    prior = anniversary(quote, quote.year + index - 1)
+    end = anniversary(quote, quote.year + index)
+    return dict(year=end.year, period_start=(prior + timedelta(days=1)).isoformat(),
+                period_end=end.isoformat(), discount_years=index)
+
+
+def cash_period(projection: Projection, index: int) -> dict:
+    bridge = projection.bridge
+    timing = (bridge.get("cash_flow_schedule") or bridge.get("annual_path")
+              or bridge.get("operating_path") or bridge.get("coal_reserves", {}).get("rows"))
+    return timing[index - 1] if timing and 0 < index <= len(timing) else {}
+
+
 def discount_year(projection: Projection, index: int) -> float:
-    """Time from quote close to a year-end payment (one-based period index)."""
-    timing = projection.bridge.get("cash_flow_schedule") if projection.terminal_mode == "nuclear_lifecycle" else None
-    if projection.bridge.get("oil_reserves"):
-        timing = projection.bridge["operating_path"]
-    return timing[index-1].get("discount_years", index) if timing and index else index
+    """Time from quote close to the payment for this one-based period."""
+    return cash_period(projection, index).get("discount_years", index)
 
 
 def cash_flow_value(projection: Projection, year: ProjectionYear) -> float | None:
@@ -104,12 +118,12 @@ def terminal_value_at_horizon(projection: Projection, hurdle: float) -> float | 
     """Terminal value at the end of the explicit forecast."""
 
     if projection.terminal_mode == "coal_finite":
-        from .coal_reserves import coal_tail_value
+        from .coal_reserves import coal_tail_value, noncoal_terminal_value
         coal = projection.bridge.get("coal_reserves")
         if not isinstance(coal, dict):
             return None
         try:
-            value = coal_tail_value(coal, hurdle) + coal["noncoal_tail_value"]
+            value = coal_tail_value(coal, hurdle) + noncoal_terminal_value(coal, hurdle)
         except (ValueError, TypeError, KeyError, OverflowError):
             return None
         if projection.cash_flow_basis == "fcfe":

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from math import isfinite
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -20,7 +21,7 @@ class Settings:
     buy_hurdle: float = 0.07
     sell_hurdle: float = 0.05
     sensitivity_hurdle: float = 0.09
-    hurdle_grid: tuple[float, ...] = (0.05, 0.07, 0.09)
+    hurdle_grid: tuple[float, ...] = ()
     offline: bool = False
     force_refresh: bool = False
     verbose: bool = False
@@ -34,7 +35,17 @@ class Settings:
         for value in (self.buy_hurdle, self.sell_hurdle, self.sensitivity_hurdle):
             if not 0 < value < 1:
                 raise ValueError("hurdle rates must be between 0 and 1")
-        self.hurdle_grid = tuple(float(h) for h in self.hurdle_grid)
+        grid = tuple(map(float, self.hurdle_grid))
+        if any(not isfinite(h) or h <= -1 for h in grid):
+            raise ValueError("discount rates must be finite and greater than -100%")
+        self.hurdle_grid = tuple(sorted({
+            *grid, self.buy_hurdle, self.sell_hurdle, self.sensitivity_hurdle,
+        }))
+
+    @property
+    def hurdles(self) -> dict:
+        return dict(buy=self.buy_hurdle, sell=self.sell_hurdle,
+                    sensitivity=self.sensitivity_hurdle, grid=list(self.hurdle_grid))
 
 
 def resolve_company_key(raw: str) -> str:
@@ -60,11 +71,12 @@ def resolve_peer_keys(raw: str) -> list[str]:
 
 def settings_for(
     *,
-    history_years: int = 7,
-    forecast_years: int = 7,
-    buy_hurdle: float = 0.07,
-    sell_hurdle: float = 0.05,
-    sensitivity_hurdle: float = 0.09,
+    history_years: int = Settings.history_years,
+    forecast_years: int = Settings.forecast_years,
+    buy_hurdle: float = Settings.buy_hurdle,
+    sell_hurdle: float = Settings.sell_hurdle,
+    sensitivity_hurdle: float = Settings.sensitivity_hurdle,
+    hurdle_grid: tuple[float, ...] = (),
     offline: bool = False,
     force_refresh: bool = False,
     verbose: bool = False,
@@ -76,6 +88,7 @@ def settings_for(
         buy_hurdle=buy_hurdle,
         sell_hurdle=sell_hurdle,
         sensitivity_hurdle=sensitivity_hurdle,
+        hurdle_grid=hurdle_grid,
         offline=offline,
         force_refresh=force_refresh,
         verbose=verbose,

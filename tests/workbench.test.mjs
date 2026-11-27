@@ -72,6 +72,89 @@ test('DCF chart separates the quotation and the short first period on the time a
   assert.ok(text(tree).includes('2027-12-31'))
 })
 
+test('Host leaves a missing centre or cross-currency valuation blank and preserves actual payouts', () => {
+  const target = {...payload.target, financial_currency:'CNY', price_currency:'HKD', current_price_fin:null,
+    years:[{year:2023, payout:-0.3}, {year:2024, payout:1.8}, {year:2025, payout:2.2, eps:3, bvps:4}]}
+  const base = {...payload.valuations.base, buy_price_quote:null, hurdle_prices:{'0.07':123}}
+  const out = host.summarize({...payload, central:null, target, target_metrics:null, valuations:{base}})
+  assert.equal(out.central, null)
+  assert.equal(out.buyPrice, null)
+  assert.equal(out.scenarios[0].buyPrice, null)
+  assert.equal(out.targetMetrics, null)
+  assert.equal(host.summarize({...payload, target_metrics:{avg_payout:1.8}}).targetMetrics.avgPayout, 1.8)
+  assert.deepEqual(host.summarize({...payload, peer_metrics:null}).peerMetrics, [])
+  const historical = {label:'PE', points:[{year:2025,central_price:15}], current:null}
+  assert.equal(host.summarize({...payload,central:historical}).central.current, null)
+})
+
+test('Host uses the same fixed CNY amounts calculated by Python', () => {
+  const fx = '固定换算：1 HKD = 0.85 CNY'
+  const target = {...payload.target, source_notes:{fx}}
+  const base = {...payload.valuations.base, hurdle_prices_cny:{'0.07': 3.2, '0.05': 4}}
+  const result = host.summarize({...payload, current_price_cny: 2.8815, target, valuations:{base}})
+  assert.equal(result.fxSource, fx)
+  assert.equal(result.currentPriceCny, 2.8815)
+  assert.equal(result.buyPriceCny, 3.2)
+  assert.equal(result.sellPriceCny, 4)
+})
+
+test('insurance payouts at a flat terminal dividend carry no whole-company trading verdict', async () => {
+  const fixed = host.summarize({...payload,workbench:{recipe:{model_id:'insurance_sotp'}},valuations:{base:{
+    terminal_mode:'perpetual',cash_flow_basis:'dps',perpetual_growth:0,buy_price_quote:3,zone:'sell',distance:.4,distance_kind:'drop'}}})
+  assert.equal(fixed.fixedDividends,true)
+  assert.equal(fixed.finiteDistributions,false)
+  assert.equal(fixed.zone,'unknown')
+  assert.equal(fixed.distance,null)
+  const app = harness(async url=>({ok:true,json:async()=>url.includes('/cached')?{ok:true,entries:[]}:{ok:true,summary:fixed}}))
+  const page = () => app.render('Page',{locale:'zh-CN'})
+  find(page(),n=>n.type==='form').props.onSubmit({preventDefault(){}})
+  await tick()
+  const verdict = find(page(),n=>n.type?.name==='Verdict')
+  const content = text(verdict.type(verdict.props))
+  assert.match(content,/固定派息现值/)
+  assert.doesNotMatch(content,/有限期|卖出|买入|需下跌/)
+  const panel = harness().render('ValuationWorkbench',{workspace,summary:fixed,onResult(){},onDirty(){}})
+  assert.match(text(panel),/固定派息现值/)
+  assert.doesNotMatch(text(panel),/有限期股息现值/)
+})
+
+test('custom role rates drive the verdict, KPI colour, price legend and dated DCF table in both languages', async () => {
+  const hurdles = {sell:0.06, buy:0.0825, sensitivity:0.105, grid:[0.06,0.0825,0.105]}
+  const base = {...payload.valuations.base, buy_price_quote:12, sell_price_quote:14,
+    sensitivity_price_quote:10, implied_discount_rate:0.075, zone:'hold'}
+  const mapped = host.summarize({...payload, hurdles, forecast_years:3,
+    target:{...payload.target, financial_currency:'CNY', price_currency:'HKD', current_price_fin:null},
+    central:null, valuations:{...payload.valuations,base}})
+  assert.deepEqual(mapped.hurdles, hurdles)
+  assert.equal(mapped.forecastYears, 3)
+  for (const language of ['zh','en']) {
+    const props = {locale:{getSnapshot:() => ({active:language})}}
+    const view = harness(async url => ({ok:true, json:async () => url.includes('/cached')
+      ? {ok:true,entries:[]} : {ok:true,summary:mapped}}))
+    let page = view.render('Page', props)
+    find(page, n => n.type === 'form' && n.props.className === 'xb-form').props.onSubmit({preventDefault(){}})
+    await tick()
+    page = view.render('Page', props)
+    const verdict = find(page, n => n.type?.name === 'Verdict')
+    const {t} = verdict.props
+    assert.match(text(verdict.type(verdict.props)), /6%.*8\.25%/)
+    assert.equal(find(page, n => n.props.label === t('irr')).props.tone, 'hold')
+    assert.ok(find(page, n => n.props.label === t('buyPriceLabel') && /8\.25%/.test(n.props.label)))
+    assert.ok(find(page, n => n.props.label === t('sellPriceLabel') && /6%/.test(n.props.label)))
+    assert.doesNotMatch(t('disclaimer'), /±|15%|20%/)
+    const chart = view.render('PriceChart', {summary:mapped,t})
+    assert.equal(chart.props.note, t('centralMissing'))
+    for (const rate of ['6%', '8.25%', '10.5%']) assert.ok(text(chart).includes(rate))
+    const points = [{year:2030,date:'2030-11-23',value:5}, {year:2033,date:'2033-11-23',value:null}]
+    const beam = harness().render('DriverDcfBeamChart', {t, summary:{
+      ...mapped, asOf:points[0].date, history:[], driverModel:{dcfPaths:{hurdle:{base:points}}}}})
+    assert.ok(text(beam).includes('8.25% DCF'))
+    assert.ok(find(beam, n => n.type === 'th' && text(n).includes('2033-11-23') && !text(n).includes('2032')))
+    assert.equal(find(beam, n => n.type === 'tr' && n.props.key === 'base').children.at(-1).children[0], '—')
+    assert.equal(find(beam, n => n.props.className === 'xb-beam-current'), undefined)
+  }
+})
+
 test('Host summary preserves paired TTM provenance without inventing missing fields', () => {
   const notes = {
     ttm_period_end: '2026-09-30',
@@ -370,6 +453,45 @@ test('coal plan editor sends per-scenario input without inserting amounts', () =
   assert.equal(calls[0].project_inputs.low.coal_reserve_inputs.reserves_tonnes, null)
 })
 
+test('business card and advanced controls edit the same assumptions and keep the computed prices until success', () => {
+  const sent = [], app = harness((url, opt) => { sent.push(JSON.parse(opt.body)); return new Promise(() => {}) })
+  const editor = structuredClone(workspace)
+  const amounts = {low:12, base:24, high:36}
+  editor.business = {description:'出售产品', scenarios:{low:'价格承压',base:'维持价格',high:'价格上涨'},
+    controls:[{key:'net_margin',label:'销售净利率',unit:'%',reference:'历史财报'},
+      {project_path:['division','*','overrides','cash'],label:'分部现金',unit:'亿元',factor:1e-8,
+        defaults:{base:3,low:2,high:4}},
+      {project_path:['exit'],label:'收尾',options:[{value:'stop',label:'结束'},{value:'stay',label:'持续'}]}],
+    parts:[{label:'业务一',basis:'归母现金',values:amounts}], prices:amounts,quote_prices:amounts,hurdle:.07,
+    current_price:25,price_currency:'CNY',financial_currency:'CNY'}
+  editor.recipe.project_inputs = Object.fromEntries(['low','base','high'].map(s => [s, {
+    exit:'stop',division:[{year:2027,overrides:{cash:2e8}},{year:2028}]}]))
+  const render = () => app.render('ValuationWorkbench',{workspace:editor,summary,dirty:true,onResult(){},onDirty(){}})
+  const field = label => find(render(), n => n.props['aria-label'] === label)
+  const change = (label,value) => field(label).props.onChange({target:{value}})
+  const priceText = () => text(find(render(),n=>n.props.className==='xb-business-values'))
+  const baseValues = priceText()
+  const detail = find(render(),n=>n.props.className==='xb-research-details xb-model-details')
+  assert.equal(detail.type,'details')
+  assert.ok(text(find(render(),n=>n.props.className==='xb-business-sentence')).includes('维持价格'))
+  assert.equal(field('生意假设 基准 分部现金 2').props.value,'3')
+  change('生意假设 基准 分部现金 2','4.5')
+  change('生意假设 基准 销售净利率','21')
+  assert.equal(field('基准 净利率').props.value,'21')
+  change('基准 净利率','19')
+  assert.equal(field('生意假设 基准 销售净利率').props.value,'19')
+  change('生意假设 基准 收尾','stay')
+  assert.equal(priceText(),baseValues)
+  assert.match(text(find(render(),n=>n.props.className==='xb-business-action')),/待计算/)
+  find(render(),n=>n.type==='button'&&text(n)==='计算估值').props.onClick()
+  assert.equal(sent[0].parameters.base.net_margin,.19)
+  assert.deepEqual(sent[0].project_inputs.base.division,[{year:2027,overrides:{cash:2e8}},{year:2028,overrides:{cash:4.5e8}}])
+  assert.equal(sent[0].project_inputs.base.exit,'stay')
+  assert.deepEqual(sent[0].project_inputs.low,editor.recipe.project_inputs.low)
+  assert.deepEqual(sent[0].project_inputs.high,editor.recipe.project_inputs.high)
+  assert.equal(editor.recipe.project_inputs.base.division[1].overrides,undefined)
+})
+
 test('default coal plan can be edited in real units without changing other scenarios', () => {
   const calls = [], view = harness((url, options) => { calls.push(JSON.parse(options.body)); return new Promise(() => {}) })
   const editor = JSON.parse(JSON.stringify(workspace))
@@ -391,6 +513,39 @@ test('default coal plan can be edited in real units without changing other scena
   assert.equal(edited.base.coal_reserve_inputs.annual_plan[0].noncoal_cash, 4.25e8)
   assert.match(edited.base.coal_reserve_inputs.sources.noncoal_cash,/用户调整.*分部现金估计/)
   assert.deepEqual(edited.low.coal_reserve_inputs, initial)
+})
+
+test('coal succession controls edit one scenario and keep the previous engine result until recalculation', () => {
+  const calls = [], view = harness((url, opt) => { calls.push(JSON.parse(opt.body)); return new Promise(() => {}) })
+  const editor = structuredClone(workspace)
+  editor.recipe.model_id = 'coal'
+  editor.model = {name:'煤炭',parameters:[],formulas:[],required:'储量'}
+  editor.recipe.parameters = editor.defaults = {low:{},base:{},high:{}}
+  const plan = {basis:'dps_per_share',currency:'CNY',annual_plan:[{year:2027,price:500,noncoal_cash:.2}],
+    mine_schedule:{ref_price:500,cost:200,elasticity:.25,capacity_mt:150,
+      projects:[{name:'新井',start:'2026-12-01',online:'2028-01-01',ramp_months:12,remaining_bn:1.2,raw_mt:4,yield_ratio:.75,ownership:.5}],
+      exits:[{name:'旧井',date:'2030-09-01',capacity_mt:2}]}, sources:{}}
+  editor.recipe.project_inputs = Object.fromEntries(['low','base','high'].map(s => [s,{coal_reserve_inputs:structuredClone(plan)}]))
+  const rows = [{year:2027,price:499,closed_mt:1,new_mt:2,production_tonnes:123450000,utilization:.8765,parent_spend_bn:1.3}]
+  const props = {workspace:editor,summary:{...summary,driverModel:{bridges:{base:{coal_reserves:{rows}}}}},onResult(){},onDirty(){}}
+  const render = () => view.render('ValuationWorkbench', props)
+  const input = label => find(render(), n => n.props['aria-label'] === '基准 ' + label)
+  assert.equal(input('新井 剩余投入（亿元）').props.value, 12)
+  assert.equal(input('旧井 退出日期').props.type, 'date')
+  assert.ok(!input('2027 产量（百万吨）'))
+  for (const [label, value] of [['2027 实现煤价','450'],['新井 剩余投入（亿元）','18'],
+      ['新井 首产日期','2029-05-01'],['旧井 退出日期','2031-04-01'],['产量对煤价的响应系数','.45']]) {
+    input(label).props.onChange({target:{value}})
+  }
+  const last = find(render(), n => n.type === 'details' && text(n).includes('上次计算的产量和投资'))
+  assert.match(text(last), /123\.45/); assert.match(text(last), /87\.65/)
+  find(render(), n => n.type === 'button' && text(n) === '计算并更新全部图表').props.onClick()
+  const {low, base, high} = calls[0].project_inputs
+  const schedule = base.coal_reserve_inputs.mine_schedule
+  assert.equal(base.coal_reserve_inputs.annual_plan[0].price, 450)
+  assert.equal(schedule.projects[0].remaining_bn, 1.8); assert.equal(schedule.projects[0].online, '2029-05-01')
+  assert.equal(schedule.exits[0].date, '2031-04-01'); assert.equal(schedule.elasticity, .45)
+  assert.deepEqual(low.coal_reserve_inputs, plan); assert.deepEqual(high.coal_reserve_inputs, plan)
 })
 
 test('mineral reserve edits keep physical units and isolate deposits and scenarios', () => {

@@ -530,6 +530,8 @@ def _curated_panel(company: Company, profile: str) -> dict[str, Any]:
         "label": entry.get("label") or PROFILE_LABELS.get(profile, profile),
         "status": entry.get("status") or "partial",
         "metrics": _metrics_from_curated(entry, entry.get("status") or "partial"),
+        **({"unit_sales_facts": entry["unit_sales_facts"]} if "unit_sales_facts" in entry else {}),
+        **({"insurance_disclosures": entry["insurance_disclosures"]} if "insurance_disclosures" in entry else {}),
         **({"oil_disclosures": entry["oil_disclosures"]} if "oil_disclosures" in entry else {}),
         **({"coal_disclosures": entry["coal_disclosures"]} if "coal_disclosures" in entry else {}),
         **({"mineral_disclosures": entry["mineral_disclosures"]} if "mineral_disclosures" in entry else {}),
@@ -596,7 +598,7 @@ def build_industry_panel(
         tier2 = _curated_panel(target.company, profile)
     if tier2.get("mineral_disclosures"):
         notes.append("采掘、产量、单位分配及许可期限的来源，按矿区列于工作台分部输入。")
-    elif not tier2.get("metrics") and not tier2.get("anchors"):
+    elif not any(tier2.get(key) for key in ("metrics", "anchors", "unit_sales_facts", "insurance_disclosures")):
         notes.append("Tier2 指标未形成可用序列；报告只展示 Tier1 与缺失标记。")
     return {
         "profile": profile,

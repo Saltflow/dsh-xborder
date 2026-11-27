@@ -27,7 +27,7 @@ window.__ModuleLoader__.load({
       zh: {
         navLabel: '跨市场投研',
         title: '跨市场投研',
-        subtitle: '输入公司代码，自动选择 3–5 家跨市场同行，比较 7 年经营与估值，并计算 hurdle 买入价。',
+        subtitle: '输入公司代码，比较跨市场同行的历史经营与估值，并计算 hurdle 买入价。',
         inputLabel: '公司代码',
         placeholder: '601088 / 600036 / D05.SI / 8306.T',
         run: '开始研究',
@@ -42,19 +42,19 @@ window.__ModuleLoader__.load({
         cachedHours: '{n} 小时前',
         industryTitle: '行业经营指标',
         driverTitle: '业务驱动模型',
-        driverCross: '驱动 / generic 7% 买入价',
+        driverCross: '驱动 / generic {buy} 买入价',
         driverStep: '盈利链环节',
         driverBeamTitle: '情景价值轨迹（现价 → 未来）',
         driverBeamNote: '按各情景现金流模型折算的每股价值；阴影为悲观—乐观区间，不是价格预测',
         driverDcfTitle: '逐期折现 DCF beam',
         driverDcfNote: '按所示现金流口径及终值模型逐期折现；灰线为历史股价，右侧为情景外推',
-        dcfAtHurdle: '7% DCF',
+        dcfAtHurdle: '{buy} DCF',
         dcfAtCurrent: '现价隐含',
         dcfValueAxis: '每股 DCF 价值',
         driverPath: '路径',
         driverScenarioDriver: '关键驱动',
         dcfStart: '起点',
-        dcfEnd: '2032 终点',
+        dcfEnd: '预测期末剩余价值',
         historyPrice: '历史股价',
         historyForecast: '历史 | 预测',
         crossScenario: '交叉情景',
@@ -91,20 +91,22 @@ window.__ModuleLoader__.load({
         construction: '在建',
         approved: '核准',
         current: '当前价',
-        buy7: '7% 买入价',
-        sell5: '5% 卖出价',
+        buyDps: '{buy} 股息现值',
+        sellDps: '{sell} 股息现值',
+        buyPriceLabel: '{buy} 买入价',
+        sellPriceLabel: '{sell} 卖出价',
         irr: '当前价隐含折现率',
         proxyRate: '企业现金流代理；非股东回报率',
-        verdictBuy: '满足 7% hurdle，处于可买区',
-        verdictHold: '仅满足 5%，不满足 7%',
-        verdictSell: '不满足 5% hurdle',
-        drop: '需下跌 {n}% 才到 7% 买入价',
-        margin: '低于 7% 买入价 {n}%（安全边际）',
-        scenarios: '三情景 7% 买入价',
+        verdictBuy: '满足 {buy} hurdle，处于可买区',
+        verdictHold: '仅满足 {sell}，不满足 {buy}',
+        verdictSell: '不满足 {sell} hurdle',
+        drop: '需下跌 {n}% 才到 {buy} 买入价',
+        margin: '低于 {buy} 买入价 {n}%（安全边际）',
+        scenarios: '三情景折现价格',
         scenario: '情景',
-        buy: '7% 买入',
-        sell: '5% 卖出',
-        sensitivity: '9% 价格',
+        buy: '{buy} 买入',
+        sell: '{sell} 卖出',
+        sensitivity: '{sensitivity} 价格',
         peers: '同行',
         exportPdf: '导出 PDF',
         peerComparison: '同行对比与行业位置',
@@ -126,7 +128,7 @@ window.__ModuleLoader__.load({
         assumptions: '基准假设',
         growthQuality: '增长质量',
         growthWarning: '增长质量警告',
-        growth7y: '7年收入CAGR',
+        growth7y: '历史收入 CAGR',
         growth2y: '近2年收入CAGR',
         growthTtm: '最新报告期同比',
         growthBase: '基准增长',
@@ -151,7 +153,7 @@ window.__ModuleLoader__.load({
         retry: '重试',
         reload: '重载页面',
         engineMissing: 'Host 端找不到 xborder 研究引擎，请检查插件配置 engineDir。',
-        disclaimer: '模型输出，不构成投资建议。误差边界约 ±15%–20%。',
+        disclaimer: '模型输出，不构成投资建议。',
         assumptionRevenue: '收入增速',
         assumptionMargin: '净利率',
         assumptionPayout: '派息率',
@@ -164,8 +166,9 @@ window.__ModuleLoader__.load({
         chartPriceQuestion: '当前价在历史和模型 hurdle 之间处于什么位置？',
         chartPriceNote: '历史股价为年末收盘；中枢为滚动5年{multiple}中位数×当年每股指标；hurdle 为当前基准情景。',
         historyPrice: '历史股价',
+        centralMissing: '历史估值中枢缺少可用数据。',
         centralPrice: '滚动{multiple}中枢',
-        hurdleBand: '5%–9% 区间',
+        hurdleBand: '{sell}–{sensitivity} 区间',
         chartRoeTitle: 'ROE：历史与未来预测',
         chartFcfTitle: '自由现金流：历史与未来预测',
         chartEpsTitle: 'EPS：历史与未来预测',
@@ -175,7 +178,7 @@ window.__ModuleLoader__.load({
         bear: '悲观',
         bull: '乐观',
         chartBvpsTitle: 'BVPS 与每股股息：历史 + 预测',
-        chartBvpsQuestion: '7年总回报如何由 BVPS 增长、分红和永续增长构成？',
+        chartBvpsQuestion: '预测期总回报如何由 BVPS 增长、分红和永续增长构成？',
         chartBvpsNote: 'BVPS/DPS 均为每股口径；实线历史、虚线预测；预测路径随情景切换。',
         base: '基准',
         tsrBvps: 'BVPS增长',
@@ -185,30 +188,24 @@ window.__ModuleLoader__.load({
         tsrPe: 'PE变化',
         tsrResidual: '残差',
         tsrTotal: 'TSR',
-        chartTsrTitle: '过去7年股东回报拆解',
+        chartTsrTitle: '历史股东回报拆解',
         chartTsrQuestion: '过去涨，是靠企业赚钱，还是靠市场给更高倍数？',
         chartTsrNote: '瀑布图为加法近似；残差为交互与四舍五入。下表对比目标公司与同行。',
         company: '公司',
         chartPeerTitle: '同行横比：增长 vs 估值',
         chartPeerQuestion: '目标公司的溢价/折价能否由增长和 ROE 解释？',
-        chartPeerNote: '横轴为7年增长，纵轴为当前估值；点大小=平均ROE，颜色=市场。',
-        peerXBvps: '7年 BVPS CAGR',
-        peerXEps: '7年 EPS CAGR',
+        chartPeerNote: '横轴为历史增长，纵轴为当前估值；点大小=平均ROE，颜色=市场。',
+        peerXBvps: '历史 BVPS CAGR',
+        peerXEps: '历史 EPS CAGR',
         peerYPb: '当前 PB',
         peerYPe: '当前 PE',
         all: '全部',
-        chartHeatTitle: '敏感性热力图：7% 买入价',
-        chartHeatQuestion: '模型最怕哪个参数错？{price} 的 7% 买入价到底依赖哪一格？',
-        chartHeatNote: '单元格=7% hurdle 买入价；橙框=基准（{x} / {y}）；绿点=高于当前价 {current}，红点=低于当前价。',
-        chartPeerTrajectoryTitle: '同行七年轨迹：{metric}指数',
+        chartPeerTrajectoryTitle: '同行历史轨迹：{metric}指数',
         chartPeerTrajectoryQuestion: '同行是持续增长，还是只有一年高增长？',
         chartPeerTrajectoryNote: '首年=100；目标公司为粗线，其他为同行；不同财年按各自年份对齐。',
         peerTrajectoryEmpty: '当前市场筛选下没有足够同行轨迹。',
         lower: '低',
         higher: '高',
-        heatDots: '绿点=满足7%，红点=不满足',
-        meetsHurdle: '高于当前价，满足7%',
-        belowHurdle: '低于当前价，不满足7%',
         chartSection: '估值依据：从历史、预测到敏感性',
         chartSectionHint: '每张图回答一个估值问题；实线=历史，虚线=预测，橙框=基准假设。',
         controlScenario: '预测情景',
@@ -220,7 +217,7 @@ window.__ModuleLoader__.load({
         withForecast: '含预测',
         historyOnly: '仅历史',
         impliedTitle: '当前价隐含的关键假设',
-        impliedGrowth: '7年收入增速',
+        impliedGrowth: '预测期收入增速',
         impliedExit: '终值倍数',
         impliedRoe: '正常化ROE',
         impliedNone: '超出模型合理区间',
@@ -244,7 +241,7 @@ window.__ModuleLoader__.load({
       en: {
         navLabel: 'Cross-market research',
         title: 'Cross-market research',
-        subtitle: 'Enter a ticker to auto-select 3–5 cross-market peers, compare seven years, and calculate hurdle buy prices.',
+        subtitle: 'Enter a ticker to compare historical results across markets, and calculate hurdle buy prices.',
         inputLabel: 'Ticker',
         placeholder: '601088 / 600036 / D05.SI / 8306.T',
         run: 'Run research',
@@ -259,19 +256,19 @@ window.__ModuleLoader__.load({
         cachedHours: '{n} h ago',
         industryTitle: 'Industry KPIs',
         driverTitle: 'Business driver model',
-        driverCross: 'Driver / generic 7% buy price',
+        driverCross: 'Driver / generic {buy} buy price',
         driverStep: 'Earnings bridge',
         driverBeamTitle: 'Scenario value beam (today → future)',
         driverBeamNote: 'Per-share value from each scenario cash-flow model; band is bear–bull, not a price forecast',
         driverDcfTitle: 'DCF beam by forecast year',
         driverDcfNote: 'Cash flows and the stated terminal model discounted period by period; grey line is historical price, right side is scenario extrapolation',
-        dcfAtHurdle: '7% DCF',
+        dcfAtHurdle: '{buy} DCF',
         dcfAtCurrent: 'Current-implied',
         dcfValueAxis: 'DCF value / share',
         driverPath: 'Path',
         driverScenarioDriver: 'Key drivers',
         dcfStart: 'Start',
-        dcfEnd: '2032 end',
+        dcfEnd: 'Remaining value at forecast end',
         historyPrice: 'Historical price',
         historyForecast: 'History | Forecast',
         crossScenario: 'Cross scenario',
@@ -308,20 +305,22 @@ window.__ModuleLoader__.load({
         construction: 'Under construction',
         approved: 'Approved',
         current: 'Current',
-        buy7: '7% buy price',
-        sell5: '5% sell price',
+        buyDps: '{buy} dividend PV',
+        sellDps: '{sell} dividend PV',
+        buyPriceLabel: '{buy} buy price',
+        sellPriceLabel: '{sell} sell price',
         irr: 'Implied discount rate',
         proxyRate: 'Enterprise cash-flow proxy; not shareholder return',
-        verdictBuy: 'Meets the 7% hurdle — buy zone',
-        verdictHold: 'Meets 5% but not 7%',
-        verdictSell: 'Below the 5% hurdle',
-        drop: 'Needs to fall {n}% to reach the 7% buy price',
-        margin: '{n}% below the 7% buy price (margin of safety)',
-        scenarios: 'Scenario 7% buy prices',
+        verdictBuy: 'Meets the {buy} hurdle — buy zone',
+        verdictHold: 'Meets {sell} but not {buy}',
+        verdictSell: 'Below the {sell} hurdle',
+        drop: 'Needs to fall {n}% to reach the {buy} buy price',
+        margin: '{n}% below the {buy} buy price (margin of safety)',
+        scenarios: 'Scenario present values',
         scenario: 'Scenario',
-        buy: '7% buy',
-        sell: '5% sell',
-        sensitivity: '9% price',
+        buy: '{buy} buy',
+        sell: '{sell} sell',
+        sensitivity: '{sensitivity} price',
         peers: 'Peers',
         exportPdf: 'Export PDF',
         peerComparison: 'Peer comparison and industry position',
@@ -343,7 +342,7 @@ window.__ModuleLoader__.load({
         assumptions: 'Base assumptions',
         growthQuality: 'Growth quality',
         growthWarning: 'Growth-quality warning',
-        growth7y: '7Y revenue CAGR',
+        growth7y: 'Historical revenue CAGR',
         growth2y: 'Last 2Y revenue CAGR',
         growthTtm: 'Latest reported YoY',
         growthBase: 'Base growth',
@@ -368,7 +367,7 @@ window.__ModuleLoader__.load({
         retry: 'Retry',
         reload: 'Reload page',
         engineMissing: 'The Host could not find the xborder engine. Check engineDir in the plugin config.',
-        disclaimer: 'Model output, not investment advice. Error band roughly ±15%–20%.',
+        disclaimer: 'Model output, not investment advice.',
         assumptionRevenue: 'Revenue growth',
         assumptionMargin: 'Net margin',
         assumptionPayout: 'Payout',
@@ -381,8 +380,9 @@ window.__ModuleLoader__.load({
         chartPriceQuestion: 'Where does the current price sit versus history and the model hurdle?',
         chartPriceNote: 'Year-end prices; centre = rolling five-year {multiple} median × per-share metric; hurdles are the base case.',
         historyPrice: 'Historical price',
+        centralMissing: 'Historical valuation centre unavailable.',
         centralPrice: 'Rolling {multiple} centre',
-        hurdleBand: '5%–9% band',
+        hurdleBand: '{sell}–{sensitivity} band',
         chartRoeTitle: 'ROE: history and forecast',
         chartFcfTitle: 'Free cash flow: history and forecast',
         chartEpsTitle: 'EPS: history and forecast',
@@ -392,7 +392,7 @@ window.__ModuleLoader__.load({
         bear: 'Bear',
         bull: 'Bull',
         chartBvpsTitle: 'BVPS and DPS: history + forecast',
-        chartBvpsQuestion: 'How do BVPS growth, dividends and perpetual growth build the seven-year return?',
+        chartBvpsQuestion: 'How do BVPS growth, dividends and perpetual growth build the forecast return?',
         chartBvpsNote: 'Per-share values; solid history, dashed forecasts; the forecast path follows the selected scenario.',
         base: 'Base',
         tsrBvps: 'BVPS growth',
@@ -402,30 +402,24 @@ window.__ModuleLoader__.load({
         tsrPe: 'PE change',
         tsrResidual: 'Residual',
         tsrTotal: 'TSR',
-        chartTsrTitle: 'Seven-year shareholder return decomposition',
+        chartTsrTitle: 'Historical shareholder return decomposition',
         chartTsrQuestion: 'Was the past return earned by the business or by a higher multiple?',
         chartTsrNote: 'Waterfall is additive; residual captures interaction and rounding. The table compares the target with peers.',
         company: 'Company',
         chartPeerTitle: 'Peer comparison: growth vs valuation',
         chartPeerQuestion: 'Can the premium/discount be explained by growth and ROE?',
-        chartPeerNote: 'X = seven-year growth; Y = current valuation; size = average ROE; colour = market.',
-        peerXBvps: '7Y BVPS CAGR',
-        peerXEps: '7Y EPS CAGR',
+        chartPeerNote: 'X = historical growth; Y = current valuation; size = average ROE; colour = market.',
+        peerXBvps: 'Historical BVPS CAGR',
+        peerXEps: 'Historical EPS CAGR',
         peerYPb: 'Current PB',
         peerYPe: 'Current PE',
         all: 'All',
-        chartHeatTitle: 'Sensitivity heatmap: 7% buy price',
-        chartHeatQuestion: 'Which assumption matters most? Where does the {price} 7% buy price come from?',
-        chartHeatNote: 'Cell = 7% hurdle buy price; orange box = base ({x} / {y}); green dot = above current {current}, red = below.',
-        chartPeerTrajectoryTitle: 'Peer 7Y trajectory: {metric} index',
+        chartPeerTrajectoryTitle: 'Historical peer trajectory: {metric} index',
         chartPeerTrajectoryQuestion: 'Is the peer growing steadily, or only in one year?',
         chartPeerTrajectoryNote: 'First year = 100; target is the thick line, peers are thin; fiscal years align by each company year.',
         peerTrajectoryEmpty: 'Not enough peer trajectory data under this market filter.',
         lower: 'Low',
         higher: 'High',
-        heatDots: 'Green = meets 7%, red = below',
-        meetsHurdle: 'Above current price; meets 7%',
-        belowHurdle: 'Below current price; fails 7%',
         chartSection: 'Valuation evidence: history, forecast, sensitivity',
         chartSectionHint: 'Each chart answers one valuation question. Solid = history, dashed = forecast, orange box = base assumption.',
         controlScenario: 'Forecast case',
@@ -437,7 +431,7 @@ window.__ModuleLoader__.load({
         withForecast: 'With forecast',
         historyOnly: 'History only',
         impliedTitle: 'What the current price implies',
-        impliedGrowth: '7Y revenue growth',
+        impliedGrowth: 'Forecast revenue growth',
         impliedExit: 'Exit multiple',
         impliedRoe: 'Normalized ROE',
         impliedNone: 'Outside the plausible range',
@@ -479,15 +473,24 @@ window.__ModuleLoader__.load({
       }
     }
 
-    function useI18n(locale) {
+    function hurdlePercent(value) {
+      return Number.isFinite(value) ? Number((value * 100).toPrecision(12)) + '%' : '—'
+    }
+
+    function useI18n(locale, hurdles) {
       const [language, setLanguage] = useState(() => activeLanguage(locale))
       useEffect(() => {
         if (!locale || typeof locale.subscribe !== 'function') return undefined
         return locale.subscribe(() => setLanguage(activeLanguage(locale)))
       }, [locale])
       return useMemo(
-        () => (key, params) => translate(language, key, params),
-        [language],
+        () => (key, params) => translate(language, key, {
+          buy: hurdlePercent(hurdles?.buy),
+          sell: hurdlePercent(hurdles?.sell),
+          sensitivity: hurdlePercent(hurdles?.sensitivity),
+          ...params,
+        }),
+        [language, hurdles],
       )
     }
 
@@ -652,7 +655,7 @@ window.__ModuleLoader__.load({
       ].filter((value) => value !== null)
       const rawMin = Math.min(...allValues)
       const rawMax = Math.max(...allValues)
-      const min = Math.max(0, rawMin - (rawMax - rawMin) * 0.10)
+      const min = rawMin - (rawMax - rawMin) * 0.10
       const max = rawMax + (rawMax - rawMin) * 0.10
       const yOf = (value) =>
         pad.top + (1 - (value - min) / Math.max(1e-9, max - min)) * (height - pad.top - pad.bottom)
@@ -666,26 +669,26 @@ window.__ModuleLoader__.load({
       }))
       const sellPrice = finite(summary.sellPrice)
       const buyPrice = finite(summary.buyPrice)
-      const lowPrice = finite(summary.sensitivityPrice)
-      const y5 = sellPrice === null ? null : yOf(sellPrice)
-      const y7 = buyPrice === null ? null : yOf(buyPrice)
-      const y9 = lowPrice === null ? null : yOf(lowPrice)
-      const hasBand = y5 !== null && y9 !== null
-      const bandTop = hasBand ? Math.min(y5, y9) : null
-      const bandHeight = hasBand ? Math.abs(y5 - y9) : null
+      const sensitivityPrice = finite(summary.sensitivityPrice)
+      const ySell = sellPrice === null ? null : yOf(sellPrice)
+      const yBuy = buyPrice === null ? null : yOf(buyPrice)
+      const ySensitivity = sensitivityPrice === null ? null : yOf(sensitivityPrice)
+      const hasBand = ySell !== null && ySensitivity !== null
+      const bandTop = hasBand ? Math.min(ySell, ySensitivity) : null
+      const bandHeight = hasBand ? Math.abs(ySell - ySensitivity) : null
       const ticks = niceTicks(min, max, 4)
       return h(
         ChartFrame,
         {
           title: t('chartPriceTitle'),
           question: t('chartPriceQuestion'),
-          note: t('chartPriceNote', { multiple: central.label || 'PE/PB' }),
+          note: central.label ? t('chartPriceNote', { multiple: central.label }) : t('centralMissing'),
           wide: true,
         },
         h(Legend, {
           items: [
             { label: t('historyPrice'), color: '#4d6bfe' },
-            { label: t('centralPrice', { multiple: central.label || 'PE/PB' }), color: '#c47f17', dashed: true },
+            ...(central.label ? [{ label: t('centralPrice', { multiple: central.label }), color: '#c47f17', dashed: true }] : []),
             ...(hasBand
               ? [{ label: t('hurdleBand'), color: 'rgba(77,107,254,.18)' }]
               : []),
@@ -728,34 +731,34 @@ window.__ModuleLoader__.load({
                 fill: 'rgba(77,107,254,.07)',
               })
             : null,
-          y5 === null
+          ySell === null
             ? null
             : h('line', {
                 x1: pad.left,
                 x2: width - pad.right,
-                y1: y5,
-                y2: y5,
+                y1: ySell,
+                y2: ySell,
                 stroke: '#22a06b',
                 strokeDasharray: '5 4',
                 strokeOpacity: 0.8,
               }),
-          y7 === null
+          yBuy === null
             ? null
             : h('line', {
                 x1: pad.left,
                 x2: width - pad.right,
-                y1: y7,
-                y2: y7,
+                y1: yBuy,
+                y2: yBuy,
                 stroke: '#4d6bfe',
                 strokeWidth: 1.6,
               }),
-          y9 === null
+          ySensitivity === null
             ? null
             : h('line', {
                 x1: pad.left,
                 x2: width - pad.right,
-                y1: y9,
-                y2: y9,
+                y1: ySensitivity,
+                y2: ySensitivity,
                 stroke: '#c47f17',
                 strokeDasharray: '5 4',
                 strokeOpacity: 0.8,
@@ -817,13 +820,13 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'xb-inline-legend' },
           ...[
-            ['5%', summary.sellPrice],
-            ['7%', summary.buyPrice],
-            ['9%', summary.sensitivityPrice],
+            ['sell', summary.sellPrice],
+            ['buy', summary.buyPrice],
+            ['sensitivity', summary.sensitivityPrice],
           ]
             .filter(([, value]) => finite(value) !== null)
             .map(([label, value]) =>
-              h('span', { key: label }, `${label} ${price(value, summary.priceCurrency)}`),
+              h('span', { key: label }, `${hurdlePercent(summary.hurdles?.[label])} ${price(value, summary.priceCurrency)}`),
             ),
         ),
       )
@@ -851,7 +854,7 @@ window.__ModuleLoader__.load({
       if (!allValues.length) return null
       const rawMin = Math.min(...allValues)
       const rawMax = Math.max(...allValues)
-      const min = kind === 'roe' ? Math.max(0, rawMin - 0.02) : rawMin - (rawMax - rawMin) * 0.10
+      const min = kind === 'roe' ? rawMin - 0.02 : rawMin - (rawMax - rawMin) * 0.10
       const max = kind === 'roe' ? rawMax + 0.02 : rawMax + (rawMax - rawMin) * 0.10
       const yOf = (value) =>
         pad.top + (1 - (value - min) / Math.max(1e-9, max - min)) * (height - pad.top - pad.bottom)
@@ -1815,11 +1818,13 @@ window.__ModuleLoader__.load({
       return pct(value)
     }
 
+    const dividendLabel = summary => summary.fixedDividends ? '固定派息现值' : summary.finiteDistributions ? '有限期股息现值' : null
+
     function Verdict({ summary, t, language }) {
       const valuationUnavailable =
         summary.valuationBasis === 'unavailable' || summary.buyPrice == null
       const zone = summary.zone || 'unknown'
-      const label = summary.finiteDistributions ? '有限期股息现值' : valuationUnavailable
+      const label = dividendLabel(summary) || (valuationUnavailable
         ? t('verdictUnavailable')
         : zone === 'buy'
           ? t('verdictBuy')
@@ -1827,9 +1832,9 @@ window.__ModuleLoader__.load({
             ? t('verdictHold')
             : zone === 'sell'
               ? t('verdictSell')
-              : '—'
+              : '—')
       const distance = Number(summary.distance)
-      const distanceText = summary.finiteDistributions ? '仅计入情景中的股息和期末分配；其余留存资产未计价。' :
+      const distanceText = summary.fixedDividends ? '只折现普通股分红，末年每股分配持平，留存权益未另行计价。' : summary.finiteDistributions ? '仅计入情景中的股息和期末分配；其余留存资产未计价。' :
         !valuationUnavailable && summary.distance != null && Number.isFinite(distance)
           ? summary.distanceKind === 'drop'
             ? t('drop', { n: (distance * 100).toFixed(1) })
@@ -1848,7 +1853,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'xb-verdict-price' },
-          h('span', null, summary.finiteDistributions ? '7% 股息现值' : t('buy7')),
+          h('span', null, dividendLabel(summary) ? t('buyDps') : t('buyPriceLabel')),
           h('strong', null, price(summary.buyPrice, summary.priceCurrency)),
         ),
       )
@@ -1964,8 +1969,8 @@ window.__ModuleLoader__.load({
                 'tr',
                 null,
                 h('th', null, t('scenario')),
-                h('th', { className: 'xb-num' }, summary.finiteDistributions ? '7% 股息现值' : t('buy')),
-                h('th', { className: 'xb-num' }, summary.finiteDistributions ? '5% 股息现值' : t('sell')),
+                h('th', { className: 'xb-num' }, dividendLabel(summary) ? t('buyDps') : t('buy')),
+                h('th', { className: 'xb-num' }, dividendLabel(summary) ? t('sellDps') : t('sell')),
                 h('th', { className: 'xb-num' }, t('sensitivity')),
               ),
             ),
@@ -1977,9 +1982,9 @@ window.__ModuleLoader__.load({
                   'tr',
                   { key: row.key, className: row.key === 'base' ? 'xb-row-base' : '' },
                   h('td', null, scenarioLabel(row, language)),
-                  h('td', { className: 'xb-num' }, price(row.buy7, summary.priceCurrency)),
-                  h('td', { className: 'xb-num xb-muted' }, price(row.sell5, summary.priceCurrency)),
-                  h('td', { className: 'xb-num xb-muted' }, price(row.sensitivity9, summary.priceCurrency)),
+                  h('td', { className: 'xb-num' }, price(row.buyPrice, summary.priceCurrency)),
+                  h('td', { className: 'xb-num xb-muted' }, price(row.sellPrice, summary.priceCurrency)),
+                  h('td', { className: 'xb-num xb-muted' }, price(row.sensitivityPrice, summary.priceCurrency)),
                 ),
               ),
             ),
@@ -2024,6 +2029,8 @@ window.__ModuleLoader__.load({
         { className: 'xb-params' },
         h('summary', null, t('paramsTitle')),
         h(GrowthQuality, { summary, t }),
+        summary.priceCurrency !== 'CNY' && summary.fxSource
+          ? h('p', { className: 'xb-muted' }, summary.fxSource) : null,
         summary.ttmProvenance ? h(
           'div', { className: 'xb-rationale', 'aria-label': 'TTM来源与时点' },
           h('strong', null, 'TTM 来源与时点'),
@@ -2376,7 +2383,7 @@ window.__ModuleLoader__.load({
       const paths = model?.trajectories
       if (!paths?.base?.points?.length) return null
       const scenarios = ['low', 'base', 'high']
-      const current = finite(summary.currentPriceFin ?? summary.currentPrice)
+      const current = finite(summary.currentPriceFin ?? (summary.currency && summary.currency === summary.priceCurrency ? summary.currentPrice : null))
       const points = scenarios.map((key) => paths[key]?.points || [])
       const years = Array.from(
         new Set(points.flatMap((items) => items.map((item) => item.year))),
@@ -2462,7 +2469,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${summary.terminalMode === 'nuclear_lifecycle' ? '核电有限运营期现金流现值；七年后继续按投产及还贷表折现' : t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.terminalMode === 'nuclear_lifecycle' ? '核电有限运营期现金流现值；显式预测期后继续按投产及还贷表折现' : t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -2492,7 +2499,7 @@ window.__ModuleLoader__.load({
         ]),
       )
       if (!series.base?.length) return null
-      const current = finite(summary.currentPriceFin ?? summary.currentPrice)
+      const current = finite(summary.currentPriceFin ?? (summary.currency && summary.currency === summary.priceCurrency ? summary.currentPrice : null))
       const crossPaths = model?.dcfPaths?.cross || {}
       const crossSeries = Object.entries(crossPaths).map(([key, item]) => ({
         key,
@@ -2721,7 +2728,7 @@ window.__ModuleLoader__.load({
               : null
           }),
           h('text', { x: pad.left, y: 12, className: 'xb-kpi-axis' }, `${t('dcfValueAxis')} · ${t('financialCurrency')}`),
-          ...allYears.filter(Number.isInteger).map((year) =>
+          ...Array.from({ length: Math.floor(allYears.at(-1)) - Math.ceil(allYears[0]) + 1 }, (_, i) => Math.ceil(allYears[0]) + i).map((year) =>
             h('text', {
               key: `year-${year}`,
               x: x(year),
@@ -2737,19 +2744,18 @@ window.__ModuleLoader__.load({
           h('thead', null, h('tr', null,
             h('th', null, t('driverPath')),
             h('th', null, t('driverScenarioDriver')),
-            h('th', null, [t('dcfStart'), source.base?.[0]?.date].filter(Boolean).join(' · ')),
-            h('th', null, [t('dcfEnd'), source.base?.at(-1)?.date].filter(Boolean).join(' · ')),
+            h('th', null, [t('dcfStart'), source.base?.[0]?.date ?? source.base?.[0]?.year].filter(Boolean).join(' · ')),
+            h('th', null, [t('dcfEnd'), source.base?.at(-1)?.date ?? source.base?.at(-1)?.year].filter(Boolean).join(' · ')),
           )),
           h('tbody', null,
             scenarios.map((key) => {
-              const points = (series[key] || []).filter((item) => item.value != null)
-              const first = points[0]
-              const last = points[points.length - 1]
+              const first = series[key]?.[0]?.value
+              const last = series[key]?.at(-1)?.value
               return h('tr', { key },
                 h('td', null, t(key)),
                 h('td', null, driverLabel(t(key), key)),
-                h('td', null, first ? first.value.toFixed(2) : '—'),
-                h('td', null, last ? last.value.toFixed(2) : '—'),
+                h('td', null, first == null ? '—' : first.toFixed(2)),
+                h('td', null, last == null ? '—' : last.toFixed(2)),
               )
             }),
           ),
@@ -2764,7 +2770,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含七年后的完整现金流' : t('driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含显式预测期后的现金流' : t('driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -2779,21 +2785,22 @@ window.__ModuleLoader__.load({
       const pbBand = bands.pb || {}
       const growthBand = bands.eps_growth || {}
       const scenarios = metrics.scenarios || {}
+      const historyLabel = metrics.years?.length ? metrics.years.length + ' 年历史' : '历史'
       const rows = [
         ['跟踪指数', metrics.index_name || metrics.index_code || '—'],
         ['指数代码', metrics.index_code || '—'],
         ['当前 PE / PB', `${metrics.pe == null ? '—' : Number(metrics.pe).toFixed(2)} / ${metrics.pb == null ? '—' : Number(metrics.pb).toFixed(2)}`],
         ['当前 ROE', percent(metrics.roe)],
         [
-          '7 年 PE（低2 / 中3 / 高2）',
+          historyLabel + ' PE（低 / 中 / 高）',
           `${peBand.low == null ? '—' : Number(peBand.low).toFixed(2)} / ${peBand.mid == null ? '—' : Number(peBand.mid).toFixed(2)} / ${peBand.high == null ? '—' : Number(peBand.high).toFixed(2)}`,
         ],
         [
-          '7 年 PB（低2 / 中3 / 高2）',
+          historyLabel + ' PB（低 / 中 / 高）',
           `${pbBand.low == null ? '—' : Number(pbBand.low).toFixed(2)} / ${pbBand.mid == null ? '—' : Number(pbBand.mid).toFixed(2)} / ${pbBand.high == null ? '—' : Number(pbBand.high).toFixed(2)}`,
         ],
         [
-          'EPS 年增长（低2 / 中3 / 高2）',
+          '历史 EPS 年增长（低 / 中 / 高）',
           `${percent(growthBand.low)} / ${percent(growthBand.mid)} / ${percent(growthBand.high)}`,
         ],
         ['数据日期', metrics.as_of || '—'],
@@ -2816,7 +2823,7 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'xb-industry-head' },
           h('strong', null, 'ETF 指数估值'),
-          h('span', null, '7 年历史三情景；拆分估值扩张与利润改善'),
+          h('span', null, historyLabel + '三情景；拆分估值扩张与利润改善'),
         ),
         h(
           'table',
@@ -3032,7 +3039,7 @@ window.__ModuleLoader__.load({
           h('pre', null, JSON.stringify(bridges.base.coal_reserves, null, 2))) : bridges.base?.coal_reserves ? h('details', { className: 'xb-industry-note' },
           h('summary', null, '煤炭有限储量与非煤现金推导（基准情景）'),
           h('p', null, `基准日 ${bridges.base.coal_reserves.reserves_as_of} · 可采储量 ${bridges.base.coal_reserves.reserves_tonnes} 吨 · 基期产量 ${bridges.base.coal_reserves.base_production_tonnes} 吨 · 现金口径 ${bridges.base.coal_reserves.basis} · ${bridges.base.coal_reserves.currency}`),
-          h('p', null, '煤炭现金按实际产量线性缩放；非煤尾值是预测期末的一次性约定价值，不是自动永续。'),
+          h('p', null, '煤炭现金按实际采量推算。其他业务预测期后的价值取决于本情景选用的收尾假设。'),
           h('pre', null, JSON.stringify({ rows: bridges.base.coal_reserves.rows, coal_tail: bridges.base.coal_reserves.coal_tail,
             noncoal_tail_value: bridges.base.coal_reserves.noncoal_tail_value, sources: bridges.base.coal_reserves.sources }, null, 2))) : null,
         bridges.base?.cash_flow_schedule?.length ? h('details' , { className: 'xb-industry-note' },
@@ -3082,7 +3089,7 @@ window.__ModuleLoader__.load({
         scale: Number(metric.latest), offset: binding[3], reference: metric }
       return { ...spec, scale: spec.unit === '%' ? 100 : 1, offset: 0 }
     }
-    const toDisplay = (value, view) => (value + view.offset) * view.scale
+    const toDisplay = (value, view) => Number.isFinite(value) ? (value + view.offset) * view.scale : NaN
     const fromDisplay = (value, view) => value / view.scale - view.offset
     // UI travel only: extend one default-span on each side. No calculator bound;
     // exact inputs remain unrestricted and out-of-range values expand the track.
@@ -3092,8 +3099,25 @@ window.__ModuleLoader__.load({
       return { min: Math.min(low - span, current), max: Math.max(high + span, current) }
     }
 
+    function projectCells(project, path, optional = false, create = false) {
+      let cells = [{ value: project }]
+      for (const segment of path) {
+        cells = cells.flatMap(cell => {
+          let value = cell.value
+          if (value == null && optional && cell.owner && segment !== '*') {
+            value = {}
+            if (create) cell.owner[cell.key] = value
+          }
+          if (!value || typeof value !== 'object') return []
+          const keys = segment === '*' ? Object.keys(value) : [segment]
+          return keys.map(key => ({ owner: value, key, value: value[key], label: value.year || value.id || cell.label }))
+        })
+      }
+      return cells
+    }
+
     // The editor never evaluates formulas; it sends a fixed-snapshot recipe.
-    function ValuationWorkbench({ workspace, summary, onResult, onDirty, disabled = false }) {
+    function ValuationWorkbench({ workspace, summary, onResult, onDirty, disabled = false, dirty = false }) {
       const [editor, setEditor] = useState(workspace)
       const [inputs, setInputs] = useState({})
       const [active, setActive] = useState('base')
@@ -3134,7 +3158,7 @@ window.__ModuleLoader__.load({
       useEffect(() => { load(workspace); setPending(null); onDirty(false) }, [workspace.result_id])
       useEffect(() => () => { sequence.current++; request.current?.abort() }, [])
       const changed = () => {
-        sequence.current++; request.current?.abort(); setWorking(false); setTaxReference(null); setProjectReturnReference(null); onDirty(true)
+        sequence.current++; request.current?.abort(); setWorking(false); setMessage(''); setTaxReference(null); setProjectReturnReference(null); onDirty(true)
       }
       const projectInputsWithReturns = () => {
         const projectInputs = JSON.parse(JSON.stringify(projects))
@@ -3296,13 +3320,13 @@ window.__ModuleLoader__.load({
         const cashUnit = perShare ? `${currency}/股` : `亿 ${currency}`
         const cashScale = perShare ? 1 : 1e8
         const unitCash = perShare ? `${currency}/股/吨` : `${currency}/吨`
-        const field = (row, key, label, scale, provenance, owner = plan) => h('input', {
-          type: 'number', step: 'any', className: 'xb-exact-input',
+        const field = (row, key, label, scale, provenance, owner = plan, type = 'number') => h('input', {
+          type, step: type === 'number' ? 'any' : undefined, className: 'xb-exact-input',
           'aria-label': `${names[active]} ${label}`,
-          value: row[key] == null ? '' : row[key] / scale,
+          value: row[key] == null ? '' : type === 'date' ? row[key] : Number((row[key] / scale).toPrecision(15)),
           onChange: e => {
             const raw = e.target.value
-            row[key] = raw === '' ? null : Number(raw) * scale
+            row[key] = raw === '' ? null : type === 'date' ? raw : Number(raw) * scale
             const note = '用户调整；原依据：'
             if (provenance === 'development_source') {
               if (!String(row[provenance] || '').startsWith(note))
@@ -3349,6 +3373,40 @@ window.__ModuleLoader__.load({
             [row.year, field(row, 'noncoal_cash', row.year + ' 其他分部现金', cashScale, 'noncoal_cash')])),
           h('label', null, '其他分部期末价值（' + cashUnit + '）', field(plan, 'noncoal_tail_value', '其他分部期末价值', cashScale, 'noncoal_tail')))
         }
+        if (plan.mine_schedule) {
+          const schedule = plan.mine_schedule
+          const setting = (owner, key, label, scale = 1) => field(owner, key, label, scale, 'coal_cash')
+          const day = (mine, key, label) => field(mine, key, mine.name + ' ' + label, 1, 'base_production', plan, 'date')
+          const rows = summary.driverModel?.bridges?.[active]?.coal_reserves?.rows || []
+          const displayed = (value, scale = 1) => Number.isFinite(value)
+            ? (value * scale).toLocaleString('zh-CN', {maximumFractionDigits: 2}) : '—'
+          return h('div', null,
+            table(['参考实现煤价（元/吨）', '预测吨煤成本（元/吨）', '产量对煤价的响应系数', '存量产能上限（百万吨/年）'], [[
+              setting(schedule, 'ref_price', '参考实现煤价'), setting(schedule, 'cost', '参考吨煤成本'),
+              setting(schedule, 'elasticity', '产量对煤价的响应系数'), setting(schedule, 'capacity_mt', '存量产能上限')]]),
+            table(['年', '实现煤价（元/吨）', `其他分部现金（${cashUnit}）`], plan.annual_plan.map(row => [
+              row.year, setting(row, 'price', row.year + ' 实现煤价'),
+              field(row, 'noncoal_cash', row.year + ' 非煤现金', cashScale, 'noncoal_cash')])),
+            (schedule.projects || []).length > 0 && table(['新矿', '剩余投入起日', '首产日期', '达产用时（月）', '剩余投入（亿元）',
+              '原煤产能（百万吨/年）', '商品煤产出率（%）', '持股（%）', '满产可采年数'], schedule.projects.map(mine => [
+              mine.name, day(mine, 'start', '剩余投入起日'), day(mine, 'online', '首产日期'),
+              setting(mine, 'ramp_months', mine.name + ' 达产用时'), setting(mine, 'remaining_bn', mine.name + ' 剩余投入（亿元）', .1),
+              setting(mine, 'raw_mt', mine.name + ' 原煤产能'), setting(mine, 'yield_ratio', mine.name + ' 商品煤产出率', .01),
+              setting(mine, 'ownership', mine.name + ' 持股', .01),
+              mine.raw_mt > 0 ? setting(mine, 'service_years', mine.name + ' 满产可采年数') : '仅投入'])),
+            (schedule.exits || []).length > 0 && table(['旧矿', '退出日期', '退出年产能（百万吨）', '预计复产'], schedule.exits.map(mine => [
+              mine.name, day(mine, 'date', '退出日期'), setting(mine, 'capacity_mt', mine.name + ' 退出年产能'),
+              mine.resume ? day(mine, 'resume', '复产日期') : '永久退出'])),
+            h('label', null, '可采储量（百万吨）', field(plan, 'reserves_tonnes', '可采储量', 1e6, 'reserves')),
+            h('label', null, `其他分部期末价值（${cashUnit}）`, field(plan, 'noncoal_tail_value', '其他分部期末价值', cashScale, 'noncoal_tail')),
+            rows.length > 0 && h('details', { open: true }, h('summary', null, `${names[active]} · 上次计算的产量和投资`),
+              table(['年', '实现煤价（元/吨）', '利用率（%）', '退出年产能（百万吨）', '新矿可用年产能（百万吨）',
+                '实际产量（百万吨）', '归属建设支出（亿元）'], rows.map(row => [row.year, displayed(row.price), displayed(row.utilization, 100),
+                displayed(row.closed_mt), displayed(row.new_mt), displayed(row.production_tonnes, 1e-6), displayed(row.parent_spend_bn, 10)]))),
+            h('details', null, h('summary', null, '数据和情景依据'),
+              ...Object.entries(plan.sources || {}).map(([key, value]) => h('p', {key}, String(value))),
+              ...[...schedule.projects, ...schedule.exits].map(mine => h('p', {key: mine.name}, mine.name + ' · ' + mine.source))))
+        }
         return h('div', null,
           development(plan, '百万吨', 1e6),
           h('p', null, `${names[active]} · 储量基准日 ${plan.reserves_as_of} · 现金口径 ${plan.basis}`),
@@ -3366,6 +3424,70 @@ window.__ModuleLoader__.load({
             ...Object.entries(plan.sources || {}).map(([key, value]) => h('p', {key}, String(value)))))
       }
       const advanced = new Set(['incremental_tax_rate','fcf_conversion','issue_price_fin','available_cash_fin','transition_years','perpetual_growth','loan_rate','debt_fraction'])
+      const business = output.business
+      const draftCard = editor.business || (editor.recipe.model_id === workspace.recipe.model_id ? business : null)
+      let projectDraft = projects
+      if (solid) {
+        try { projectDraft = JSON.parse(coalDraft) } catch { projectDraft = null }
+      }
+      const assumptionField = control => {
+        const p = editor.model.parameters.find(item => item.key === control.key)
+        const isProject = Array.isArray(control.project_path)
+        if (!isProject && !p) return null
+        const view = p && parameterView(p, editor.recipe.model_id, summary)
+        const unit = control.unit || view?.unit || ''
+        const label = control.label || view?.label
+        const defaultValue = control.defaults?.[active]
+        const optional = defaultValue != null
+        const cells = isProject ? projectCells(projectDraft?.[active], control.project_path, optional) : []
+        const original = p && editor.recipe.parameters[active][p.key]
+        const raw = p ? (inputs[active]?.[p.key] ?? format(original, p)) : ''
+        const preset = p && raw === format(original, p) && JSON.stringify(original) === JSON.stringify(editor.defaults[active][p.key])
+        const factor = control.factor || 1
+        const values = isProject ? cells.map((cell, i) => {
+          const fallback = Array.isArray(defaultValue) ? defaultValue[i] : defaultValue
+          return cell.value ?? (Number.isFinite(fallback) ? fallback / factor : null)
+        }) : raw.split(/[,，]/).map(x => x.trim())
+        const multiple = isProject ? values.some(x => x !== values[0]) : values.length > 1
+        const textType = ['date', 'month', 'text'].includes(control.type) ? control.type : null
+        const edit = (value, index) => {
+          changed()
+          if (isProject) {
+            const next = JSON.parse(JSON.stringify(projectDraft))
+            const updated = projectCells(next[active], control.project_path, optional, true)
+            for (const cell of index == null ? updated : [updated[index]]) {
+              if (value === '' && optional) delete cell.owner[cell.key]
+              else cell.owner[cell.key] = control.options || textType ? value : value === '' ? null : Number(value) / factor
+              if (control.project_path[0] === 'units') {
+                cell.owner.manual_override_fields = [...new Set([...(cell.owner.manual_override_fields || []), cell.key])]
+                if (['static_cost_cny', 'remaining_capex_cny'].includes(cell.key)) delete cell.owner.cost_source
+              }
+            }
+            if (solid) setCoalDraft(JSON.stringify(next, null, 2))
+            else setProjects(next)
+          } else {
+            const next = index == null ? value : values.map((v,i) => i === index ? value : v).join(', ')
+            setInputs(old => ({ ...old, [active]: { ...old[active], [p.key]: next } }))
+          }
+        }
+        const field = (value, index = null) => {
+          const aria = `生意假设 ${names[active]} ${label}${index == null ? '' : ' ' + (index + 1)}`
+          if (control.options) return h('select', { value: value ?? '', 'aria-label': aria,
+            disabled: !values.length, onChange: e => edit(control.options.find(o => String(o.value) === e.target.value)?.value, index) },
+            ...control.options.map(o => h('option', { key: o.value, value: o.value }, o.label)))
+          const displayed = preset && value !== '' && Number.isFinite(Number(value)) ? String(Number(Number(value).toPrecision(4))) : value
+          return h('input', { type: textType || (isProject ? 'number' : 'text'), inputMode: textType ? undefined : 'decimal', step: 'any',
+            'aria-label': aria, disabled: !values.length,
+            value: isProject && value != null && !textType ? editNumber(value * factor) : displayed ?? '',
+            onChange: e => edit(e.target.value, index) })
+        }
+        return h('div', { className: 'xb-business-field', key: control.key || JSON.stringify(control.project_path) },
+          h('span', { className: 'xb-assumption-name' }, label, unit && h('small', null, unit)),
+          multiple ? h('details', { className: 'xb-business-path' }, h('summary', null, `逐项假设 · ${values.length} 项`),
+            values.map((v,i) => h('label', { key: i }, isProject && cells[i].label || (!isProject && output.traces[active]?.years[i]?.year) || i+1, field(v,i)))) : field(values[0]),
+          !multiple && cells.length > 1 ? h('small', null, `一并调整 ${cells.length} 项`) : null,
+          control.reference && h('details', { className: 'xb-source' }, h('summary', null, '参考依据'), h('p', null, control.reference)))
+      }
       const parameterCard = p => {
           const view = parameterView(p, editor.recipe.model_id, summary)
           const value = inputs[active]?.[p.key] ?? ''
@@ -3405,7 +3527,45 @@ window.__ModuleLoader__.load({
           )
       }
       return h('fieldset', { className: 'xb-section xb-workbench', disabled, style: { border: 0, padding: 0, minWidth: 0 } },
-        h('h2', null, '估值工作台'),
+        business ? h('section', { className: 'xb-business', 'aria-label': '这门生意' },
+          h('div', { className: 'xb-business-heading' }, h('h2', null, '这门生意'),
+            h('span', null, `现价 ${price(business.current_price, business.price_currency)}`,
+              business.price_currency !== 'CNY' && summary.currentPriceCny != null ? `（${price(summary.currentPriceCny, 'CNY')}）` : '',
+              business.price_date ? ` · ${business.price_date}` : '')),
+          h('p', { className: 'xb-business-lead' }, business.description),
+          dirty && h('p', { className: 'xb-assumption-pending' }, '假设已修改，现值仍为上次计算结果。'),
+          h('h3', { className: 'xb-business-rate' }, `按 ${hurdlePercent(business.hurdle)} 折现的${summary.fixedDividends ? '每股普通股分红' : '每股现值'}`),
+          h('div', { className: 'xb-business-values', 'aria-label': `${hurdlePercent(business.hurdle)} 每股现值` },
+            ...scenarios.map(sc => h('button', { type: 'button', key: sc, 'aria-pressed': active === sc,
+              onClick: () => setActive(sc) }, h('small', null, names[sc]),
+              h('strong', null, price(business.quote_prices[sc], business.price_currency)),
+              business.price_currency !== 'CNY' && output.prices_cny?.[sc]?.[String(business.hurdle)] != null
+                ? h('span', null, price(output.prices_cny[sc][String(business.hurdle)], 'CNY')) : null))),
+          h('p', { className: 'xb-business-sentence' }, h('strong', null, names[active] + '情景　'), business.scenarios[active]),
+          h('div', { className: 'xb-print-business' }, ...scenarios.map(sc =>
+            h('p', { key: sc }, `${names[sc]} · ${price(business.quote_prices[sc], business.price_currency)}　${business.scenarios[sc]}`))),
+          draftCard && h('div', { className: 'xb-assumptions', 'aria-label': names[active] + '经营假设' },
+            ...(draftCard.controls || []).filter(c => !c.secondary).map(assumptionField)),
+          business.parts?.length ? h('div', { className: 'xb-business-parts' },
+            h('h3', null, business.parts_title || `分部估值（${business.financial_currency}/股）`),
+            table(['业务', ...scenarios.map(sc => names[sc])], [...business.parts.map(part => [
+              part.basis ? h('details', null, h('summary', null, part.label), h('p', null, part.basis)) : part.label,
+              ...scenarios.map(sc => price(part.values[sc], business.financial_currency))]),
+              ['合计', ...scenarios.map(sc => price(business.prices[sc], business.financial_currency))]])) : null,
+          draftCard?.controls?.some(c => c.secondary) && h('details', { className: 'xb-other-assumptions' },
+            h('summary', null, '更多经营假设'),
+            h('div', { className: 'xb-assumptions' }, ...draftCard.controls.filter(c => c.secondary).map(assumptionField))),
+          h('div', { className: 'xb-business-action' },
+            h('button', { type: 'button', className: 'xb-run', disabled: working, onClick: calculate },
+              working ? '计算中…' : '计算估值'),
+            h('span', { role: 'status' }, message || (dirty ? '有改动待计算。上方现值和情景说明对应上次计算。' : '')))) : null,
+        h(business ? 'details' : 'div', { className: business ? 'xb-research-details xb-model-details' : '' },
+        business ? h('summary', null, '模型、逐年假设与折现明细') : h('h2', null, '估值工作台'),
+        business?.sources && h('details', null, h('summary', null, '经营假设的原始资料'),
+          ...Object.values(business.sources).filter(s => typeof s === 'string').map((source,i) => {
+            const url = source.match(/https?:\/\/[^\s，；）]+/u)?.[0]
+            return h('p', { key:i }, url ? h('a', { href:url, target:'_blank', rel:'noreferrer' }, source.replace(url, '').trim() || url) : source)
+          })),
         editor.missing ? h('p', { role: 'alert' }, `当前模型缺少输入：${editor.missing}；可以手工选择其他模型，未自动替换。`) : null,
         h('p', null, `已计算：${workspace.model.name} · 版本 ${workspace.recipe.model_version} · 资料 ${workspace.recipe.snapshot.id.slice(0, 12)}`),
         h('div', { className: 'xb-toolbar' },
@@ -3421,7 +3581,7 @@ window.__ModuleLoader__.load({
             [p.label, ...scenarios.map(sc => format(pending.defaults[sc][p.key], p))])),
           h('button', { onClick: () => { changed(); load(pending, pending.defaults); setPending(null) } }, '采用这组默认值'),
           h('button', { onClick: () => setPending(null) }, '保留原编辑')) : null,
-        h('p', { role: 'status' }, message),
+        business ? null : h('p', { role: 'status' }, message),
         h('details', { className: 'xb-formulas' }, h('summary', null, `${editor.model.name}：公式与口径`),
           ...editor.model.formulas.map((formula,i) => h('p', { key: i }, formula)),
           h('p', null, `所需输入：${editor.model.required}`)),
@@ -3515,7 +3675,7 @@ window.__ModuleLoader__.load({
             '政策核验至 2026-11-22；超出核验日期时明确假设旧规则延续（不是现行政策确认）') : null,
           h('p', null, '暂显示国内扣税后结果；其他地区预提税及退税未知，不声称为最终到账。修改后需重新计算。'),
           investorTax ? h('details', null, h('summary', null, '输入公告股息（可选）'),
-            h('p', null, `若留空将使用财报代理；填写时使用财报币 ${summary.currency}、每股金额，并注明公告期间和来源。多次派息应按各自派息日分别核验；报价币金额仅按当前汇率参考，并非支付日换汇金额。`),
+            h('p', null, `若留空将使用财报代理；填写时使用财报币 ${summary.currency}、每股金额，并注明公告期间和来源。多次派息应按各自派息日分别核验；报价币金额仅按固定研究汇率参考，并非支付日换汇金额。`),
             ...[['amount','公告每股股息'], ['period','公告期间'], ['source','公告来源']].map(([key, label]) => h('label', { key }, label,
               h('input', { value: dividendInput[key], 'aria-label': label,
                 onChange: e => { changed(); setDividendInput({ ...dividendInput, [key]: e.target.value }) } }))),
@@ -3524,39 +3684,56 @@ window.__ModuleLoader__.load({
               h('option', { value: 'paid_dividend' }, '公告已派发'), h('option', { value: 'declared_dividend' }, '公告已宣派')))) : null,
           investorTax ? h('button', { disabled: working, onClick: calculateTaxReference }, '只计算历史股息扣税参考') : null,
           taxResult?.historical?.available ? h('p', null,
-            `${taxResult.historical.year} ${taxResult.historical.dividend_basis === 'historical_dividend_proxy' ? '历史财报每股股息代理' : '公告每股股息'} ${taxResult.historical.gross_dividend} ${summary.currency}，国内扣税 ${taxResult.historical.domestic_withholding} ${summary.currency}，扣税后 ${taxResult.historical.after_domestic_withholding} ${summary.currency}；按当前汇率折合报价币 ${price(taxResult.historical.after_domestic_withholding_quote, currency)}（非支付日汇率）；来源：${taxResult.historical.source}。这不是实际到账凭证。`)
+            `${taxResult.historical.year} ${taxResult.historical.dividend_basis === 'historical_dividend_proxy' ? '历史财报每股股息代理' : '公告每股股息'} ${taxResult.historical.gross_dividend} ${summary.currency}，国内扣税 ${taxResult.historical.domestic_withholding} ${summary.currency}，扣税后 ${taxResult.historical.after_domestic_withholding} ${summary.currency}；按固定研究汇率折合报价币 ${price(taxResult.historical.after_domestic_withholding_quote, currency)}（非支付日汇率）；来源：${taxResult.historical.source}。这不是实际到账凭证。`)
             : taxReference ? h('p', { role: 'status' }, `历史股息参考不可用：${taxReference.historical?.reason || taxReference.reason}`) : null,
           taxResult?.available ? table(['情景', ...displayedRates.map(r => `${(r*100).toFixed(2)}%`), '扣国内税后隐含收益率'],
             scenarios.map(sc => { const v = taxResult.scenarios?.[sc];
               return [names[sc], ...displayedRates.map(r => price(v?.after_domestic_prices_quote?.[String(r)], currency)), pct(v?.after_domestic_irr)] }))
             : h('p', null, taxResult?.reason || '尚未计算税后情景。')) : null,
         hasCompanyPrices ? h('div', { className: 'xb-company-valuation' },
-        h('h3', null, `${summary.finiteDistributions ? '有限期股息现值' : '已计算的今日价值'}（${currency}）`),
-        h('p', null, `市场现价 ${price(summary.currentPrice, currency)}。所有下方结果对应上次成功计算。${summary.finiteDistributions ? '仅折现计划分配的现金；未计其余留存资产。' : output.traces.base?.basis === 'fcff' ? '企业现金流代理折现率，不是股东IRR。' : '按模型每股股东现金流折现。'}`),
+        h('h3', null, `${dividendLabel(summary) || '已计算的今日价值'}（${currency}）`),
+        h('p', null, `市场现价 ${price(summary.currentPrice, currency)}。所有下方结果对应上次成功计算。${dividendLabel(summary) ? '仅折现计划分配的现金；未计其余留存资产。' : output.traces.base?.basis === 'fcff' ? '企业现金流代理折现率，不是股东IRR。' : '按模型每股股东现金流折现。'}`),
         table(['情景', ...displayedRates.map(r => `${(r*100).toFixed(2)}%`)], scenarios.map(sc =>
-          [names[sc], ...displayedRates.map(r => price(workspace.prices?.[sc]?.[String(r)], currency))])),
+          [names[sc], ...displayedRates.map(r => {
+            const key = String(r)
+            const quote = price(output.prices?.[sc]?.[key], currency)
+            const cny = output.prices_cny?.[sc]?.[key]
+            return currency !== 'CNY' && cny != null ? `${quote}（${price(cny, 'CNY')}）` : quote
+          })])),
         ...output.chart_notes.map((note,i) => h('p', { key: `note-${i}`, className: 'xb-industry-note' }, note)),
         ...scenarios.map(sc => h('details', { key: `trace-${sc}` }, h('summary', null, `${names[sc]}：折现率曲线与逐年推导`),
           h(KpiLineChart, { label: `${names[sc]} hurdle / 今日价值`, unit: currency,
             points: [...displayedRates].sort((a,b) => a-b).map(r => ({ x: r, period: `${editNumber(r*100)}%`, value: output.prices?.[sc]?.[String(r)] })) }),
           h('h4', null, '逐年每股现金（财报币，含生命周期尾部）'),
-          h(KpiLineChart, { label: `${names[sc]} 每股现金`, unit: summary.currency, points: (output.traces[sc]?.years || []).map(row => ({ period: row.year, value: row.cash_per_share })) }),
-          table(['年', '收入', '利润', '股本', '每股现金'], (output.traces[sc]?.years || []).map(r =>
-            [r.year, ...['revenue','net_income','shares','cash_per_share'].map(k => r[k] == null ? '—' : Number(r[k]).toLocaleString(undefined, { maximumFractionDigits: 3 }))])),
+          h(KpiLineChart, { label: `${names[sc]} 每股现金`, unit: summary.currency, points: (output.traces[sc]?.years || []).map(row => ({ period: row.period_end ?? row.year, value: row.cash_per_share })) }),
+          table(['现金流期间', '收入', '利润', '股本', '每股现金'], (output.traces[sc]?.years || []).map(r =>
+            [r.period_start && r.period_end ? `${r.period_start} 至 ${r.period_end}` : r.period_end ?? r.year, ...['revenue','net_income','shares','cash_per_share'].map(k => r[k] == null ? '—' : Number(r[k]).toLocaleString(undefined, { maximumFractionDigits: 3 }))])),
           h('p', null, output.traces[sc]?.equation),
           h('details', null, h('summary', null, '实际代入参数及计算明细'), h('pre', null, JSON.stringify(output.traces[sc]?.years.map(row => ({ year: row.year, inputs: row.inputs, calculation: row.calculation })), null, 2))),
           h('pre', null, JSON.stringify({ terminal_pv: output.traces[sc]?.terminal_pv, net_cash_per_share: output.traces[sc]?.net_cash_per_share }, null, 2))))
-        ) : h('p', { role: 'status', className: 'xb-warning' }, '尚无可用公司估值，项目独立结果不代表公司估值。'),
+        ) : h('p', { role: 'status', className: 'xb-warning' }, '尚无可用公司估值，项目独立结果不代表公司估值。')),
       )
     }
 
     function Page(props) {
       const { locale } = props || {}
-      const t = useI18n(locale)
       const language = activeLanguage(locale)
+      useEffect(() => {
+        if (!window.addEventListener) return
+        let opened = []
+        const expand = () => {
+          opened = [...document.querySelectorAll('.xb-print-area .xb-research-details:not([open])')]
+          opened.forEach(detail => { detail.open = true })
+        }
+        const restore = () => { opened.forEach(detail => { detail.open = false }); opened = [] }
+        window.addEventListener('beforeprint', expand)
+        window.addEventListener('afterprint', restore)
+        return () => { window.removeEventListener('beforeprint', expand); window.removeEventListener('afterprint', restore) }
+      }, [])
       const [symbol, setSymbol] = useState('601088')
       const [status, setStatus] = useState('idle')
       const [result, setResult] = useState(null)
+      const t = useI18n(locale, result?.summary?.hurdles)
       const [error, setError] = useState(null)
       const [errorDetail, setErrorDetail] = useState(null)
       const [scenario, setScenario] = useState('base')
@@ -3852,10 +4029,13 @@ window.__ModuleLoader__.load({
                   ),
                 ),
                 result.workbench?.recipe ? h(ValuationWorkbench, {
-                  key: `${result.workbench.recipe.snapshot.id}:${researchEpoch}`, workspace: result.workbench, summary, disabled: busy,
+                  key: `${result.workbench.recipe.snapshot.id}:${researchEpoch}`, workspace: result.workbench, summary, disabled: busy, dirty: experimentDirty,
                   onResult: setResult, onDirty: setExperimentDirty,
                 }) : null,
-                experimentDirty ? h('p', { role: 'status', className: 'xb-warning' }, '尚未计算：下方价格、图表、PDF仍对应上次成功计算的假设。') : null,
+                experimentDirty && !result.workbench?.business ? h('p', { role: 'status', className: 'xb-warning' }, '尚未计算：下方价格、图表、PDF仍对应上次成功计算的假设。') : null,
+                h(result.workbench?.business ? 'details' : 'div', {
+                  className: result.workbench?.business ? 'xb-research-details xb-charts-details' : 'xb-analysis' },
+                result.workbench?.business ? h('summary', null, '历史、同行与估值图表') : null,
                 h(Verdict, { summary, t, language }),
                 hasTtmSource
                   ? h('section', { className: 'xb-growth-warning', role: 'note' },
@@ -3894,30 +4074,33 @@ window.__ModuleLoader__.load({
                   h(Metric, {
                     label: t('current'),
                     value: price(summary.currentPrice, summary.priceCurrency),
-                    hint: summary.priceCurrency !== summary.currency
-                      ? price(summary.currentPriceFin, summary.currency)
+                    hint: summary.priceCurrency !== 'CNY' && summary.currentPriceCny != null
+                      ? price(summary.currentPriceCny, 'CNY')
                       : undefined,
                   }),
                   h(Metric, {
-                    label: summary.finiteDistributions ? '7% 股息现值' : t('buy7'),
+                    label: dividendLabel(summary) ? t('buyDps') : t('buyPriceLabel'),
                     value: price(summary.buyPrice, summary.priceCurrency),
-                    tone: valuationUnavailable || summary.finiteDistributions ? undefined : 'buy',
+                    hint: summary.priceCurrency !== 'CNY' && summary.buyPriceCny != null ? price(summary.buyPriceCny, 'CNY') : undefined,
+                    tone: valuationUnavailable || dividendLabel(summary) ? undefined : 'buy',
                   }),
                   h(Metric, {
-                    label: summary.finiteDistributions ? '5% 股息现值' : t('sell5'),
+                    label: dividendLabel(summary) ? t('sellDps') : t('sellPriceLabel'),
                     value: price(summary.sellPrice, summary.priceCurrency),
-                    tone: valuationUnavailable || summary.finiteDistributions ? undefined : 'sell',
+                    hint: summary.priceCurrency !== 'CNY' && summary.sellPriceCny != null ? price(summary.sellPriceCny, 'CNY') : undefined,
+                    tone: valuationUnavailable || dividendLabel(summary) ? undefined : 'sell',
                   }),
                   h(Metric, {
-                    label: summary.finiteDistributions ? '仅按计划股息反解的折现率' : t('irr'),
+                    label: dividendLabel(summary) ? '仅按计划股息反解的折现率' : t('irr'),
                     value: pct(summary.impliedDiscountRate),
                     hint: summary.cashFlowBasis === 'fcff' ? t('proxyRate') : undefined,
                     tone:
-                      summary.impliedDiscountRate == null || summary.finiteDistributions
+                      summary.impliedDiscountRate == null || dividendLabel(summary) ||
+                      !Number.isFinite(summary.hurdles?.buy) || !Number.isFinite(summary.hurdles?.sell)
                         ? undefined
-                        : Number(summary.impliedDiscountRate) >= 0.07
+                        : Number(summary.impliedDiscountRate) >= summary.hurdles.buy
                           ? 'buy'
-                          : Number(summary.impliedDiscountRate) >= 0.05
+                          : Number(summary.impliedDiscountRate) >= summary.hurdles.sell
                             ? 'hold'
                             : 'sell',
                   }),
@@ -4087,6 +4270,7 @@ window.__ModuleLoader__.load({
                       ),
                     )
                   : null,
+                ),
                 h(
                   'details',
                   { className: 'xb-report' },
@@ -4103,6 +4287,36 @@ window.__ModuleLoader__.load({
 
     const CSS = `
 .xb-workbench { color: inherit; }
+.xb-business { padding: clamp(14px, 3vw, 26px); border: 1px solid var(--dsw-alias-border-l1, #d5dbe1); border-radius: 15px; }
+.xb-business-heading, .xb-business-action { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.xb-business-heading { justify-content: space-between; }
+.xb-business h2, .xb-business h3 { margin: 0; }
+.xb-business h2 { font-size: 18px; }
+.xb-business h3 { font-size: 13px; }
+.xb-business h3.xb-business-rate { margin-bottom: 6px; font-size: 12px; }
+.xb-business-heading span, .xb-source, .xb-assumption-name small { font-size: 11px; color: var(--dsw-alias-label-secondary, #647184); }
+.xb-business-lead, .xb-business-sentence { font-size: 14px; line-height: 1.65; }
+.xb-business-values { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 6px; }
+.xb-business-values button { min-width: 0; display: grid; justify-items: start; gap: 4px; padding: 10px; font-variant-numeric: tabular-nums; }
+.xb-business-values button[aria-pressed="true"] { border-color: var(--dsw-alias-brand-primary, #435caa); background: var(--dsw-alias-brand-primary-soft, rgba(67,92,170,.1)); }
+.xb-business-values button strong { font-size: clamp(15px, 2vw, 21px); }
+.xb-business-values button span { font-size: 11px; }
+.xb-assumptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); gap: 12px; }
+.xb-business-field { display: grid; min-width: 0; align-content: start; gap: 5px; }
+.xb-assumption-name { display: flex; gap: 5px; align-items: baseline; font-weight: 600; font-size: 12px; }
+.xb-business-field input, .xb-business-field select { box-sizing: border-box; width: 100%; color: inherit; }
+.xb-business-field .xb-source, .xb-business-field .xb-business-path, .xb-business-parts td details { margin: 0; }
+.xb-source p, .xb-business-parts td p { overflow-wrap: anywhere; line-height: 1.5; }
+.xb-business-path label { display: block; margin-top: 4px; }
+.xb-business-action, .xb-business-parts { margin-top: 16px; }
+.xb-business-action span { font-size: 12px; }
+.xb-other-assumptions { margin-top: 12px; }
+.xb-assumption-pending { color: var(--dsw-alias-label-secondary, #745716); font-size: 12px; }
+.xb-workbench .xb-run { background: var(--dsw-alias-brand-primary, #435caa); color: white; padding: 6px 12px; }
+.xb-research-details > summary { cursor: pointer; padding: 7px 0; font-size: 13px; font-weight: 600; }
+.xb-analysis, .xb-charts-details[open] { display: grid; gap: 12px; }
+.xb-print-business { display: none; }
+
 .xb-workbench .xb-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:16px 0; }
 .xb-workbench button, .xb-workbench select, .xb-workbench input:not([type=range]) {
   font:inherit; color:inherit; border:1px solid var(--border-color,#dce1e8); border-radius:8px; padding:8px 10px; background:var(--background-color,#fff); box-sizing:border-box;
@@ -4363,7 +4577,13 @@ window.__ModuleLoader__.load({
   html, body { background: #fff !important; }
   body * { visibility: hidden !important; }
   .xb-print-area, .xb-print-area * { visibility: visible !important; }
-  .xb-print-area { position: absolute; left: 0; top: 0; width: 100%; max-width: none; padding: 0; gap: 10px; }
+  .xb-print-area { display: block; position: absolute; left: 0; top: 0; width: 100%; max-width: none; padding: 0; }
+  .xb-print-area .xb-print-business { display: block; }
+  .xb-print-area .xb-business-action, .xb-print-area .xb-business-sentence,
+  .xb-print-area .xb-business-values, .xb-print-area .xb-assumptions, .xb-print-area .xb-assumption-pending, .xb-print-area .xb-other-assumptions,
+  .xb-print-area .xb-model-details > :not(.xb-company-valuation), .xb-print-area .xb-research-details > summary { display: none !important; }
+  .xb-print-area .xb-workbench.xb-section, .xb-print-area .xb-model-details, .xb-print-area .xb-charts-details[open] { display: block; break-inside: auto; }
+  .xb-print-area .xb-business { margin: 8px 0; break-inside: avoid; }
   .xb-print-area .xb-print-button,
   .xb-print-area .xb-controls,
   .xb-print-area .xb-chips,
@@ -4378,7 +4598,7 @@ window.__ModuleLoader__.load({
   .xb-print-area .xb-svg { max-height: none !important; }
   .xb-print-area .xb-table-wrap,
   .xb-print-area .xb-industry-block { overflow: visible !important; }
-  .xb-print-area .xb-page { overflow: visible !important; height: auto !important; }
+  .xb-page { overflow: visible !important; height: auto !important; }
 }
 `
 

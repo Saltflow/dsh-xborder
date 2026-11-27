@@ -8,6 +8,7 @@ from .cache import DataUnavailable
 from .config import Settings
 from .drivers import build_driver_model, dcf_path
 from .events import load_events
+from .fx import cny_per_unit
 from .industry import build_industry_panel
 from .models import (
     PERPETUAL_GROWTH,
@@ -21,6 +22,7 @@ from .providers.etf import EtfProvider
 from .repository import ResearchRepository
 from .risk import model_failure_conditions, risks_for
 from .valuation import (
+    OVERLAPPING_PRICES,
     apply_overrides,
     classify_price,
     derive_assumptions,
@@ -44,6 +46,7 @@ def _build_etf_bundle(
     except (DataUnavailable, ValueError, KeyError) as exc:
         reason = f"ETF 指数估值数据不可用：{exc}"
         return ReportBundle(
+            hurdles=settings.hurdles, forecast_years=settings.forecast_years,
             target=target,
             peers=[],
             assumptions=Assumptions(sector="fund", base={}, low={}, high={}),
@@ -88,6 +91,7 @@ def _build_etf_bundle(
     if current <= 0 or current_pe <= 0 or eps0 <= 0 or cf0 is None or cf0 <= 0:
         reason = "ETF 价格/PE 缺失，或派息率缺失/非正，无法建立正的股息现金流；未假定100%派息"
         return ReportBundle(
+            hurdles=settings.hurdles, forecast_years=settings.forecast_years,
             target=target,
             peers=[],
             assumptions=Assumptions(sector="fund", base={}, low={}, high={}),
@@ -125,14 +129,15 @@ def _build_etf_bundle(
         "base": "基准（历史中间 3 年）",
         "high": "乐观（历史最高 2 年）",
     }
-    horizon = 7
+    horizon = settings.forecast_years
     valuations: dict[str, ValuationResult] = {}
     for key in ("low", "base", "high"):
         scenario = scenarios.get(key) if isinstance(scenarios, dict) else None
         if not isinstance(scenario, dict):
             continue
         growth = float(scenario.get("eps_growth") or 0)
-        terminal_growth = float(scenario.get("terminal_growth") or PERPETUAL_GROWTH)
+        terminal_growth = scenario.get("terminal_growth")
+        terminal_growth = PERPETUAL_GROWTH if terminal_growth is None else float(terminal_growth)
         if growth <= -1 or terminal_growth <= -1:
             continue
         earnings = [
@@ -169,8 +174,7 @@ def _build_etf_bundle(
                 "horizon_years": float(horizon),
             },
             warnings=[
-                "ETF 永续 DCF：显式 7 年股息增长后按 g=2.5% 永续增长；"
-                "不使用退出 PE/PB，也没有 7 年退出目标价",
+                f"ETF 永续 DCF：预测期 {horizon} 年，之后股息按 {terminal_growth:.2%} 永续增长。",
             ],
             perpetual_growth=terminal_growth,
         )
@@ -188,7 +192,9 @@ def _build_etf_bundle(
             warnings=[
                 "ETF 使用可分配利润 = 指数 EPS × 派息率作为永续现金流；"
                 "避免把全部利润和留存增长同时计入（双重计算）",
-                "三情景利润增长取 min(ROE×留存率, 历史EPS增长)；低情景终值1%体现ROE下行/估值压缩",
+                *metrics.get("warnings", []),
+                *(f"折现率 {rate:.2%} 未超过稳态增长率 {terminal_growth:.2%}，该门槛价格不可用。"
+                  for rate in settings.hurdle_grid if rate <= terminal_growth),
             ],
             price_currency=company.price_currency,
             financial_currency=company.financial_currency,
@@ -206,6 +212,7 @@ def _build_etf_bundle(
     if base is None or not valuations:
         reason = "ETF 三情景永续 DCF 未能形成基准估值"
         return ReportBundle(
+            hurdles=settings.hurdles, forecast_years=settings.forecast_years,
             target=target,
             peers=[],
             assumptions=Assumptions(sector="fund", base={}, low={}, high={}),
@@ -244,6 +251,8 @@ def _build_etf_bundle(
     base.zone = zone
     base.distance = distance
     base.distance_kind = distance_kind
+    if distance_kind == "overlap":
+        base.warnings.append(OVERLAPPING_PRICES)
 
     bands = metrics.get("bands") or {}
     pe_band = (bands.get("pe") or {}) if isinstance(bands, dict) else {}
@@ -341,17 +350,15 @@ def _build_etf_bundle(
     risks = [
         "ETF 三情景来自 7 个完整年度的历史 ROE 低2/中3/高2，乘以留存率得到可持续"
         "利润增长；不再用单点当前 PE 代表全部估值。",
-        "ETF 采用永续 DCF：显式 7 年利润增长后按终值 g 永续，按 5%/7%/9% 折现；"
-        "低情景终值 g=1% 显式模拟 ROE 下行/估值缓慢压缩，中/高情景 g=2.5%；"
-        "没有退出 PE/PB，也没有 7 年退出目标价。",
-        "ETF 用指数利润 EPS0 = ETF 当前价 / 指数 PE 作为永续现金流；"
-        "三情景用 ROE × 留存率生成利润增长，假设利润可分配。",
+        f"ETF 采用永续 DCF：预测前 {horizon} 年股息，再按各情景的稳态增长率估算后续分配。",
+        "每份 ETF 的现金起点等于指数利润代理（ETF 报价 ÷ 指数 PE）乘以估算派息率。",
         "历史价格变化拆分为 PE 变化（估值扩张/收缩）与 EPS 变化（利润改善）；"
         "PE 抬升不等于盈利改善。",
         "ETF 不是企业内在价值或基金净值；指数股息率与历史估值来自第三方数据，"
         "成分/编制变化会影响可比性。",
     ]
     return ReportBundle(
+        hurdles=settings.hurdles, forecast_years=settings.forecast_years,
         target=target,
         peers=[],
         assumptions=Assumptions(
@@ -368,7 +375,7 @@ def _build_etf_bundle(
                 "eps_growth_low": float(growth_band.get("low") or 0.0),
                 "eps_growth_mid": float(growth_band.get("mid") or 0.0),
                 "eps_growth_high": float(growth_band.get("high") or 0.0),
-                "perpetual_growth": PERPETUAL_GROWTH,
+                "perpetual_growth": base.projection.perpetual_growth,
                 "horizon_years": float(horizon),
             },
             low={},
@@ -423,18 +430,7 @@ def build_bundle(
     # Unknown reporting currency must not be guessed (the old HK fallback used
     # HKD).  Keep the fundamental/peer data for display but stop every
     # FX-dependent price/valuation calculation.
-    known_currency = (target.company.financial_currency or "").strip().upper() in {
-        "CNY",
-        "HKD",
-        "USD",
-        "SGD",
-        "JPY",
-        "EUR",
-        "GBP",
-        "TWD",
-        "KRW",
-        "AUD",
-    }
+    known_currency = (target.company.financial_currency or "").strip().upper() in cny_per_unit()
     if not known_currency or not target.fx_current:
         event_set = load_events(target.company.key)
         try:
@@ -453,7 +449,7 @@ def build_bundle(
             )
         else:
             reason = (
-                "当前汇率不可用：已暂停涉及换汇的价格/估值计算；"
+                "固定换算口径不可用：已暂停涉及换汇的价格/估值计算；"
                 "仅展示公司资料与同行数据"
             )
         data_notes = [*target.flags, reason]
@@ -464,6 +460,7 @@ def build_bundle(
             f"{key}: {value}" for key, value in target.source_notes.items()
         )
         return ReportBundle(
+            hurdles=settings.hurdles, forecast_years=settings.forecast_years,
             target=target,
             peers=peers,
             assumptions=Assumptions(
@@ -612,6 +609,7 @@ def build_bundle(
     dual = repo.dual_listing_snapshot(target.company)
 
     return ReportBundle(
+        hurdles=settings.hurdles, forecast_years=settings.forecast_years,
         target=target,
         peers=peers,
         assumptions=assumptions,
