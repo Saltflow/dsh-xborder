@@ -145,6 +145,7 @@ window.__ModuleLoader__.load({
         growthNo: '否',
         report: '完整 Markdown 报告',
         reportHint: '包含同行表、历史归因、终值交叉检验、风险和数据来源。',
+        downloadReport: '下载 Markdown',
         asOf: '数据截至 {date}',
         currency: '财报币种 {currency}',
         empty: '输入一个公司代码，或点击上面的示例。',
@@ -208,6 +209,32 @@ window.__ModuleLoader__.load({
         higher: '高',
         chartSection: '估值依据：从历史、预测到敏感性',
         chartSectionHint: '每张图回答一个估值问题；实线=历史，虚线=预测，橙框=基准假设。',
+        chartValueTitle: '三情景现值 vs 现价',
+        chartValueQuestion: '按当前折现率，三情景分别值多少？',
+        chartValueNote: '现价是市场参照，不是目标价；不同口径不画买卖区间。',
+        chartValueKindEquity: '每股股权价值',
+        chartValueKindDividend: '每股分配现值',
+        chartValueKindEtf: '每份可分配利润的折现值',
+        chartValueKindMixed: '情景口径不一致，不能直接比较',
+        chartRateLabel: '折现率',
+        chartValueDefaultMissing: '基准情景在默认折现率下没有可用现值，请切换已算档位。',
+        chartOperatingTitle: '经营路径：历史与预测',
+        chartOperatingQuestion: '收入、利润或分配是怎样走到预测值的？',
+        chartOperatingNote: '历史与预测分线；口径不可比时不连成一条曲线。',
+        chartMetric: '指标',
+        chartHistoryOnly: '仅历史（该指标没有预测值）',
+        chartForecastOnly: '仅预测（历史口径不可比）',
+        chartCompositionTitle: '价值构成',
+        chartCompositionQuestion: '基准情景的价值由哪些业务分项组成？',
+        chartCompositionNote: '分项来自 Python 模型；合计与主估值对不上时只提示差额，不伪造“其他”。',
+        chartCompositionTotal: '分项合计',
+        chartCompositionMismatch: '分项合计与主估值差 {amount}；请以报告表格为准。',
+        chartCompositionUnavailable: '该模型没有可加的业务分项，本图不显示。',
+        chartNoData: '此结果没有图表数据；请重新研究或刷新结果。',
+        chartUnavailable: '暂不可用：{reason}',
+        chartPriceRef: '现价',
+        chartSelectRate: '选择已算折现率',
+        chartSelectMetric: '选择指标',
         controlScenario: '预测情景',
         controlLines: '预测线',
         controlTime: '时间范围',
@@ -359,6 +386,7 @@ window.__ModuleLoader__.load({
         growthNo: 'No',
         report: 'Full Markdown report',
         reportHint: 'Peer table, historical attribution, terminal cross-check, risks and sources.',
+        downloadReport: 'Download Markdown',
         asOf: 'Data as of {date}',
         currency: 'Reporting currency {currency}',
         empty: 'Enter a ticker, or pick one of the examples above.',
@@ -422,6 +450,32 @@ window.__ModuleLoader__.load({
         higher: 'High',
         chartSection: 'Valuation evidence: history, forecast, sensitivity',
         chartSectionHint: 'Each chart answers one valuation question. Solid = history, dashed = forecast, orange box = base assumption.',
+        chartValueTitle: 'Scenario present values vs price',
+        chartValueQuestion: 'What is each scenario worth at the selected discount rate?',
+        chartValueNote: 'Price is a market reference, not a target. Distribution PV is not labelled as a buy/sell zone.',
+        chartValueKindEquity: 'Equity value per share',
+        chartValueKindDividend: 'Distribution PV per share',
+        chartValueKindEtf: 'PV of distributable profit per unit',
+        chartValueKindMixed: 'Scenario bases differ; not directly comparable',
+        chartRateLabel: 'Discount rate',
+        chartValueDefaultMissing: 'The base case has no value at the default rate; choose a calculated rate.',
+        chartOperatingTitle: 'Operating path: history and forecast',
+        chartOperatingQuestion: 'How do revenue, profit or distributions reach the forecast?',
+        chartOperatingNote: 'History and forecast are separate lines; incomparable bases are not connected.',
+        chartMetric: 'Metric',
+        chartHistoryOnly: 'History only (no forecast for this metric)',
+        chartForecastOnly: 'Forecast only (history basis is not comparable)',
+        chartCompositionTitle: 'Value composition',
+        chartCompositionQuestion: 'Which business parts make up the base-case value?',
+        chartCompositionNote: 'Parts come from the Python model; a mismatch is reported, never replaced with a plug.',
+        chartCompositionTotal: 'Parts total',
+        chartCompositionMismatch: 'Parts total differs from the main value by {amount}; use the report table.',
+        chartCompositionUnavailable: 'This model has no additive business parts; this chart is omitted.',
+        chartNoData: 'No chart data in this result; research again or refresh.',
+        chartUnavailable: 'Unavailable: {reason}',
+        chartPriceRef: 'Price',
+        chartSelectRate: 'Select a calculated discount rate',
+        chartSelectMetric: 'Select a metric',
         controlScenario: 'Forecast case',
         controlLines: 'Forecast lines',
         controlTime: 'Time range',
@@ -621,6 +675,344 @@ window.__ModuleLoader__.load({
         ),
         h('div', { className: 'xb-chart-body' }, children),
         note ? h('p', { className: 'xb-chart-note' }, note) : null,
+      )
+    }
+
+    function chartValueKind(charts, t) {
+      const kind = charts?.semantics?.value_kind
+      if (kind === 'etf_pv') return t('chartValueKindEtf')
+      if (kind === 'dividend_pv') return t('chartValueKindDividend')
+      if (kind === 'mixed') return t('chartValueKindMixed')
+      if (kind === 'equity') return t('chartValueKindEquity')
+      return t('chartUnavailable').replace('{reason}', charts?.semantics?.label || '—')
+    }
+
+    function metricTick(metric, value) {
+      const parsed = finite(value)
+      if (parsed === null) return '—'
+      if (metric?.percent) return `${(parsed * 100).toFixed(0)}%`
+      const scaled = parsed / (metric?.scale || 1)
+      if (Math.abs(scaled) >= 1000) return scaled.toLocaleString('en-US', { maximumFractionDigits: 0 })
+      return scaled.toFixed(Math.abs(scaled) >= 10 ? 0 : 1)
+    }
+
+    function ValueChart({ summary, t, activeScenario }) {
+      const charts = summary?.charts
+      const valuation = charts?.valuation
+      const [rate, setRate] = useState(valuation?.default_rate ?? null)
+      if (!charts || !valuation) return null
+      const availableRates = Array.isArray(valuation.rates) ? valuation.rates : []
+      const selected = availableRates.includes(rate) ? rate : valuation.default_rate
+      const rateButtons = availableRates.map((value) =>
+        h('button', {
+          key: String(value), type: 'button', className: 'xb-control',
+          'aria-pressed': Number(selected) === Number(value),
+          onClick: () => setRate(value),
+        }, pct(value, 2)))
+      const valueAt = (scenario) => {
+        const entries = Object.entries(scenario?.values || {})
+        const hit = entries.find(([key]) => Number(key) === Number(selected))
+        return finite(hit?.[1]?.quote)
+      }
+      if (!valuation.available) {
+        return h(ChartFrame, {
+          title: t('chartValueTitle'),
+          question: t('chartValueQuestion'),
+          note: t('chartUnavailable').replace('{reason}', valuation.reason || '—'),
+        },
+          rateButtons.length ? h('div', { className: 'xb-chart-controls' },
+            h('span', { className: 'xb-control-label' }, t('chartSelectRate')), ...rateButtons) : null,
+          h('p', { className: 'xb-chart-note' }, valuation.reason || '—'))
+      }
+      const current = finite(valuation.current_price)
+      const rows = ['low', 'base', 'high'].map((key) => {
+        const scenario = valuation.scenarios?.[key]
+        return { key, label: t(key === 'low' ? 'bear' : key === 'high' ? 'bull' : 'base'),
+                 valueKind: scenario?.value_kind, valueLabel: scenario?.value_label,
+                 value: valueAt(scenario), active: key === activeScenario }
+      }).filter((row) => row.value !== null)
+      const controls = rateButtons.length
+        ? h('div', { className: 'xb-chart-controls' },
+          h('span', { className: 'xb-control-label' }, t('chartSelectRate')), ...rateButtons)
+        : null
+      if (!rows.length) {
+        return h(ChartFrame, {
+          title: t('chartValueTitle'),
+          question: t('chartValueQuestion'),
+          note: t('chartValueDefaultMissing'),
+        }, controls, h('p', { className: 'xb-chart-note' }, t('chartValueDefaultMissing')))
+      }
+      const mixed = charts.semantics?.comparable === false ||
+        rows.some((row) => row.valueKind && row.valueKind !== rows[0].valueKind)
+      if (mixed) {
+        return h(ChartFrame, {
+          title: t('chartValueTitle'),
+          question: t('chartValueQuestion'),
+          note: t('chartValueKindMixed'),
+          wide: true,
+        }, controls,
+          h('div', { className: 'xb-value-list' },
+            ...rows.map((row) => h('p', { key: row.key },
+              `${row.label} · ${row.valueLabel || row.valueKind || '—'}：${price(row.value, valuation.currency)}`,
+              current !== null ? `（${t('chartPriceRef')} ${price(current, valuation.currency)}）` : '')),
+            h('p', { className: 'xb-chart-note' }, t('chartValueNote'))))
+      }
+      const values = rows.map((row) => row.value).concat(current === null ? [] : [current])
+      const min = Math.min(...values)
+      const max = Math.max(...values)
+      const span = Math.max(max - min, Math.abs(max) * 1e-6, 1e-9)
+      const width = 680
+      const rowHeight = 34
+      const height = rows.length * rowHeight + 44
+      const pad = { left: 64, right: 76, top: 10, bottom: 28 }
+      const xOf = (value) => pad.left + ((value - min) / span) * (width - pad.left - pad.right)
+      return h(ChartFrame, {
+        title: t('chartValueTitle'),
+        question: t('chartValueQuestion'),
+        note: `${chartValueKind(charts, t)} · ${t('chartValueNote')}`,
+        wide: true,
+      },
+        controls,
+        h('svg', {
+          className: 'xb-svg',
+          viewBox: `0 0 ${width} ${height}`,
+          role: 'img',
+          'aria-label': `${t('chartValueTitle')} ${pct(selected, 2)}`,
+        },
+          h('line', { x1: pad.left, x2: width - pad.right, y1: height - pad.bottom, y2: height - pad.bottom,
+                      stroke: 'currentColor', opacity: 0.25 }),
+          ...rows.map((row, index) => {
+            const y = pad.top + index * rowHeight + rowHeight / 2
+            const x = xOf(row.value)
+            return h('g', { key: row.key },
+              h('text', { x: 0, y: y + 4, fontSize: 12, fill: 'currentColor', opacity: row.active ? 1 : 0.7 }, row.label),
+              h('line', { x1: pad.left, x2: x, y1: y, y2: y, stroke: 'currentColor', opacity: 0.18 }),
+              h('circle', { cx: x, cy: y, r: 5, fill: SCENARIO_COLORS[row.key] || '#4d6bfe',
+                            'aria-label': `${row.label} ${price(row.value, valuation.currency)}` }),
+              h('text', { x: x + 8, y: y + 4, fontSize: 12, fill: 'currentColor' },
+                price(row.value, valuation.currency)),
+            )
+          }),
+          current === null ? null : h('g', null,
+            h('line', { x1: xOf(current), x2: xOf(current), y1: pad.top, y2: height - pad.bottom,
+                        stroke: '#745716', strokeDasharray: '4 3' }),
+            h('text', { x: xOf(current), y: height - 8, fontSize: 11, textAnchor: 'middle',
+                        fill: '#745716' }, `${t('chartPriceRef')} ${price(current, valuation.currency)}`)),
+        ),
+        !valuation.default_available
+          ? h('p', { className: 'xb-chart-note' }, t('chartValueDefaultMissing'))
+          : null,
+      )
+    }
+
+    function OperatingChart({ summary, t, scenario, showAllScenarios, showForecast }) {
+      const charts = summary?.charts
+      const operating = charts?.operating
+      const metrics = Array.isArray(operating?.metrics) ? operating.metrics : []
+      const [key, setKey] = useState(operating?.selected ?? metrics[0]?.key ?? null)
+      if (!charts || !operating) return null
+      const activeKey = metrics.some((item) => item.key === key)
+        ? key
+        : (operating.selected ?? metrics[0]?.key ?? null)
+      const metric = metrics.find((item) => item.key === activeKey) || metrics[0]
+      const selector = metrics.length
+        ? h('div', { className: 'xb-chart-controls' },
+          h('span', { className: 'xb-control-label' }, t('chartSelectMetric')),
+          metrics.map((item) => h('button', {
+            key: item.key, type: 'button', className: 'xb-control',
+            'aria-pressed': item.key === activeKey,
+            onClick: () => setKey(item.key),
+          }, item.label)))
+        : null
+      if (!operating.available || !metrics.length) {
+        return h(ChartFrame, {
+          title: t('chartOperatingTitle'),
+          question: t('chartOperatingQuestion'),
+          note: t('chartUnavailable').replace('{reason}', operating?.reason || '—'),
+        }, selector, h('p', { className: 'xb-chart-note' }, operating?.reason || '—'))
+      }
+      const forecastKeys = showAllScenarios ? ['low', 'base', 'high'] : [scenario || 'base']
+      const forecastPoints = {}
+      for (const scenarioKey of ['low', 'base', 'high']) {
+        forecastPoints[scenarioKey] = (metric.forecast?.[scenarioKey] || [])
+          .filter((point) => finite(point.value) !== null)
+          .map((point) => ({ ...point, value: finite(point.value) }))
+      }
+      const historyPoints = (metric.history || [])
+        .filter((point) => finite(point.value) !== null)
+        .map((point) => ({ ...point, value: finite(point.value) }))
+      const visibleForecast = (showForecast ? forecastKeys : [])
+        .flatMap((scenarioKey) => forecastPoints[scenarioKey] || [])
+      const periods = []
+      for (const point of [...historyPoints, ...visibleForecast]) {
+        if (!periods.some((period) => String(period) === String(point.period))) periods.push(String(point.period))
+      }
+      periods.sort((left, right) => {
+        const a = Number(left), b = Number(right)
+        if (Number.isFinite(a) && Number.isFinite(b)) return a - b
+        const da = Date.parse(left), db = Date.parse(right)
+        if (Number.isFinite(da) && Number.isFinite(db)) return da - db
+        return String(left).localeCompare(String(right))
+      })
+      if (!periods.length) {
+        return h(ChartFrame, {
+          title: t('chartOperatingTitle'),
+          question: t('chartOperatingQuestion'),
+          note: t('chartUnavailable').replace('{reason}', operating.reason || '—'),
+        }, selector, h('p', { className: 'xb-chart-note' },
+          metric.forecast?.[scenario || 'base']?.length ? t('chartForecastOnly') : t('chartHistoryOnly')))
+      }
+      const width = 720
+      const height = 300
+      const pad = { left: 60, right: 24, top: 20, bottom: 34 }
+      const xOf = (period) => {
+        if (periods.length === 1) return (pad.left + width - pad.right) / 2
+        const index = periods.indexOf(String(period))
+        return pad.left + (index / Math.max(1, periods.length - 1)) * (width - pad.left - pad.right)
+      }
+      const rawValues = [...historyPoints, ...visibleForecast].map((point) => point.value)
+      const display = (value) => metric.percent ? value : value / (metric.scale || 1)
+      const values = rawValues.map(display)
+      const rawMax = Math.max(...values, 0)
+      const rawMin = Math.min(...values, 0)
+      const spread = rawMax - rawMin
+      let min
+      let max
+      if (spread <= 1e-12) {
+        const center = rawMax
+        const padding = Math.max(1, Math.abs(center) * 0.1)
+        min = center - padding
+        max = center + padding
+      } else {
+        min = rawMin - spread * 0.08
+        max = rawMax + spread * 0.08
+      }
+      const yOf = (value) => pad.top + (1 - (display(value) - min) / Math.max(1e-9, max - min)) * (height - pad.top - pad.bottom)
+      const pointsFor = (points) => points.slice()
+        .sort((left, right) => periods.indexOf(String(left.period)) - periods.indexOf(String(right.period)))
+        .map((point) => ({ x: xOf(point.period), y: yOf(point.value) }))
+      const historyPath = linePath(pointsFor(historyPoints))
+      const ticksText = []
+      for (let index = 0; index < 4; index += 1) {
+        const value = min + ((max - min) * index) / 3
+        ticksText.push({ value, y: pad.top + (1 - index / 3) * (height - pad.top - pad.bottom) })
+      }
+      const legend = [
+        historyPoints.length ? { label: t('actual'), color: '#334155', dashed: false } : null,
+        ...(showForecast ? forecastKeys.filter((scenarioKey) =>
+          (forecastPoints[scenarioKey] || []).length).map((scenarioKey) => ({
+          label: t(scenarioKey === 'low' ? 'bear' : scenarioKey === 'high' ? 'bull' : 'base'),
+          color: SCENARIO_COLORS[scenarioKey], dashed: true,
+        })) : []),
+      ].filter(Boolean)
+      const onlyHistory = !Object.values(forecastPoints).some((points) => points.length)
+      const onlyForecast = !historyPoints.length && Object.values(forecastPoints).some((points) => points.length)
+      return h(ChartFrame, {
+        title: t('chartOperatingTitle'),
+        question: t('chartOperatingQuestion'),
+        note: [
+          `${metric.label} · ${metric.unit}`,
+          metric.history_note,
+          onlyHistory ? t('chartHistoryOnly') : null,
+          onlyForecast ? t('chartForecastOnly') : null,
+          t('chartOperatingNote'),
+        ].filter(Boolean).join(' '),
+        wide: true,
+      },
+        selector,
+        h('svg', {
+          className: 'xb-svg', viewBox: `0 0 ${width} ${height}`, role: 'img',
+          'aria-label': `${t('chartOperatingTitle')} ${metric.label}`,
+        },
+          ...ticksText.map((tick) => h('g', { key: tick.y },
+            h('line', { x1: pad.left, x2: width - pad.right, y1: tick.y, y2: tick.y, stroke: 'currentColor', opacity: 0.12 }),
+            h('text', { x: 0, y: tick.y + 4, fontSize: 10, fill: 'currentColor', opacity: 0.7 }, metricTick(metric, tick.value * (metric.scale || 1))),
+          )),
+          historyPoints.length ? h('path', { d: historyPath, fill: 'none', stroke: '#334155', strokeWidth: 2,
+            'aria-label': t('actual') }) : null,
+          ...(showForecast ? forecastKeys.map((scenarioKey) => {
+            const points = forecastPoints[scenarioKey] || []
+            if (!points.length) return null
+            const projected = pointsFor(points)
+            return h('g', { key: scenarioKey },
+              h('path', { d: linePath(projected), fill: 'none',
+                stroke: SCENARIO_COLORS[scenarioKey], strokeWidth: 2, strokeDasharray: '5 4',
+                'aria-label': `${t(scenarioKey === 'low' ? 'bear' : scenarioKey === 'high' ? 'bull' : 'base')} ${metric.label}` }),
+              projected.map((point, index) => h('circle', {
+                key: index, cx: point.x, cy: point.y, r: 2.6,
+                fill: SCENARIO_COLORS[scenarioKey],
+              })))
+          }) : []),
+          historyPoints.length ? h('g', null, pointsFor(historyPoints).map((point, index) =>
+            h('circle', { key: index, cx: point.x, cy: point.y, r: 2.6, fill: '#334155' }))) : null,
+          periods.length === 1
+            ? h('text', { x: (pad.left + width - pad.right) / 2, y: height - 10, fontSize: 11, textAnchor: 'middle',
+                          fill: 'currentColor', opacity: 0.7 }, periods[0])
+            : h('g', null,
+              h('text', { x: pad.left, y: height - 10, fontSize: 11, fill: 'currentColor', opacity: 0.7 }, periods[0]),
+              h('text', { x: width - pad.right, y: height - 10, fontSize: 11, textAnchor: 'end', fill: 'currentColor', opacity: 0.7 }, periods[periods.length - 1])),
+        ),
+        h(Legend, { items: legend }),
+      )
+    }
+
+    function CompositionChart({ summary, t }) {
+      const charts = summary?.charts
+      const composition = charts?.composition
+      if (!charts || !composition?.available) return null
+      const currency = composition.currency || charts.currency?.financial
+      const rows = Array.isArray(composition.parts) ? composition.parts : []
+      const maxAbs = Math.max(...rows.map((row) => Math.abs(finite(row.value) || 0)), 1e-9)
+      const note = composition.reconciled === false && Number.isFinite(composition.difference)
+        ? t('chartCompositionMismatch').replace('{amount}', price(composition.difference, currency))
+        : (composition.reconciled === null && composition.note
+          ? composition.note
+          : t('chartCompositionNote'))
+      return h(ChartFrame, {
+        title: t('chartCompositionTitle'),
+        question: t('chartCompositionQuestion'),
+        note,
+        wide: true,
+      },
+        h('div', { className: 'xb-composition' },
+          ...rows.map((row) => {
+            const value = finite(row.value) || 0
+            const width = Math.abs(value) / maxAbs * 50
+            return h('div', { className: 'xb-composition-row', key: row.key },
+              h('span', { className: 'xb-composition-label' }, row.label),
+              h('span', { className: 'xb-composition-track' },
+                h('span', { className: `xb-composition-bar${value < 0 ? ' xb-negative' : ''}`,
+                           style: { width: `${width}%` } })),
+              h('span', { className: 'xb-composition-value' }, price(value, currency)),
+            )
+          }),
+          h('div', { className: 'xb-composition-row xb-total' },
+            h('span', { className: 'xb-composition-label' }, t('chartCompositionTotal')),
+            h('span', { className: 'xb-composition-track' }),
+            h('span', { className: 'xb-composition-value' }, price(composition.total, currency)),
+          ),
+        ),
+      )
+    }
+
+    function ChartSection({ summary, t, scenario, showAllScenarios, showForecast, marketFilter }) {
+      const charts = summary?.charts
+      if (!charts) {
+        return h('div', { className: 'xb-charts' },
+          h('p', { className: 'xb-chart-note' }, t('chartNoData')))
+      }
+      return h('div', { className: 'xb-charts' },
+        h(ValueChart, { summary, t, activeScenario: scenario }),
+        h(OperatingChart, { summary, t, scenario, showAllScenarios, showForecast }),
+        h(CompositionChart, { summary, t }),
+        charts.composition && charts.composition.available !== true && charts.composition.reason &&
+        !String(charts.composition.reason).includes('没有可加的业务分项')
+          ? h('p', { className: 'xb-chart-note', key: 'composition-reason' }, charts.composition.reason)
+          : null,
+        h('details', { className: 'xb-research-details xb-chart-aux' },
+          h('summary', null, t('chartPeerTitle')),
+          h(PeerScatter, { summary, t, marketFilter }),
+        ),
       )
     }
 
@@ -3160,6 +3552,18 @@ window.__ModuleLoader__.load({
       const changed = () => {
         sequence.current++; request.current?.abort(); setWorking(false); setMessage(''); setTaxReference(null); setProjectReturnReference(null); onDirty(true)
       }
+      const undoDraft = () => {
+        sequence.current += 1
+        request.current?.abort()
+        request.current = null
+        setWorking(false)
+        setPending(null)
+        setMessage('')
+        setTaxReference(null)
+        setProjectReturnReference(null)
+        load(workspace)
+        onDirty(false)
+      }
       const projectInputsWithReturns = () => {
         const projectInputs = JSON.parse(JSON.stringify(projects))
         for (const [key, value] of Object.entries(projectReturnDrafts)) {
@@ -3558,6 +3962,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'xb-business-action' },
             h('button', { type: 'button', className: 'xb-run', disabled: working, onClick: calculate },
               working ? '计算中…' : '计算估值'),
+            dirty ? h('button', { type: 'button', onClick: undoDraft },
+              '撤销待算修改') : null,
             h('span', { role: 'status' }, message || (dirty ? '有改动待计算。上方现值和情景说明对应上次计算。' : '')))) : null,
         h(business ? 'details' : 'div', { className: business ? 'xb-research-details xb-model-details' : '' },
         business ? h('summary', null, '模型、逐年假设与折现明细') : h('h2', null, '估值工作台'),
@@ -3573,6 +3979,7 @@ window.__ModuleLoader__.load({
             ...Object.values(editor.catalog).map(m => h('option', { key: m.id, value: m.id }, m.name))),
           h('button', { onClick: () => defaults(editor.recipe.model_id), disabled: working }, '生成三场景默认假设'),
           h('button', { onClick: calculate, disabled: working }, working ? '计算中…' : '计算并更新全部图表'),
+          dirty ? h('button', { onClick: undoDraft }, '撤销待算修改') : null,
           h('button', { onClick: download }, '导出假设 JSON'),
           h('label', null, '导入并计算 ', h('input', { type: 'file', accept: '.json', onChange: importFile }))),
         pending ? h('div', { className: 'xb-industry-note' },
@@ -3715,6 +4122,121 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function inlineMarkdown(text, keyPrefix) {
+      const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g
+      const parts = String(text || '').split(pattern).filter((part) => part !== '')
+      return parts.map((part, index) => {
+        const key = `${keyPrefix}-${index}`
+        if (part.startsWith('**') && part.endsWith('**')) {
+          return h('strong', { key }, part.slice(2, -2))
+        }
+        if (part.startsWith('`') && part.endsWith('`')) {
+          return h('code', { key }, part.slice(1, -1))
+        }
+        const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/)
+        if (link) {
+          return h('a', { key, href: link[2], target: '_blank', rel: 'noreferrer' }, link[1])
+        }
+        return part
+      })
+    }
+
+    function renderMarkdown(markdown) {
+      const lines = String(markdown || '').replace(/\r\n?/g, '\n').split('\n')
+      const output = []
+      let index = 0
+      const tableRow = (line) => {
+        const text = line.trim().replace(/^\|/, '').replace(/\|$/, '')
+        const cells = []
+        let cell = ''
+        let escaped = false
+        for (const character of text) {
+          if (escaped) { cell += character; escaped = false; continue }
+          if (character === '\\') { escaped = true; continue }
+          if (character === '|') { cells.push(cell.trim()); cell = ''; continue }
+          cell += character
+        }
+        cells.push(cell.trim())
+        return cells
+      }
+      while (index < lines.length) {
+        const line = lines[index]
+        if (!line.trim()) { index += 1; continue }
+        const heading = line.match(/^(#{1,6})\s+(.*)$/)
+        if (heading) {
+          output.push(h(`h${heading[1].length}`, { key: `h-${index}` }, ...inlineMarkdown(heading[2], `h-${index}`)))
+          index += 1
+          continue
+        }
+        if (line.startsWith('```')) {
+          const code = []
+          index += 1
+          while (index < lines.length && !lines[index].startsWith('```')) { code.push(lines[index]); index += 1 }
+          index += 1
+          output.push(h('pre', { key: `code-${index}` }, code.join('\n')))
+          continue
+        }
+        if (line.trim().startsWith('|') && index + 1 < lines.length &&
+            /^\|?\s*:?-{3,}/.test(lines[index + 1].trim())) {
+          const header = tableRow(line)
+          index += 2
+          const rows = []
+          while (index < lines.length && lines[index].trim().startsWith('|')) {
+            rows.push(tableRow(lines[index])); index += 1
+          }
+          output.push(h('div', { className: 'xb-report-table-wrap', key: `table-${index}` },
+            h('table', { className: 'xb-table' },
+              h('thead', null, h('tr', null, ...header.map((cell, cellIndex) =>
+                h('th', { key: cellIndex }, ...inlineMarkdown(cell, `th-${index}-${cellIndex}`))))),
+              h('tbody', null, ...rows.map((row, rowIndex) =>
+                h('tr', { key: rowIndex }, ...header.map((_, cellIndex) =>
+                  h('td', { key: cellIndex }, ...inlineMarkdown(row[cellIndex] ?? '', `td-${index}-${rowIndex}-${cellIndex}`)))))))),
+          )
+          continue
+        }
+        const bullet = line.match(/^\s*[-*]\s+(.*)$/)
+        if (bullet) {
+          const items = []
+          while (index < lines.length && /^\s*[-*]\s+/.test(lines[index])) {
+            items.push(lines[index].replace(/^\s*[-*]\s+/, '')); index += 1
+          }
+          output.push(h('ul', { key: `ul-${index}` }, ...items.map((item, itemIndex) =>
+            h('li', { key: itemIndex }, ...inlineMarkdown(item, `li-${index}-${itemIndex}`)))))
+          continue
+        }
+        const numbered = line.match(/^\s*\d+\.\s+(.*)$/)
+        if (numbered) {
+          const items = []
+          while (index < lines.length && /^\s*\d+\.\s+/.test(lines[index])) {
+            items.push(lines[index].replace(/^\s*\d+\.\s+/, '')); index += 1
+          }
+          output.push(h('ol', { key: `ol-${index}` }, ...items.map((item, itemIndex) =>
+            h('li', { key: itemIndex }, ...inlineMarkdown(item, `oli-${index}-${itemIndex}`)))))
+          continue
+        }
+        if (/^\s*---+\s*$/.test(line)) {
+          output.push(h('hr', { key: `hr-${index}` })); index += 1; continue
+        }
+        const paragraph = [line.trim()]
+        index += 1
+        while (index < lines.length && lines[index].trim() &&
+               !/^(#{1,6})\s+|^\s*[-*]\s+|^\s*\d+\.\s+|^\|/.test(lines[index]) &&
+               !lines[index].startsWith('```')) {
+          paragraph.push(lines[index].trim()); index += 1
+        }
+        output.push(h('p', { key: `p-${index}` }, ...inlineMarkdown(paragraph.join(' '), `p-${index}`)))
+      }
+      return output
+    }
+
+    function MarkdownReport({ markdown, t, onDownload }) {
+      return h('div', { className: 'xb-report-content' },
+        h('div', { className: 'xb-report-toolbar' },
+          h('button', { type: 'button', className: 'xb-print-button', onClick: onDownload }, t('downloadReport'))),
+        ...renderMarkdown(markdown),
+      )
+    }
+
     function Page(props) {
       const { locale } = props || {}
       const language = activeLanguage(locale)
@@ -3722,7 +4244,7 @@ window.__ModuleLoader__.load({
         if (!window.addEventListener) return
         let opened = []
         const expand = () => {
-          opened = [...document.querySelectorAll('.xb-print-area .xb-research-details:not([open])')]
+          opened = [...document.querySelectorAll('.xb-print-area .xb-research-details:not([open]), .xb-print-area .xb-report:not([open])')]
           opened.forEach(detail => { detail.open = true })
         }
         const restore = () => { opened.forEach(detail => { detail.open = false }); opened = [] }
@@ -4211,34 +4733,14 @@ window.__ModuleLoader__.load({
                     ),
                   ),
                   h('p', { className: 'xb-control-hint' }, t('peerScopeHint')),
-                  h(
-                    'div',
-                    { className: 'xb-charts' },
-                    h(PriceChart, { summary, t }),
-                    h(MetricForecastChart, {
-                      summary,
-                      t,
-                      scenario,
-                      showAllScenarios,
-                      showForecast,
-                    }),
-                    h(PeerScatter, { summary, t, marketFilter: peerMarket }),
-                    h(PeerTrajectoryChart, {
-                      summary,
-                      t,
-                      marketFilter: peerMarket,
-                    }),
-                    financial
-                      ? h(BvpsDpsChart, {
-                          summary,
-                          t,
-                          scenario,
-                          showAllScenarios,
-                          showForecast,
-                        })
-                      : null,
-                    h(TsrWaterfall, { summary, t }),
-                  ),
+                  h(ChartSection, {
+                    summary,
+                    t,
+                    scenario,
+                    showAllScenarios,
+                    showForecast,
+                    marketFilter: peerMarket,
+                  }),
                 ),
                 h(PeerComparison, { summary, t, marketFilter: peerMarket }),
                 h(EtfPanel, { summary }),
@@ -4276,7 +4778,21 @@ window.__ModuleLoader__.load({
                   { className: 'xb-report' },
                   h('summary', null, t('report')),
                   h('p', { className: 'xb-report-hint' }, t('reportHint')),
-                  h('pre', { className: 'xb-report-body' }, result.report || ''),
+                  h(MarkdownReport, {
+                    markdown: result.report,
+                    t,
+                    onDownload: () => {
+                      if (!result.report) return
+                      const stamp = (result.generatedAt || new Date().toISOString()).slice(0, 10)
+                      const blob = new Blob([result.report], { type: 'text/markdown;charset=utf-8' })
+                      const url = URL.createObjectURL(blob)
+                      const anchor = document.createElement('a')
+                      anchor.href = url
+                      anchor.download = `${result.summary?.symbol || 'xborder'}-${stamp}.md`
+                      anchor.click()
+                      URL.revokeObjectURL(url)
+                    },
+                  }),
                 ),
                 h('p', { className: 'xb-disclaimer' }, t('disclaimer')),
               )
@@ -4494,6 +5010,17 @@ window.__ModuleLoader__.load({
 .xb-report-body { margin: 10px 0 0; max-height: 520px; overflow: auto; padding: 12px; border-radius: 8px;
   background: var(--dsw-alias-bg-layer-2, rgba(128,128,128,.06)); font: 11px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap; word-break: break-word; }
+.xb-report-content { margin-top: 10px; font-size: 12px; line-height: 1.65; }
+.xb-report-content h1 { font-size: 18px; margin: 10px 0 8px; }
+.xb-report-content h2 { font-size: 16px; margin: 14px 0 6px; }
+.xb-report-content h3 { font-size: 13px; margin: 12px 0 5px; }
+.xb-report-content h4, .xb-report-content h5, .xb-report-content h6 { font-size: 12px; margin: 10px 0 4px; }
+.xb-report-content p, .xb-report-content ul, .xb-report-content ol { margin: 5px 0; }
+.xb-report-content li { margin: 2px 0 2px 18px; }
+.xb-report-content code { font-size: 11px; }
+.xb-report-content .xb-report-table-wrap { overflow-x: auto; margin: 8px 0; }
+.xb-report-toolbar { display: flex; justify-content: flex-end; margin: 4px 0; }
+.xb-report-toolbar button { font-size: 11px; padding: 4px 10px; }
 .xb-disclaimer { margin: 0; font-size: 10px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-implied { margin: -4px 0 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-chart-section { display: flex; flex-direction: column; gap: 12px; }
@@ -4520,6 +5047,25 @@ window.__ModuleLoader__.load({
 .xb-chart-question { margin: 0; font-size: 11px; line-height: 1.45; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-chart-body { min-width: 0; }
 .xb-chart-note { margin: 0; font-size: 10px; line-height: 1.5; color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-chart-controls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 8px; }
+.xb-chart-controls .xb-control-label { font-size: 10px; color: var(--dsw-alias-label-secondary, #6b7280); }
+.xb-chart-controls button.xb-control { border: 1px solid var(--border-color, #dce1e8); border-radius: 999px;
+  padding: 3px 9px; font-size: 10px; background: transparent; color: inherit; cursor: pointer; }
+.xb-chart-controls button.xb-control[aria-pressed="true"] { border-color: var(--dsw-alias-brand-primary, #435caa);
+  background: var(--dsw-alias-brand-primary-soft, rgba(67,92,170,.1)); font-weight: 650; }
+.xb-chart-aux { margin: 0; }
+.xb-composition { display: grid; gap: 7px; margin-top: 4px; }
+.xb-composition-row { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(80px, 2fr) minmax(80px, .8fr);
+  gap: 10px; align-items: center; font-size: 11px; }
+.xb-composition-label { overflow-wrap: anywhere; }
+.xb-composition-track { position: relative; display: block; height: 10px; border-radius: 999px; background: color-mix(in srgb, currentColor 8%, transparent); overflow: hidden; }
+.xb-composition-track::before { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: currentColor; opacity: .28; }
+.xb-composition-bar { position: absolute; left: 50%; top: 0; height: 100%; background: #4d6bfe; }
+.xb-composition-bar.xb-negative { left: auto; right: 50%; background: #d9534f; }
+.xb-value-list { display: grid; gap: 6px; font-size: 12px; }
+.xb-value-list p { margin: 0; }
+.xb-composition-value { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.xb-composition-row.xb-total { border-top: 1px solid var(--border-color, #e3e7ed); padding-top: 6px; font-weight: 650; }
 .xb-svg { display: block; width: 100%; height: auto; overflow: visible; color: var(--dsw-alias-label-primary, #1f2329); }
 .xb-axis-text { font-size: 9px; fill: currentColor; fill-opacity: .55; }
 .xb-axis-label { font-size: 10px; fill: currentColor; fill-opacity: .65; font-weight: 600; }
@@ -4588,8 +5134,15 @@ window.__ModuleLoader__.load({
   .xb-print-area .xb-controls,
   .xb-print-area .xb-chips,
   .xb-print-area .xb-chip,
-  .xb-print-area button,
-  .xb-print-area .xb-report { display: none !important; }
+  .xb-print-area button { display: none !important; }
+  .xb-print-area .xb-report { display: block !important; border: 0; padding: 0; break-inside: auto; }
+  .xb-print-area .xb-report > summary,
+  .xb-print-area .xb-report-hint,
+  .xb-print-area .xb-report-toolbar { display: none !important; }
+  .xb-print-area .xb-report-content { max-height: none; overflow: visible; }
+  .xb-print-area .xb-report-table-wrap { overflow: visible; }
+  .xb-print-area .xb-report .xb-table th,
+  .xb-print-area .xb-report .xb-table td { white-space: normal; }
   .xb-print-area .xb-chart-section,
   .xb-print-area .xb-beam,
   .xb-print-area .xb-section { break-inside: avoid; }
@@ -4669,6 +5222,12 @@ window.__ModuleLoader__.load({
         ChartFrame,
         PriceChart,
         MetricForecastChart,
+        ValueChart,
+        OperatingChart,
+        CompositionChart,
+        ChartSection,
+        MarkdownReport,
+        renderMarkdown,
         BvpsDpsChart,
         TsrWaterfall,
         PeerScatter,

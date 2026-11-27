@@ -702,3 +702,190 @@ test('nuclear manual cost does not reuse source and standalone cashflow is submi
   assert.ok(unit.manual_override_fields.includes('remaining_capex_cny'))
   assert.equal(unit.project_cashflows.basis, 'equity')
 })
+
+test('contract-driven charts render value, operating and composition data', () => {
+  const t = key => key
+  const view = harness()
+  const value = view.render('ValueChart', { summary, t, activeScenario: 'base' })
+  assert.equal(value.props.title, 'chartValueTitle')
+  assert.ok(String(value.props.note).includes('chartValueKindEquity'))
+  assert.ok(text(value).includes('5.00%'))
+  assert.ok(/9\.41/.test(text(value)))
+  const operating = view.render('OperatingChart', {
+    summary, t, scenario: 'base', showAllScenarios: false, showForecast: true,
+  })
+  assert.equal(operating.props.title, 'chartOperatingTitle')
+  assert.ok(text(operating).includes('归母净利润'))
+  const composition = JSON.parse(JSON.stringify(summary))
+  composition.charts.composition = {
+    available: true, scenario: 'base', rate: 0.07, currency: 'CNY',
+    parts: [{ key: 'A', label: 'A', value: 120 }, { key: 'B', label: 'B', value: 30 }],
+    total: 150, reported_total: 150, difference: 0, reconciled: true, note: null,
+  }
+  const parts = view.render('CompositionChart', { summary: composition, t })
+  assert.equal(parts.props.title, 'chartCompositionTitle')
+  assert.ok(text(parts).includes('chartCompositionTotal'))
+  assert.ok(text(parts).includes('150.00'))
+})
+
+test('value chart never labels distribution PV as a buy or sell price', () => {
+  const t = key => key
+  const dividend = JSON.parse(JSON.stringify(summary))
+  dividend.charts.semantics = { value_kind: 'dividend_pv', label: '每股分配现值', comparable: true }
+  const tree = harness().render('ValueChart', { summary: dividend, t, activeScenario: 'base' })
+  const note = String(tree.props.note)
+  assert.ok(note.includes('chartValueKindDividend'))
+  assert.ok(!note.includes('buyPriceLabel'))
+  assert.ok(!note.includes('sellPriceLabel'))
+})
+
+test('Markdown report rendering supports headings and tables without raw HTML', () => {
+  const t = key => key
+  const markdown = '## 标题\n\n| 指标 | 数值 |\n| --- | --- |\n| A | 1 |\n\n<script>alert(1)</script>'
+  const tree = harness().render('MarkdownReport', { markdown, t, onDownload() {} })
+  assert.ok(text(tree).includes('标题'))
+  assert.ok(text(tree).includes('指标'))
+  assert.ok(text(tree).includes('A'))
+  assert.ok(text(tree).includes('<script>alert(1)</script>'))
+  assert.ok(!find(tree, node => node.type === 'script'))
+})
+test('value chart keeps computed rate controls when the default rate is empty', () => {
+  const t = key => key
+  const charts = JSON.parse(JSON.stringify(summary.charts))
+  const valuation = charts.valuation
+  for (const scenario of Object.values(valuation.scenarios)) {
+    scenario.values[String(valuation.default_rate)].quote = null
+  }
+  valuation.default_available = false
+  const tree = harness().render('ValueChart', { summary: { charts }, t, activeScenario: 'base' })
+  assert.ok(nodes(tree).filter(node => node.type === 'button').length >= 2)
+  assert.ok(text(tree).includes('chartValueDefaultMissing'))
+})
+
+test('value chart matches numeric rate keys including zero', () => {
+  const t = key => key
+  const charts = JSON.parse(JSON.stringify(summary.charts))
+  const valuation = charts.valuation
+  valuation.rates = [0, 0.05]
+  valuation.default_rate = 0
+  valuation.default_available = true
+  for (const [index, scenario] of Object.values(valuation.scenarios).entries()) {
+    scenario.values['0.0'] = { quote: 5 + index, status: 'ok' }
+  }
+  const tree = harness().render('ValueChart', { summary: { charts }, t, activeScenario: 'base' })
+  assert.ok(text(tree).includes('0.00%'))
+  assert.ok(text(tree).includes('6.00'))
+})
+
+test('mixed value bases are listed instead of plotted on one axis', () => {
+  const t = key => key
+  const charts = JSON.parse(JSON.stringify(summary.charts))
+  charts.semantics.comparable = false
+  charts.valuation.scenarios.low.value_kind = 'dividend_pv'
+  charts.valuation.scenarios.low.value_label = '每股分配现值'
+  const tree = harness().render('ValueChart', { summary: { charts }, t, activeScenario: 'base' })
+  assert.ok(text(tree).includes('每股分配现值'))
+  assert.equal(find(tree, node => node.type === 'svg'), undefined)
+})
+
+test('operating chart sorts periods and derives the y axis only from visible series', () => {
+  const t = key => key
+  const charts = { operating: { available: true, metrics: [{
+    key: 'x', label: 'x', unit: 'CNY bn', scale: 1, percent: false,
+    history: [],
+    forecast: {
+      base: [{ period: '2028', value: 3 }, { period: '2026', value: 1 }, { period: '2027', value: 2 }],
+      low: [{ period: '2026', value: 1000 }],
+      high: [],
+    },
+  }] } }
+  const tree = harness().render('OperatingChart', {
+    summary: { charts }, t, scenario: 'base', showAllScenarios: false, showForecast: true,
+  })
+  const path = find(tree, node => node.type === 'path')
+  const xs = Array.from(path.props.d.matchAll(/[ML]([\d.]+) ([\d.]+)/g), match => Number(match[1]))
+  assert.ok(xs[0] < xs[1] && xs[1] < xs[2])
+  assert.ok(!text(tree).includes('1,000'))
+})
+
+
+
+test('composition without a same-rate reference renders the Python note', () => {
+  const t = key => key
+  const charts = JSON.parse(JSON.stringify(summary.charts))
+  charts.composition = {
+    available: true, scenario: 'base', rate: 0.07, currency: 'CNY',
+    parts: [{ key: 'A', label: 'A', value: 2 }], total: 2,
+    reported_total: null, card_total: 2, difference: null, reconciled: null,
+    note: '缺少同情景、同利率的主估值参照',
+  }
+  const tree = harness().render('CompositionChart', { summary: { charts }, t })
+  assert.ok(String(tree.props.note).includes('缺少同情景'))
+  assert.ok(find(tree, node => node.props.className === 'xb-composition'))
+})
+
+test('markdown renderer keeps escaped table pipes inside one cell', () => {
+  const t = key => key
+  const markdown = '| A | B |\n| --- | --- |\n| x\\|y | LAST_CELL |'
+  const tree = harness().render('MarkdownReport', { markdown, t, onDownload() {} })
+  const cells = nodes(tree).filter(node => node.type === 'td').map(text)
+  assert.deepEqual(cells, ['x|y', 'LAST_CELL'])
+})
+
+test('undo aborts an in-flight recalculation before restoring the previous draft', async () => {
+  let signal, finish
+  const app = harness((url, options) => {
+    signal = options.signal
+    return new Promise(resolve => { finish = resolve })
+  })
+  const editor = structuredClone(workspace)
+  const results = []
+  const props = { workspace: editor, summary, dirty: true, onResult: result => results.push(result), onDirty() {} }
+  let tree = app.render('ValuationWorkbench', props)
+  const input = find(tree, node => node.props['aria-label'] === '基准 净利率')
+  input.props.onChange({ target: { value: '19' } })
+  tree = app.render('ValuationWorkbench', props)
+  find(tree, node => node.type === 'button' && text(node) === '计算并更新全部图表').props.onClick()
+  tree = app.render('ValuationWorkbench', props)
+  const undo = find(tree, node => node.type === 'button' && text(node) === '撤销待算修改')
+  assert.ok(!undo.props.disabled)
+  undo.props.onClick()
+  finish({ ok: true, json: async () => ({ ok: true, summary }) })
+  await tick()
+  assert.equal(signal.aborted, true)
+  assert.equal(results.length, 0)
+})
+test('operating chart follows the Python selected metric after a result change', () => {
+  const t = key => key
+  const history = [{ period: '2026', value: 0 }]
+  const metric = (key, hist, forecast = {}) => ({ key, label: key, unit: 'CNY', scale: 1, percent: false, history: hist, forecast })
+  const view = harness()
+  view.render('OperatingChart', {
+    t, summary: { charts: { operating: { available: true, selected: 'revenue',
+      metrics: [metric('revenue', history)] } } },
+    scenario: 'base', showAllScenarios: false, showForecast: true,
+  })
+  const tree = view.render('OperatingChart', {
+    t, summary: { charts: { operating: { available: true, selected: 'roe',
+      metrics: [metric('net_income', history), metric('roe', [], { base: history })] } } },
+    scenario: 'base', showAllScenarios: false, showForecast: true,
+  })
+  assert.ok(String(find(tree, node => node.type === 'svg').props['aria-label']).includes('roe'))
+  const pressed = nodes(tree).filter(node => node.type === 'button' && node.props['aria-pressed'])
+  assert.deepEqual(pressed.map(text), ['roe'])
+})
+
+test('operating chart centers a zero-only series and shows one period label', () => {
+  const t = key => key
+  const metric = {
+    key: 'x', label: 'x', unit: 'CNY', scale: 1, percent: false,
+    history: [{ period: '2026', value: 0 }], forecast: {},
+  }
+  const tree = harness().render('OperatingChart', {
+    t, summary: { charts: { operating: { available: true, selected: 'x', metrics: [metric] } } },
+    scenario: 'base', showAllScenarios: false, showForecast: true,
+  })
+  const dot = find(tree, node => node.type === 'circle')
+  assert.ok(Math.abs(Number(dot.props.cy) - 143) < 2)
+  assert.equal(nodes(tree).filter(node => node.type === 'text' && text(node) === '2026').length, 1)
+})
