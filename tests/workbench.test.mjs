@@ -889,3 +889,9 @@ test('operating chart centers a zero-only series and shows one period label', ()
   assert.ok(Math.abs(Number(dot.props.cy) - 143) < 2)
   assert.equal(nodes(tree).filter(node => node.type === 'text' && text(node) === '2026').length, 1)
 })
+test('markdown renderer turns table line breaks into br elements', () => {
+  const t = key => key
+  const markdown = '| A | B |\n| --- | --- |\n| line1<br>line2 | x |'
+  const tree = harness().render('MarkdownReport', { markdown, t, onDownload() {} })
+  assert.equal(nodes(tree).filter(node => node.type === 'br').length, 1)
+})

@@ -362,7 +362,7 @@ def _distribution_plan(facts, quote, scenario, years, history):
                   f"除情景产量{output_mt:.2f}百万吨得每吨对每股股息贡献。FY产量与最新累计年化构成产量情景。"
                   "毛利拆分、派息率稳定及一比一储量折算均为研究假设。",
         noncoal_cash=f"{source} 报告产品表：其他业务包含贸易等，以集团股息乘其余毛利份额估算；未来每满12个月支付。",
-        coal_tail="七年之后按末期采量和单位股息开采，资源耗尽后停产。",
+        coal_tail=f"{years}年之后按末期采量和单位股息开采，资源耗尽后停产。",
         noncoal_tail=f"{quarterly} 维持末年分配、零增长是持续经营假设。若选择退出，归母权益/股本×其他业务毛利份额仅作可改的处置回款参考。")
     plan = dict(reserves_as_of=quote.isoformat(), reserves_tonnes=remaining,
                 base_production_tonnes=production_rate * 1e6, basis="dps_per_share",
@@ -445,7 +445,7 @@ def disclosed_coal_plan(facts, quote, scenario, years, history=None):
         "base_production": f"{document} p.10：前三季商品煤{ytd['production_mt']}百万吨×12/9。",
         "coal_cash": f"{basis}{method}：{calibration}。自产现金除商品煤产量，销售与生产的库存变动按期间平均处理。",
         "noncoal_cash": f"{basis}{method}。未来现金按报价日起每满12个月支付；期间现金不重复计入。",
-        "coal_tail": "经营延续假设：七年后按末期产量及单位现金开采至耗尽，末年按余量折算。",
+        "coal_tail": f"经营延续假设：{years}年后按末期产量及单位现金开采至耗尽，末年按余量折算。",
         "noncoal_tail": (f"{document} p.20：归母账面权益{facts['owner_equity_mm']}百万元，"
                          f"乘其他业务税前利润估算占比{1-base[3]:.2%}。默认维持末年现金、零增长；仅在选择一次退出时按此账面代理估算处置回款。"
                          "交易及运输对自有矿的依赖、实际出售折价与关闭费用可在研究情景中调整。"),

@@ -98,7 +98,7 @@ def test_manual_values_survive_sensitivity_and_exports():
     assert payload["workbench"]["prices"]["base"]["0.08"] == base.hurdle_prices_quote[.08]
     report = render_report(output)
     assert output.workbench["result_id"] in report
-    assert str(base.hurdle_prices_quote[.08]) in report
+    assert f"| base | 8% | ¥{base.hurdle_prices_quote[.08]:,.2f} |" in report
     assert "敏感性矩阵" not in report
 
 

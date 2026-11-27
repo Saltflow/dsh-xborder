@@ -166,13 +166,19 @@ def sign_word(value: float | None) -> str:
     return "接近"
 
 
-def md_table(headers: list[str], rows: list[list[str]], align: str | None = None) -> str:
-    """Render a compact Markdown table."""
+def _md_cell(value) -> str:
+    text = "—" if value is None else str(value)
+    return (text.replace("\\", "\\\\").replace("|", "\\|")
+            .replace("\r", " ").replace("\n", "<br>").strip())
 
-    lines = ["| " + " | ".join(headers) + " |"]
+
+def md_table(headers: list[str], rows: list[list[str]], align: str | None = None) -> str:
+    """Render a compact Markdown table with escaped cells."""
+
+    lines = ["| " + " | ".join(_md_cell(header) for header in headers) + " |"]
     if align is None:
         align = "---"
     lines.append("| " + " | ".join([align] * len(headers)) + " |")
     for row in rows:
-        lines.append("| " + " | ".join(row) + " |")
+        lines.append("| " + " | ".join(_md_cell(cell) for cell in row) + " |")
     return "\n".join(lines)

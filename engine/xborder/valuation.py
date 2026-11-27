@@ -129,7 +129,7 @@ def derive_assumptions(
             ),
             "net_margin": f"路径目标净利率 {margin:.1%}（历史不可比时采用当期口径）。",
             "fcf_conversion": (
-                f"7年去极值(CFO-Capex)/净利润 {conversion * 100:.0f}%，"
+                f"{len(history.years)}年去极值(CFO-Capex)/净利润 {conversion * 100:.0f}%，"
                 "用于检验分红可持续性"
             ),
             "payout": f"最近3年派息率中位数 {payout * 100:.0f}%（反映当前资本分配政策）",
@@ -182,7 +182,7 @@ def derive_assumptions(
         "payout": payout + 0.10,
     }
     rationale = {
-        "roe": f"最近3年ROE均值 {roe * 100:.1f}%，作为正常化ROE（比7年中位数更贴近当前监管/利率环境）",
+        "roe": f"最近3年ROE均值 {roe * 100:.1f}%，作为正常化ROE（比{len(history.years)}年中位数更贴近当前监管/利率环境）",
         "payout": f"最近3年派息率中位数 {payout * 100:.0f}%，保留公司当前资本分配政策",
     }
     if not recent_roe:

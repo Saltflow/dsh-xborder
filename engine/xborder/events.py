@@ -202,7 +202,7 @@ class EventSet:
         if self.has_unreviewed_acquisition:
             flags.append("并购事件尚未复核，不能用于 organic 调整")
         if self.has_restatement:
-            flags.append("历史比较期存在追溯调整，7年 CAGR 的可比性下降")
+            flags.append("历史比较期存在追溯调整，历史 CAGR 的可比性下降")
         if self.has_share_issue:
             flags.append("存在股份发行/稀释，EPS 与每股价值需单独调整")
         return flags

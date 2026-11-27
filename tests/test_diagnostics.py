@@ -68,7 +68,7 @@ def test_trend_break_does_not_extrapolate_cagr():
     assert diagnostics["base_growth"] == (diagnostics["recent_growth"] + diagnostics["trimmed_growth"]) / 2
     assert diagnostics["low_growth"] < 0
     assert diagnostics["high_growth"] > 0
-    assert "最差历史单年不重复七年" in diagnostics["rationale"]
+    assert "最差历史单年不重复历史窗口" in diagnostics["rationale"]
 
 
 def test_eps_bridge_decomposes_margin_driven_growth():

@@ -252,6 +252,8 @@ def cmd_report(args: argparse.Namespace) -> int:
     )
     payload = _bundle_json(bundle)
     markdown = render_report(bundle)
+    json_text = (json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+                 if args.json else None)
     out_path = (
         Path(args.out)
         if args.out
@@ -263,10 +265,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     if args.json:
         json_path = Path(args.json)
         json_path.parent.mkdir(parents=True, exist_ok=True)
-        json_path.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2),
-            encoding="utf-8",
-        )
+        json_path.write_text(json_text, encoding="utf-8")
         print(f"json:   {json_path}")
     base = bundle.valuations.get("base")
     current = bundle.target.current_price
@@ -340,10 +339,10 @@ def cmd_data(args: argparse.Namespace) -> int:
     if args.json_out:
         path = Path(args.json_out)
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         print(f"json: {path}")
     else:
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
 
 

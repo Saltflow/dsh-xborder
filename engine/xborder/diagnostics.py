@@ -223,7 +223,7 @@ def growth_diagnostics(
         if reported_cagr > TREND_BREAK_CAGR.value and recent_growth < 0:
             trend_break = True
             reasons.append(
-                f"7年收入CAGR {_pct(reported_cagr)}，但最近一期同比 {_pct(recent_growth)}"
+                f"{len(history.years)}年收入CAGR {_pct(reported_cagr)}，但最近一期同比 {_pct(recent_growth)}"
             )
     if latest_annual_growth is not None and latest_annual_eps_growth is not None:
         if latest_annual_growth < 0 and latest_annual_eps_growth > TREND_BREAK_EPS_GROWTH.value:
@@ -261,7 +261,7 @@ def growth_diagnostics(
         low_growth = min(recent, long_run, base_growth)
         high_growth = max(recent, long_run, base_growth,
                           reported_cagr if reported_cagr is not None else recent)
-        rationale = "近期与长期各50%作为过渡后的基准，低/高包含长期锚；最差历史单年不重复七年。"
+        rationale = "近期与长期各50%作为过渡后的基准，低/高包含长期锚；最差历史单年不重复历史窗口。"
     else:
         # Flat is an explicit no-expansion comparison, not a numeric cap.
         # A known definition break invalidates historical normalization.
@@ -287,7 +287,7 @@ def growth_diagnostics(
             "本报告不声称已完成 organic 剔除。"
         )
     if events and events.has_restatement:
-        rationale += " 历史比较期有追溯调整，7年CAGR仅作参考。"
+        rationale += " 历史比较期有追溯调整，历史CAGR仅作参考。"
 
     confidence = "high"
     if len(history.years) < 7:

@@ -132,7 +132,7 @@ def schedule_inputs(facts, quote, scenario, plan, payout, anchor, fraction):
                            for row in plan["annual_plan"]]
     plan["coal_tail"] = None  # Derived from the last price and the completed schedule on every calculation.
     plan["sources"].update(coal_cash=config["policy"],
-        coal_tail="第七年后维持末期售价。新矿按达产商品煤量×服务年限从集团存量中划拨预算；各矿按实采独立耗尽，闲置留存储量。")
+        coal_tail=f"{len(plan['annual_plan'])}年后维持末期售价。新矿按达产商品煤量×服务年限从集团存量中划拨预算；各矿按实采独立耗尽，闲置留存储量。")
     plan["sources"]["coal_cash"] += (f" 三景共用{anchor['method']}盈利 {anchor['eps']:.4f} 元/股，"
         f"{anchor['period_start']} 至 {anchor['period_end']}，可用日 {anchor['published']}；"
         f"{anchor['basis']}，{anchor['source']}。{anchor.get('reason','')}"

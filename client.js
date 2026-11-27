@@ -4123,7 +4123,7 @@ window.__ModuleLoader__.load({
     }
 
     function inlineMarkdown(text, keyPrefix) {
-      const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\))/g
+      const pattern = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\([^)]+\)|<br\s*\/?>)/g
       const parts = String(text || '').split(pattern).filter((part) => part !== '')
       return parts.map((part, index) => {
         const key = `${keyPrefix}-${index}`
@@ -4132,6 +4132,9 @@ window.__ModuleLoader__.load({
         }
         if (part.startsWith('`') && part.endsWith('`')) {
           return h('code', { key }, part.slice(1, -1))
+        }
+        if (/^<br\s*\/?>$/.test(part)) {
+          return h('br', { key })
         }
         const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/)
         if (link) {

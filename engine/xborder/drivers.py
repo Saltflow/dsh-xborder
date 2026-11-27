@@ -533,22 +533,40 @@ def _scenario_dict(
         asset_low = _quantile(asset_changes, 0.20)
         asset_base = median(asset_changes)
         asset_high = _quantile(asset_changes, 0.80)
+
+        def calibration(points, statistic):
+            if not points:
+                return "缺数据，回退 0"
+            width = len(points)
+            return f"{width}年中位数" if statistic == "中位数" else f"{width}年{statistic}"
+
+        def growth_calibration(statistic):
+            if not asset_changes:
+                return "缺数据，回退 0"
+            return f"{len(asset_changes)}个年度增速{statistic}"
+
         return {
             "low": DriverScenario("悲观", {
                 "nim": nim_low,
                 "provision_ratio": prov_high,
                 "asset_growth": asset_low,
-            }, {"nim": "7年P20", "provision": "7年P80（更差）", "asset": "7年P20"}),
+            }, {"nim": calibration(nim_points, "P20"),
+                "provision": calibration(provision_points, "P80（更差）"),
+                "asset": growth_calibration("P20")}),
             "base": DriverScenario("基准", {
                 "nim": nim_base,
                 "provision_ratio": prov_base,
                 "asset_growth": asset_base,
-            }, {"nim": "7年中位数", "provision": "7年中位数", "asset": "7年中位数"}),
+            }, {"nim": calibration(nim_points, "中位数"),
+                "provision": calibration(provision_points, "中位数"),
+                "asset": growth_calibration("中位数")}),
             "high": DriverScenario("乐观", {
                 "nim": nim_high,
                 "provision_ratio": prov_low,
                 "asset_growth": asset_high,
-            }, {"nim": "7年P80", "provision": "7年P20（更好）", "asset": "7年P80"}),
+            }, {"nim": calibration(nim_points, "P80"),
+                "provision": calibration(provision_points, "P20（更好）"),
+                "asset": growth_calibration("P80")}),
         }
 
     if profile in ("nuclear", "nuclear_platform"):

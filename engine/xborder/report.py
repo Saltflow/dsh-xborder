@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from math import isfinite
+
 from .business import overview
 from .cashflow import cash_period, terminal_value_at_horizon
 from .fx import in_cny
@@ -62,6 +64,62 @@ def _window(history: CompanyHistory) -> str:
     return f"FY{history.first.year}–FY{history.latest.year}（{len(history.years)} 个财年）"
 
 
+_CN_DIGITS = {0: "零", 1: "一", 2: "二", 3: "三", 4: "四", 5: "五",
+              6: "六", 7: "七", 8: "八", 9: "九", 10: "十"}
+
+
+def _cn_number(value: int) -> str:
+    if value in _CN_DIGITS:
+        return _CN_DIGITS[value]
+    if 10 < value < 20:
+        return "十" + _CN_DIGITS[value % 10]
+    return str(value)
+
+
+def _history_cn(history: CompanyHistory) -> str:
+    return f"{_cn_number(len(history.years))}年"
+
+
+def _appendix_number(value) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, bool):
+        return "是" if value else "否"
+    if isinstance(value, (int, float)):
+        if not isfinite(float(value)):
+            return "—"
+        text = f"{value:,.6f}".rstrip("0").rstrip(".")
+        return text or "0"
+    if isinstance(value, (list, tuple)):
+        return "、".join(_appendix_number(item) for item in value)
+    return str(value)
+
+
+def _appendix_amount(value) -> str:
+    if value is None:
+        return "—"
+    if isinstance(value, (int, float)):
+        if not isfinite(float(value)):
+            return "—"
+        return f"{value:,.0f}" if abs(value) >= 1000 else f"{value:,.2f}"
+    return str(value)
+
+
+def _appendix_text(value) -> str:
+    if isinstance(value, dict):
+        return "；".join(f"{key}：{_appendix_text(item)}" for key, item in value.items())
+    if isinstance(value, (list, tuple)):
+        return "；".join(_appendix_text(item) for item in value)
+    return _appendix_number(value)
+
+
+def _appendix_terminal(value, currency: str) -> str:
+    if isinstance(value, dict):
+        return "；".join(f"{_rate(rate)}：{_price(amount, currency)}"
+                        for rate, amount in value.items())
+    return _price(value, currency) if isinstance(value, (int, float)) else _appendix_number(value)
+
+
 def _relative_to_buy(current: float, buy: float) -> str:
     if current is None or current <= 0 or buy is None or buy <= 0:
         return "—"
@@ -112,7 +170,11 @@ def _model_text(bundle: ReportBundle) -> list[str]:
 
 
 def _rate(value: float) -> str:
-    return f"{100 * value:.10g}%"
+    try:
+        numeric = float(value)
+    except (TypeError, ValueError):
+        return str(value)
+    return f"{100 * numeric:.10g}%"
 
 
 def _starting_metrics(history: CompanyHistory) -> list[list[str]]:
@@ -499,9 +561,10 @@ def _attribution_text(history: CompanyHistory) -> str:
 
 def _growth_quality_table(bundle: ReportBundle) -> str:
     diagnostics = bundle.diagnostics or {}
+    span = len(bundle.target.years)
     rows = [
         [
-            "7年首尾收入CAGR",
+            f"{span}年首尾收入CAGR",
             _pct(diagnostics.get("reported_cagr")),
             "历史报表口径，可能受并购/追溯调整影响",
         ],
@@ -532,9 +595,9 @@ def _growth_quality_table(bundle: ReportBundle) -> str:
             "用于识别 EPS 与收入背离",
         ],
         [
-            "7年去极值增长",
+            f"{span}年去极值增长",
             _pct(diagnostics.get("trimmed_growth")),
-            "6个年度增速去掉2高2低后的均值；仅作参考",
+            "去掉两端极值后的均值；样本不足时按可用值；仅作参考",
         ],
         [
             "基准收入增长",
@@ -665,7 +728,8 @@ def _growth_quality_text(bundle: ReportBundle) -> str:
         return (
             "**增长质量警告**："
             f"{reasons}。过渡后的基准收入增长取 **{_pct(diagnostics.get('base_growth'))}**，"
-            "基准取近期与长期去极值各50%，低/高包含长期锚；近期下滑进入路径，不把最差单年重复七年。"
+            "基准取近期与长期去极值各50%，低/高包含长期锚；近期下滑进入路径，不把最差单年重复"
+            f"{len(bundle.target.years)}年。"
         )
     return (
         "**增长质量判断**：未触发趋势断裂；基准增长是近期趋势与长期去极值的混合，"
@@ -710,7 +774,7 @@ def _assumption_table(bundle: ReportBundle) -> str:
             _pct(assumptions.fixed.get("buyback", 0.0)),
             _pct(assumptions.fixed.get("buyback", 0.0)),
             _pct(assumptions.fixed.get("buyback", 0.0)),
-            "由7年股本变化中位数反推；按当前股价扣除回购支出，不提供无成本增厚",
+            f"由{len(bundle.target.years)}年股本变化中位数反推；按当前股价扣除回购支出，不提供无成本增厚",
         ]
     )
     if "buyback_price_fin" in assumptions.fixed:
@@ -1014,7 +1078,7 @@ def _implied_table(bundle: ReportBundle) -> str:
             growth_label = f"隐含{_DRIVER_GROWTH_LABELS.get(profile, '驱动增速')}（同链）"
             growth_base = drivers.get(growth_key)
         else:
-            growth_label = "7年收入年化增速"
+            growth_label = f"{bundle.forecast_years}年收入年化增速"
             growth_base = bundle.assumptions.base["revenue_growth"]
         rows.append(
             [
@@ -1125,7 +1189,7 @@ def _data_source_table(bundle: ReportBundle) -> str:
             [
                 "A/H 同行",
                 "Eastmoney F10",
-                "各公司最近7个财年",
+                "各公司最近可得财年（按披露）",
                 "同一口径的年度损益、资产负债与现金流",
             ]
         )
@@ -1134,7 +1198,7 @@ def _data_source_table(bundle: ReportBundle) -> str:
             [
                 "美国同行",
                 "SEC EDGAR companyfacts",
-                "最近7个10-K年度",
+                "最近年度（数据源默认回看）",
                 "US GAAP 年度数据",
             ]
         )
@@ -1355,15 +1419,55 @@ def _chart_data_section(bundle: ReportBundle) -> str:
         )
     )
     lines.append("")
+    from .charts import build_charts
+    charts = build_charts(bundle)
+    operating = charts.get("operating") or {}
+    lines.append("### 9.3 模型预测路径（图表数据）")
+    lines.append("")
+    if not operating.get("available"):
+        lines.append(f"本模型没有可画出的经营序列：{operating.get('reason') or '缺历史与预测'}")
+        lines.append("")
+    else:
+        chart_rows = []
+        for metric in operating.get("metrics") or []:
+            history = metric.get("history") or []
+            forecast = ((metric.get("forecast") or {}).get("base") or [])
+            def chart_value(value):
+                if value is None:
+                    return "—"
+                if metric.get("percent"):
+                    return _pct(value)
+                scaled = value / (metric.get("scale") or 1)
+                if "/股" in str(metric.get("unit") or ""):
+                    return _price(scaled, bundle.target.company.financial_currency)
+                return f"{scaled:,.2f}"
+            def chart_point(point):
+                return f"{point.get('period')}：{chart_value(point.get('value'))}" if point else "—"
+            chart_rows.append([
+                metric.get("label"),
+                metric.get("unit"),
+                chart_point(history[-1]) if history else "—",
+                chart_point(forecast[0]) if forecast else "—",
+                chart_point(forecast[-1]) if forecast else "—",
+                "同口径" if metric.get("history_comparable") else "不可比（分线显示）",
+            ])
+        lines.append(md_table(
+            ["指标", "单位", "历史最新可用点", "预测首个可用点", "预测末个可用点", "历史/预测口径"],
+            chart_rows,
+        ))
+        lines.append("")
+        lines.append("> 图表与本节使用同一 Python 序列；不可比口径不会连成一条历史-预测曲线。")
+        lines.append("")
     diagnostics = bundle.diagnostics or {}
+    span = len(bundle.target.years)
     if diagnostics:
         lines.append("### 9.4 历史收入诊断（采掘估值独立使用分部现金计划）" if _coal_model(bundle) else "### 9.4 增长质量桥数据")
         lines.append("")
         rows = [
-            ["7年首尾收入CAGR", _pct(diagnostics.get("reported_cagr"))],
+            [f"{span}年首尾收入CAGR", _pct(diagnostics.get("reported_cagr"))],
             ["最近2年收入CAGR", _pct(diagnostics.get("recent_2y_cagr"))],
             [str(diagnostics.get("latest_yoy_label") or "最新报告期同比"), _pct(diagnostics.get("latest_yoy"))],
-            ["7年去极值增长", _pct(diagnostics.get("trimmed_growth"))],
+            [f"{span}年去极值增长", _pct(diagnostics.get("trimmed_growth"))],
             ["基准收入增长", _pct(diagnostics.get("base_growth"))],
             ["悲观收入增长", _pct(diagnostics.get("low_growth"))],
             ["乐观收入增长", _pct(diagnostics.get("high_growth"))],
@@ -1485,10 +1589,10 @@ def _driver_section(bundle: ReportBundle) -> str:
                     [
                         scenario.get("label") or key,
                         "；".join(
-                            f"{name}={value}" for name, value in drivers.items()
+                            f"{name}={_appendix_number(value)}" for name, value in drivers.items()
                         ),
                         "；".join(
-                            f"{name}:{value}" for name, value in calibration.items()
+                            f"{name}:{_appendix_number(value)}" for name, value in calibration.items()
                         ),
                     ]
                 ],
@@ -1580,11 +1684,16 @@ def _driver_section(bundle: ReportBundle) -> str:
             lines.extend([f"{deposit.get('id', '采矿')} · 实物单位 {deposit.get('unit_label', '吨')} · "
                           + (f"许可期估计可产量，截至 {deposit.get('expiry')}" if deposit.get("reserve_basis") == "license_capacity" else "可采储量"),
                 md_table(["年", "期初", "新增", "核减", "开采", "期末", "计划开发款", "单位现金已含开发款", "采矿现金"],
-                         [[str(row.get(k, '—')) for k in fields] for row in deposit["rows"]]),
-                f"剩余储量开采计划 {deposit.get('coal_tail')}。依据 {deposit.get('sources')}。"])
+                         [[str(row.get("year")), *(_appendix_amount(row.get(k)) for k in fields[1:])]
+                          for row in deposit["rows"]]),
+                "剩余储量开采计划 "
+                + ("；".join(f"{key}={_appendix_number(value)}" for key, value in deposit["coal_tail"].items())
+                   if isinstance(deposit.get("coal_tail"), dict)
+                   else _appendix_number(deposit.get("coal_tail")))
+                + f"。依据 {_appendix_text(deposit.get('sources'))}。"])
         tail = {"continue": "末期年度分配持平持续经营", "none": "仅计预测期分配"}.get(
-            coal.get("noncoal_tail_mode"), f"期末一次退出 {coal['noncoal_tail_value']}")
-        lines.extend([f"其他业务收尾按{tail}。依据 {coal.get('sources')}。", ""])
+            coal.get("noncoal_tail_mode"), f"期末一次退出 {_appendix_number(coal.get('noncoal_tail_value'))}")
+        lines.extend([f"其他业务收尾按{tail}。依据 {_appendix_text(coal.get('sources'))}。", ""])
     oil = cash_bridge.get("oil_reserves")
     if oil:
         lines.extend(["**报价日油气储量与资本开支**", "",
@@ -1638,6 +1747,7 @@ def _industry_section(bundle: ReportBundle) -> str:
     panel = bundle.industry or {}
     if not panel:
         return ""
+    span = len(bundle.target.years)
     lines = ["### 2.5 行业经营指标（Tier1 / Tier2）", ""]
     lines.append(
         f"**行业画像**：{panel.get('profile_label') or panel.get('profile') or '—'}。"
@@ -1647,7 +1757,7 @@ def _industry_section(bundle: ReportBundle) -> str:
 
     tier1 = panel.get("tier1") or {}
     if tier1:
-        lines.append("#### Tier1：7 年毛利率代理")
+        lines.append(f"#### Tier1：{span} 年毛利率代理")
         lines.append("")
         if tier1.get("status") in ("not_applicable", "not_comparable"):
             lines.append(f"- {tier1.get('reason') or '不适用'}")
@@ -1666,7 +1776,7 @@ def _industry_section(bundle: ReportBundle) -> str:
             lines.append("")
             lines.append(
                 f"- 最新：{_pct(tier1.get('latest'))}；"
-                f"7年中位数：{_pct(tier1.get('median'))}；"
+                f"{span}年中位数：{_pct(tier1.get('median'))}；"
                 f"去极值均值：{_pct(tier1.get('trimmed_mean'))}；"
                 f"覆盖：{tier1.get('coverage') or '—'}。"
             )
@@ -1675,7 +1785,7 @@ def _industry_section(bundle: ReportBundle) -> str:
                 "COR 或银行净息差。"
             )
         else:
-            lines.append("- 没有可用的 7 年毛利率序列。")
+            lines.append(f"- 没有可用的 {span} 年毛利率序列。")
         lines.append("")
 
     tier2 = panel.get("tier2") or {}
@@ -1697,7 +1807,7 @@ def _industry_section(bundle: ReportBundle) -> str:
             lines.append(md_table(["指标", "数值", "来源"], rows))
             lines.append("")
             lines.append(
-                "- 这是**上市前/交易口径**，不是普通 7 年上市公司历史；"
+                f"- 这是**上市前/交易口径**，不是普通 {len(bundle.target.years)} 年上市公司历史；"
                 "不能与旧东方能源财报直接拼接。"
             )
             lines.append("")
@@ -1810,12 +1920,13 @@ def _render_etf_report(bundle: ReportBundle) -> str:
     horizon = bundle.forecast_years
     company = bundle.target.company
     metrics = bundle.etf_metrics or {}
+    span = len(metrics.get("annual") or []) or len(bundle.target.years)
     valuations = bundle.valuations or {}
     base = valuations.get("base")
     lines = [
         f"# {company.name}（{company.key}）｜ETF 永续 DCF",
         "",
-        "> 估值口径：跟踪指数 7 个完整年度的 PE/PB/ROE 与 EPS 历史决定三情景利润增长；"
+        f"> 估值口径：跟踪指数 {span} 个完整年度的 PE/PB/ROE 与 EPS 历史决定三情景利润增长；"
         f"显式预测 {bundle.forecast_years} 年，之后按各情景终值增长率及所选门槛折现。"
         f"没有退出 PE/PB，也没有 {horizon} 年退出目标价；ETF 不是企业 DCF，也不是基金净值。",
         "",
@@ -1949,7 +2060,7 @@ def _render_etf_report(bundle: ReportBundle) -> str:
             "min(理论增长, 历史 EPS 增长)。表中列出各情景实际终值增长率。PE/PB 仅展示历史位置。",
             "",
             _hurdle_table(bundle), "",
-            "## 3. 7 年年度历史与估值/盈利拆分",
+            f"## 3. {span} 年年度历史与估值/盈利拆分",
             "",
         ]
     )
@@ -2034,19 +2145,19 @@ def _render_etf_report(bundle: ReportBundle) -> str:
             md_table(
                 ["拆解项", "数值"],
                 [
-                    ["7 年价格 CAGR", _pct(decomposition.get("price_cagr"))],
+                    [f"{span} 年价格 CAGR", _pct(decomposition.get("price_cagr"))],
                     [
-                        "7 年全收益 CAGR（ETF adjusted close）",
+                        f"{span} 年全收益 CAGR（ETF adjusted close）",
                         _pct(metrics.get("total_return_cagr")),
                     ],
                     ["其中：PE CAGR（估值扩张/收缩）", _pct(decomposition.get("pe_cagr"))],
                     ["其中：EPS CAGR（利润改善/恶化）", _pct(decomposition.get("eps_cagr"))],
                     [
-                        "7 年累计估值效应（PE）",
+                        f"{span} 年累计估值效应（PE）",
                         _pct(decomposition.get("valuation_effect")),
                     ],
                     [
-                        "7 年累计盈利效应（EPS）",
+                        f"{span} 年累计盈利效应（EPS）",
                         _pct(decomposition.get("earnings_effect")),
                     ],
                 ],
@@ -2074,9 +2185,10 @@ def _etf_sources_section(bundle: ReportBundle, section: str = "4") -> list[str]:
     for note in bundle.data_notes:
         lines.append(f"- {note}")
     lines.append("")
+    span = len((bundle.etf_metrics or {}).get("annual") or []) or len(bundle.target.years)
     lines.append(
-        "ETF 不使用企业行业驱动/generic 企业模型；输出 7 年指数历史与三情景，"
-        "但不输出企业七年盈利预测或终值倍数。"
+        f"ETF 不使用企业行业驱动/generic 企业模型；输出 {span} 年指数历史与三情景，"
+        f"但不输出企业{bundle.forecast_years}年盈利预测或终值倍数。"
     )
     lines.append("")
     return lines
@@ -2205,7 +2317,7 @@ def render_report(bundle: ReportBundle) -> str:
             "> **增长质量警告**："
             + "；".join((bundle.diagnostics or {}).get("trend_break_reasons") or [])
             + f"。过渡后的基准收入增长为 **{_pct((bundle.diagnostics or {}).get('base_growth'))}**，"
-            "没有把历史 7 年 CAGR 直接外推。"
+            f"没有把历史 {len(bundle.target.years)} 年 CAGR 直接外推。"
         )
         lines.append("")
     lines.append("## 0. 股息折现口径" if distribution_only else "## 0. 价格纪律")
@@ -2319,12 +2431,13 @@ def render_report(bundle: ReportBundle) -> str:
     for note in bundle.selection_notes:
         lines.append(f"- {note}")
     lines.append("")
-    lines.append("### 2.1 七年经营表现")
+    lines.append(f"### 2.1 {_history_cn(bundle.target)}经营表现")
     lines.append("")
     lines.append(_peer_table(bundle))
     lines.append("")
     lines.append(
-        "注：年化按各公司实际财年区间计算（7个财年通常对应6个年度间隔）；"
+        f"注：年化按各公司实际财年区间计算（{len(bundle.target.years)}个财年通常对应"
+        f"{max(0, len(bundle.target.years) - 1)}个年度间隔）；"
         "银行 FCF 不适用，以 N/M 表示。"
     )
     lines.append("")
@@ -2339,7 +2452,7 @@ def render_report(bundle: ReportBundle) -> str:
     for note in _comparability_notes(bundle):
         lines.append(f"- {note}")
     lines.append("")
-    lines.append("### 2.4 同行七年经营轨迹与相对位置")
+    lines.append(f"### 2.4 同行{_history_cn(bundle.target)}经营轨迹与相对位置")
     lines.append("")
     lines.append(_peer_trajectory_text(bundle))
     lines.append("")
@@ -2375,7 +2488,7 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append(_yearly_market_table(bundle.target))
     lines.append("")
-    lines.append("### 3.3 七年增长与回报")
+    lines.append(f"### 3.3 {_history_cn(bundle.target)}增长与回报")
     lines.append("")
     lines.append(_growth_table(bundle.target))
     lines.append("")
@@ -2429,7 +2542,7 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append("")
     lines.append(
         "事件表是结构化输入：`null` 表示未披露，不表示 0；基准不包含未公告并购。"
-        "同一控制下并购和追溯调整会降低 7 年 CAGR 的可比性。"
+        f"同一控制下并购和追溯调整会降低 {len(bundle.target.years)} 年 CAGR 的可比性。"
     )
     lines.append("")
 
@@ -2637,7 +2750,7 @@ def render_report(bundle: ReportBundle) -> str:
                     )
                 else:
                     lines.append(
-                        f"当前价隐含的7年收入年化增速约 **{_pct(base.implied_growth)}**，"
+                        f"当前价隐含的{bundle.forecast_years}年收入年化增速约 **{_pct(base.implied_growth)}**，"
                         f"基准假设 {_pct(bundle.assumptions.base['revenue_growth'])}，"
                         f"历史实现 {_pct(summary['revenue_cagr'])}。"
                     )
@@ -2793,13 +2906,17 @@ def render_report(bundle: ReportBundle) -> str:
             f"资料快照：{workspace['recipe']['snapshot']['id']}；结果：{workspace['result_id']}", ""])
         lines.append("经营公式见第 1 节。")
         lines.append("参数为小数原值；逐年列表按预测年份排列；末期条件延续到生命周期尾部。")
+        lines.append("")
         lines.append(md_table(["参数", "悲观", "基准", "乐观"], [
-            [p["label"], *(str(workspace["recipe"]["parameters"][s].get(p["key"]))
+            [p["label"], *(_appendix_number(workspace["recipe"]["parameters"][s].get(p["key"]))
                           for s in ("low", "base", "high"))]
             for p in workspace["model"]["parameters"]]))
+        lines.append("")
         lines.append(md_table(["情景", "折现率", "报价币价值"], [
-            [s, str(rate), str(value)] for s, result in bundle.valuations.items()
+            [s, _rate(rate), _price(value, result.price_currency)]
+            for s, result in bundle.valuations.items()
             for rate, value in result.hurdle_prices_quote.items()]))
+        lines.append("")
         roic = workspace.get("roic_comparison") or {}
         if roic.get("available"):
             lines.extend(["", "### ROIC 经营资本拆解与独立 FCFF 对照", "",
@@ -2809,13 +2926,17 @@ def render_report(bundle: ReportBundle) -> str:
             history = roic.get("historical") or {}
             if history.get("status") == "ok":
                 lines.append(f"- ROIC {_pct(history['roic'])} = 税后经营利润率 {_pct(history['nopat_margin'])} × 投入资本周转 {history['invested_capital_turnover']:.3f}。")
-                lines.append(f"- 历史输入来源：{roic.get('historical_sources')}。")
+                lines.append(f"- 历史输入来源：{_appendix_text(roic.get('historical_sources'))}。")
             for rate, value in (roic.get("valuation") or {}).items():
                 if value.get("status") == "ok":
-                    lines.append(f"- 折现率 {rate}：ROIC 法每股价值（报价币）{value['equity_value_per_share_quote']}；基期数据来源 {value['input_sources']}。")
+                    lines.append(
+                        f"- 折现率 {_rate(rate)}：ROIC 法每股价值（报价币）"
+                        f"{_price(value.get('equity_value_per_share_quote'), bundle.target.company.price_currency)}；"
+                        f"基期数据来源 {_appendix_text(value.get('input_sources'))}。"
+                    )
                     lines.extend("  - " + note for note in value.get("warnings", []))
                 else:
-                    lines.append(f"- 折现率 {rate}：不可用，{value.get('reason', '数据不足')}。")
+                    lines.append(f"- 折现率 {_rate(rate)}：不可用，{value.get('reason', '数据不足')}。")
         tax = workspace.get("investor_tax") or {}
         historical_tax = tax.get("historical") or {}
         if tax.get("available") or historical_tax.get("available"):
@@ -2823,9 +2944,9 @@ def render_report(bundle: ReportBundle) -> str:
                 "国内扣税结果不是最终到账；预测派息是假设，不是公司派息承诺，公司税前估值不变。"])
             if historical_tax.get("available"):
                 policy = historical_tax.get("policy") or {}
-                lines.append(f"- FY{historical_tax['year']} 历史财报每股股息代理 {historical_tax['gross_dividend']} "
-                             f"{bundle.target.company.financial_currency}；按选定日期政策扣国内税后 {historical_tax['after_domestic_withholding']}。"
-                             f"来源：{historical_tax['source']}；政策：{policy.get('source')}；不等于实际到账凭证。")
+                lines.append(f"- FY{historical_tax['year']} 历史财报每股股息代理 {_appendix_number(historical_tax['gross_dividend'])} "
+                             f"{bundle.target.company.financial_currency}；按选定日期政策扣国内税后 {_appendix_number(historical_tax['after_domestic_withholding'])}。"
+                             f"来源：{historical_tax['source']}；政策：{_appendix_text(policy.get('source'))}；不等于实际到账凭证。")
                 lines.extend("  - " + note for note in historical_tax.get("notes", []))
             for scenario, result in tax.get("scenarios", {}).items():
                 if not result.get("available"):
@@ -2833,16 +2954,21 @@ def render_report(bundle: ReportBundle) -> str:
                 policy = result.get("policy") or {}
                 lines.append(f"- {scenario}：{policy.get('document')}；政策来源 {policy.get('source')}；"
                              f"核验至 {policy.get('verified_as_of')}。")
-                lines.append(f"  国内扣税后报价币价值：{result.get('after_domestic_prices_quote')}；"
+                lines.append(f"  国内扣税后报价币价值：{_appendix_text(result.get('after_domestic_prices_quote'))}；"
                              f"隐含收益率：{_pct(result.get('after_domestic_irr'))}。")
                 lines.extend("  - " + note for note in result.get("notes", []))
                 lines.append("  其他预提税及退税未指定，最终到账金额不可用。")
         for scenario, result in workspace["traces"].items():
-            lines.extend([f"### {scenario} 逐年推导（财报币）", result["equation"],
+            lines.extend([f"### {scenario} 逐年推导（财报币）", "", result["equation"], "",
                 md_table(["预计收款期末", "收入", "利润", "股本", "每股现金"], [
-                    [str(row.get("period_end") or row["year"]), *[str(row[k]) for k in ("revenue", "net_income", "shares", "cash_per_share")]]
-                    for row in result["years"]]),
-                f"期后价值现值：{result['terminal_pv']}；净现金调整/股：{result['net_cash_per_share']}"])
+                    [str(row.get("period_end") or row["year"]),
+                     _appendix_amount(row["revenue"]), _appendix_amount(row["net_income"]),
+                     _appendix_amount(row["shares"]),
+                     _price(row.get("cash_per_share"), bundle.target.company.financial_currency)]
+                    for row in result["years"]]), "",
+                f"期后价值现值：{_appendix_terminal(result['terminal_pv'], bundle.target.company.financial_currency)}；"
+                f"净现金调整/股：{_price(result.get('net_cash_per_share'), bundle.target.company.financial_currency)}",
+                ""])
     else:
         lines.append("模型公式见当前计算口径；不使用统一的通用公式替代行业模型。")
     lines.append("")
