@@ -117,11 +117,13 @@ def _driver_payload(model: dict | None) -> dict:
 
 
 def _bundle_json(bundle: ReportBundle) -> dict:
+    from .charts import build_charts
     from .workbench import prepare
     if not bundle.workbench and bundle.driver_model:
         bundle.workbench = prepare(bundle)
     return {
         "workbench": bundle.workbench,
+        "charts": build_charts(bundle),
         "schema_version": 2,
         "engine_version": __version__,
         "currency_basis": {"mode": "fixed", "numeraire": "CNY", "cny_per_unit": dict(cny_per_unit())},

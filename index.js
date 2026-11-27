@@ -392,6 +392,7 @@ function summarize(bundle) {
     fixed: bundle?.assumptions?.fixed ?? {},
     diagnostics: bundle?.diagnostics ?? {},
     ttmProvenance,
+    charts: bundle?.charts ?? null,
     industry: bundle?.industry ?? null,
     driverModel: bundle?.driver_model
       ? {
