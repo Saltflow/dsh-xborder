@@ -1,5 +1,7 @@
 # XBorder 三个截图的诊断与旧目录清理（2026-11-12）
 
+> 历史审计记录：2026-11-28 路径已迁移，当前源码/安装/打包根为 `E:/CodeBases/dsh-plugins/packages/xborder`，Python 为该包 `.venv/Scripts/python.exe`。下文旧目录和旧安装命令仅记录当时状态，不应继续执行；见 [收拢记录](../../../../docs/xborder-standalone-retirement-20261128.md)。
+
 本次按用户要求只诊断及清理，不修改业务代码，不重装或重启 DSH。
 独立项目：E:/CodeBases/dsh-xborder，codex/business-research，提交 01ed7d359e1b2055a90e11fa707b1cc8f4cce990。
 

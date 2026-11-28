@@ -1,3 +1,7 @@
+## 当前开发入口（2026-11-28 路径迁移）
+
+统一仓库为 `E:\CodeBases\dsh-plugins`，插件源码/安装/打包根为 `packages/xborder`，Python 为本包 `.venv/Scripts/python.exe`。不再使用本地 standalone；收拢与内容保留证据见 [迁移记录](../../../../docs/xborder-standalone-retirement-20261128.md)。下文旧目录、远端及分发命令仅为历史记录，不能作为当前安装指引。
+
 ## 2026-11-26 有限资源估值
 
 - 油气以最近披露的产量衔接年末探明储量至报价日。期间未披露的储量变化保留为估计。用户可以单独设置采量、增储和为此支付的现金。

@@ -31,10 +31,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+ssh://git@github.com/Saltflow/dsh-xborder.git"
+    "url": "git+ssh://git@github.com/Saltflow/dsh-plugins.git",
+    "directory": "packages/xborder"
   },
-  "homepage": "https://github.com/Saltflow/dsh-xborder#readme",
-  "bugs": "https://github.com/Saltflow/dsh-xborder/issues",
+  "homepage": "https://github.com/Saltflow/dsh-plugins/tree/main/packages/xborder#readme",
+  "bugs": "https://github.com/Saltflow/dsh-plugins/issues",
   "scripts": {
     "pack": "node -e \"require('node:fs').mkdirSync('dist', {recursive: true})\" && npm pack --pack-destination dist",
     "pack:dry": "npm pack --dry-run"

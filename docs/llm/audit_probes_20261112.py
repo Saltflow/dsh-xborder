@@ -3,7 +3,7 @@ import sys,json
 from pathlib import Path
 from copy import deepcopy
 from dataclasses import replace
-ROOT=Path('E:/CodeBases/dsh-xborder')
+ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'engine'),str(ROOT)]
 from tests.test_driver_models import company,history,panel,assumptions
 from xborder.drivers import build_driver_model,_project,DriverScenario,_nuclear_unit_revenue_detail,_nuclear_unit_months

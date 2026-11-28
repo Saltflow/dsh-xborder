@@ -1,81 +1,60 @@
-# 私有 Git 分发与本地安装
+# 私有 monorepo 分发与本地安装
 
-无需 npm 账号或 npm registry。`package.json` 保留 `private: true`，防止误发布。
-此字段不会设置 GitHub 可见性；远端仓库必须单独创建为 Private。
+源码统一在 [Saltflow/dsh-plugins](https://github.com/Saltflow/dsh-plugins) 的 `packages/xborder`。
+包名仍为 `dsh-xborder`，保留 `private: true`，不发布 npm。GitHub 仓库权限独立管理。
 
-## 1. 本地 npm tarball
+## 1. 克隆与定位包
 
-```bash
-cd dsh-xborder
+```powershell
+git clone git@github.com:Saltflow/dsh-plugins.git
+cd dsh-plugins/packages/xborder
+```
+
+DSH 应安装此包的绝对目录，例如 `E:/CodeBases/dsh-plugins/packages/xborder`；
+monorepo 根目录不是 bundle。不要直接把 monorepo Git URL 当作 XBorder npm 包安装。
+需要固定版本时，在仓库中检出目标提交，再进入 `packages/xborder` 打包。
+
+## 2. 本地 npm tarball
+
+从包目录运行：
+
+```powershell
 npm pack --dry-run
 npm run pack
 ```
 
-产物：`dist/dsh-xborder-1.2.0.tgz`。
+当前产物为 `dist/dsh-xborder-1.2.1.tgz`，版本随 package.json。
+归档包含 Host/Client、Python 引擎、locale、icon 和包文档；分发清单由 `files` 字段限定。
 
-这个 tarball 内含：
-
-- `index.js`（Host）
-- `client.js`（Client + 5–6 张 SVG 图）
-- `engine/`（Python 研究引擎，含自动 A/H 识别）
-- locale、icon、README、PUBLISHING
-
-安装：
-
-```bash
-plugin_manager install_bundle /absolute/path/to/dsh-xborder-1.2.0.tgz
+```text
+plugin_manager install_bundle E:/CodeBases/dsh-plugins/packages/xborder
+# 或安装已检查的归档
+plugin_manager install_bundle E:/CodeBases/dsh-plugins/packages/xborder/dist/dsh-xborder-1.2.1.tgz
 ```
 
-首次运行前安装 Python 依赖：
+不要在 DSH profile 手工运行包管理器覆盖其他依赖。现有 desktop profile 已链接到 monorepo 包；
+本地 standalone 退役不改变该链接，也不删除 GitHub 原远端仓库。
 
-```bash
-python -m pip install -r engine/requirements.txt
+## 3. Python 环境与检查
+
+本地开发使用包内 `.venv`（不入 Git、不打包）。需要新建时，在包目录运行：
+
+```powershell
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r engine/requirements.txt pytest ruff
 ```
 
-## 2. 源码目录
+然后从 monorepo 根目录执行：
 
-目标私有源码仓库：<https://github.com/Saltflow/dsh-xborder>。
-仓库所有者在 GitHub 创建名为 `dsh-xborder` 的空仓库，选择 Private，
-不初始化 README、许可证或 `.gitignore`。本地仓库已准备好上述文件和提交。
-
-上传（先确认远端确实为 Private）：
-
-```bash
-git push -u origin main
+```powershell
+npm run check
+npm test
+packages/xborder/.venv/Scripts/python.exe -m ruff check packages/xborder/engine/xborder packages/xborder/tests
+npm run pack:check
+git diff --check
 ```
 
-使用已授权给 GitHub 账号的 SSH 密钥克隆：
-
-```bash
-git clone git@github.com:Saltflow/dsh-xborder.git
-```
-
-克隆后可以把仓库目录的绝对路径交给 `plugin_manager install_bundle`。
-只分发源码和 `npm run pack` 生成的 tarball；旧 zip 产物不作为发布依据。
-
-## 3. 使用 npm 工具从 Git 安装
-
-npm 也可以直接读取 Git 仓库，不经过 npm registry，因而无需 npm 注册或登录。
-安装端必须安装 Git，并具备该私有仓库的 SSH 访问权限：
-
-```bash
-npm install "git+ssh://git@github.com/Saltflow/dsh-xborder.git#main"
-```
-
-需要固定版本时，将 `main` 替换为目标提交 SHA。
-上述命令只安装 npm 包；在 DSH 中启用插件仍需通过其插件管理器安装目录或 tarball，
-并安装 Python 依赖。访问凭据不应写进仓库。
-
-## 4. 分发前检查
-
-```bash
-node --check index.js
-node --check client.js
-npm pack --dry-run
-python -m pip install -r engine/requirements.txt
-python -m pytest -q          # 在 dsh-xborder/ 中运行随仓库提供的测试
-```
-
-- 不要在包里包含 `data/cache/`、`.cache/`、`dist/`、`node_modules/`。
-- 运行时缓存默认写到 `~/.cache/xborder-research`，不会污染包目录。
-- `engineDir` 默认指向包内 `engine/`，不再依赖当前工作区绝对路径。
+根测试脚本自动选择 `packages/xborder/.venv`；`XBORDER_TEST_PYTHON` 可显式指定其他解释器。
+Windows 本地环境仍依赖原基础 Python，不能作为可移植运行时分发。
+运行缓存默认位于 `~/.cache/xborder-research`，不属于安装归档；`engineDir` 默认取包内 `engine/`。
+内容审计、环境迁移和真实 Host 验证见 [收拢记录](../../docs/xborder-standalone-retirement-20261128.md)。

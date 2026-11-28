@@ -146,17 +146,17 @@ ETF 指数估值历史需要 `pandas`、`openpyxl`（中证指数代码列表，
 `private: true` 禁止将此包发布到 npm registry；GitHub 仓库可见性需单独设置为 Private。
 
 ```bash
-cd dsh-xborder
+cd packages/xborder             # 从 dsh-plugins 仓库根目录进入包
 npm pack --dry-run               # 先检查打包内容
-npm run pack                    # 生成 dist/dsh-xborder-1.2.0.tgz
+npm run pack                    # 生成 dist/dsh-xborder-1.2.1.tgz
 ```
 
 - `npm pack` 生成的是可安装的 npm tarball，内含 `index.js`、`client.js`、`engine/`、
   locale、icon 和 README。
 - 包名为 `dsh-xborder`，仅用于 Git 或本地安装。
-- 目标私有源码仓库：<https://github.com/Saltflow/dsh-xborder>，访问者需具有 GitHub 仓库权限。
-- 也可以把整个 `dsh-xborder/` 目录压缩为 zip 分发；解压后直接用
-  `plugin_manager install_bundle` 指向该目录。
+- 私有源码位于 [dsh-plugins/packages/xborder](https://github.com/Saltflow/dsh-plugins/tree/main/packages/xborder)，访问者需具有仓库权限。
+- DSH 安装目录应指向 `packages/xborder` 的绝对路径，或安装该包生成的 tarball；monorepo 根目录不是插件包。
+- 本地开发 Python 环境为本包 `.venv`；运行仓库根目录测试时会自动选用它。原 standalone 不再作为安装、打包或测试根。
 
 ## 配置
 
