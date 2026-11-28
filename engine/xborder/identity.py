@@ -81,6 +81,8 @@ def known_company(raw: str) -> Company | None:
 
 
 def issuer_key(company: Company) -> str:
+    if company.identity_metadata.get("issuer_id"):
+        return company.identity_metadata["issuer_id"]
     key = normalize_listing(company.key)
     for primary, alternate in identity_pairs().items():
         if key in {normalize_listing(primary), alternate}:
@@ -91,6 +93,10 @@ def issuer_key(company: Company) -> str:
 
 
 def identity_payload(company: Company) -> dict:
+    if company.identity_metadata:
+        from copy import deepcopy
+        from .history_status import history_status
+        return {**deepcopy(company.identity_metadata), **history_status(company)}
     selected = normalize_listing(company.key)
     listings = {selected}
     for primary, alternate in identity_pairs().items():

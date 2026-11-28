@@ -55,6 +55,115 @@ const text = n => (n?.children || []).map(c => typeof c === 'object' ? text(c) :
 const find = (tree, predicate) => nodes(tree).find(predicate)
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+const reitFixture = spawnSync(python, ['-B', '-c', `import json
+from tests.test_reit_report import fixture
+from xborder.reit_workbench import build
+print(json.dumps(build(*fixture())))`], {
+  encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
+})
+assert.equal(reitFixture.status, 0, reitFixture.stderr)
+const reitPayload = JSON.parse(reitFixture.stdout)
+
+test('REIT Host refuses missing hurdle roles instead of inventing 7 percent', () => {
+  const missing = structuredClone(reitPayload)
+  delete missing.hurdles
+  assert.throws(() => host.summarize(missing), /门槛配置/)
+})
+
+test('REIT Host mapping and bilingual component show fund yields and both IRRs', () => {
+  const summary = host.summarize(reitPayload)
+  assert.equal(summary.instrumentType, 'reit')
+  assert.equal(summary.buyPrice, reitPayload.lifecycle.hurdle_prices['0.07'].price)
+  assert.equal(summary.currentPrice, 10)
+  assert.equal(summary.reit.residualSensitivity.status, 'assumption')
+  for (const locale of ['zh-CN', 'en-US']) {
+    const view = harness(), t = key => view.client.__test.translate(locale, key)
+    const tree = view.render('ReitPanel', {summary, result:{workbench:reitPayload.workbench,report:'REIT report'}, t})
+    assert.ok(text(tree).includes('REIT'))
+    assert.ok(text(tree).includes('conditional'))
+    const metrics = nodes(tree).filter(n => typeof n.type === 'function' && n.type.name === 'Metric')
+    assert.equal(metrics.length, 7)
+    for (const [key, label] of [['historical_paid','reitPaid'], ['annual_available','reitAvailable'], ['forward_12m','reitForward']]) {
+      const metric = metrics.find(n => n.props.label === t(label))
+      assert.equal(metric.props.value, `${(reitPayload.income[key].rate * 100).toFixed(2)}%`)
+      assert.ok(metric.props.hint.includes(reitPayload.income[key].period_end))
+    }
+    assert.equal(metrics.find(n=>n.props.label===t('reitLife')).props.value, `${(reitPayload.lifecycle.irr*100).toFixed(2)}%`)
+    assert.notEqual(t('reitHurdle'), 'reitHurdle')
+  }
+})
+
+test('REIT Page branch hides corporate workbench, peers and PE components', async () => {
+  const mapped = host.summarize(reitPayload)
+  const view = harness(async url=>({ok:true,json:async()=>url.includes('/cached')
+    ? {ok:true,entries:[]} : {ok:true,summary:mapped,workbench:reitPayload.workbench,report:'REIT'}}))
+  find(view.render('Page',{locale:'zh-CN'}), n=>n.type==='form').props.onSubmit({preventDefault(){}})
+  await tick()
+  const page = view.render('Page',{locale:'zh-CN'})
+  const components = nodes(page).filter(n=>typeof n.type==='function').map(n=>n.type.name)
+  assert.ok(components.includes('ReitPanel'))
+  for (const name of ['ValuationWorkbench','PeerComparison','DriverPanel','PriceChart','PeerScatter']) assert.ok(!components.includes(name),name)
+})
+
+test('REIT unavailable component shows reason without numerical valuation cards', () => {
+  const mapped = host.summarize({...reitPayload,status:'unavailable',income:{},refusal:'No complete quarter'})
+  const tree = harness().render('ReitPanel',{summary:mapped,result:{},t:k=>k})
+  assert.ok(text(tree).includes('No complete quarter'))
+  assert.equal(nodes(tree).filter(n=>n.type?.name==='Metric').length,0)
+})
+
+test('REIT snapshot editor recalculates through the existing route and preserves result on error', async () => {
+  const requests=[], results=[]
+  const response = {ok:true,summary:host.summarize(reitPayload),workbench:reitPayload.workbench,report:'REIT'}
+  const view = harness(async (url,options)=>{
+    requests.push({url,options});return {ok:true,json:async()=>response}
+  })
+  const props={summary:response.summary,result:response,t:k=>k,onResult:r=>results.push(r)}
+  let tree=view.render('ReitPanel',props)
+  const changed=structuredClone(reitPayload.workbench.recipe);changed.assumptions.residual_per_unit=7
+  find(tree,n=>n.type==='textarea').props.onChange({target:{value:JSON.stringify(changed)}})
+  tree=view.render('ReitPanel',props)
+  await find(tree,n=>n.type==='button'&&text(n)==='reitRecalculate').props.onClick()
+  assert.equal(requests[0].url,'/xborder/recalculate')
+  assert.equal(requests[0].options.headers['x-xborder-client'],'web')
+  assert.deepEqual(JSON.parse(requests[0].options.body),changed)
+  assert.equal(results[0],response)
+  tree=view.render('ReitPanel',props)
+  find(tree,n=>n.type==='textarea').props.onChange({target:{value:'invalid JSON'}})
+  await find(view.render('ReitPanel',props),n=>n.type==='button'&&text(n)==='reitRecalculate').props.onClick()
+  assert.equal(requests.length,1)
+  assert.ok(find(view.render('ReitPanel',props),n=>n.props.role==='alert'))
+})
+
+test('US and SG market controls preserve Host markets and filter peer tables and plots', async () => {
+  const metrics = (key, market) => ({key, name:`Fixture ${key}`, market, eps_cagr:.1,
+    revenue_cagr:.08, avg_roe:.15, current_pe:12, current_pb:2, tsr:null})
+  const mapped = host.summarize({...payload, target_metrics:metrics('TARGET', 'A'),
+    peer_metrics:[metrics('USPEER', 'US'), metrics('SGPEER', 'SG')],
+    industry:{...payload.industry}, driver_model:null})
+  assert.deepEqual(mapped.peerMetrics.map(p => p.market), ['US', 'SG'])
+  const view = harness(async url => ({ok:true,json:async()=>url.includes('/xborder/cached')
+    ? {ok:true,entries:[]} : {ok:true,summary:mapped}}))
+  let page = view.render('Page', {locale:'zh-CN'})
+  find(page, n => n.type === 'form' && n.props.className === 'xb-form').props.onSubmit({preventDefault(){}})
+  await tick()
+  for (const market of ['US', 'SG', 'ALL']) {
+    page = view.render('Page', {locale:'zh-CN'})
+    const button = find(page, n => n.type === 'button' && n.props.key === market)
+    assert.ok(button, `market control ${market}`)
+    button.props.onClick()
+    page = view.render('Page', {locale:'zh-CN'})
+    const comparison = find(page, n => typeof n.type === 'function' && n.type.name === 'PeerComparison')
+    assert.equal(comparison.props.marketFilter, market)
+    for (const component of ['PeerComparison', 'PeerScatter']) {
+      const tree = view.render(component, {summary:{...mapped,sector:'generic'}, t:k=>k, marketFilter:market})
+      for (const [symbol, listing] of [['USPEER','US'], ['SGPEER','SG']]) {
+        assert.equal(text(tree).includes(`Fixture ${symbol}`), market === 'ALL' || market === listing)
+      }
+    }
+  }
+})
+
 test('DCF chart separates the quotation and the short first period on the time axis', () => {
   const points = [
     {year: 2026, date: '2026-11-23', value: 3},
@@ -403,6 +512,39 @@ test('Host -> Python -> report/summary replay uses the same fixed snapshot', asy
     })
     assert.equal(invalid.status, 422)
     assert.equal((await invalid.json()).error, 'invalid-experiment')
+    const reitResponse = await fetch(`http://127.0.0.1:${server.address().port}/xborder/recalculate`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-xborder-client': 'web' },
+      body: JSON.stringify(reitPayload.workbench.recipe),
+    })
+    const reitResult = await reitResponse.json()
+    assert.equal(reitResponse.status, 200, JSON.stringify(reitResult))
+    assert.equal(reitResult.summary.instrumentType, 'reit')
+    assert.equal(reitResult.summary.buyPrice, reitPayload.lifecycle.hurdle_prices['0.07'].price)
+    assert.equal(reitResult.workbench.recipe.snapshot.id, reitPayload.workbench.recipe.snapshot.id)
+    assert.ok(reitResult.report.includes('residual_sensitivity'))
+    const customRecipe = structuredClone(reitPayload.workbench.recipe)
+    Object.assign(customRecipe.assumptions, {buy_hurdle: .08, sell_hurdle: .06, sensitivity_hurdle: .1})
+    const customResponse = await fetch(`http://127.0.0.1:${server.address().port}/xborder/recalculate`, {
+      method: 'POST', headers: {'content-type': 'application/json', 'x-xborder-client': 'web'},
+      body: JSON.stringify(customRecipe),
+    })
+    const custom = await customResponse.json()
+    assert.equal(customResponse.status, 200, JSON.stringify(custom))
+    assert.deepEqual(custom.summary.hurdles.grid, [.06, .08, .1])
+    assert.equal(custom.summary.buyPrice, custom.summary.reit.lifecycle.hurdle_prices['0.08'].price)
+    assert.notEqual(custom.summary.buyPrice, reitResult.summary.buyPrice)
+    assert.ok(custom.report.includes('6% / 8% / 10%'))
+    const view = harness(), t = key => view.client.__test.translate('zh-CN', key)
+    const tree = view.render('ReitPanel', {summary: custom.summary, result: custom, t})
+    assert.ok(nodes(tree).some(n => n.type?.name === 'Metric' && n.props.label === '8% 对应价（元/份）'))
+    const legacyResponse = await fetch(`http://127.0.0.1:${server.address().port}/xborder/recalculate`, {
+      method: 'POST', headers: {'content-type': 'application/json', 'x-xborder-client': 'web'},
+      body: JSON.stringify({...workspace.recipe, model_version: '45b9a324ababb463'}),
+    })
+    const legacy = await legacyResponse.json()
+    assert.equal(legacyResponse.status, 200, JSON.stringify(legacy))
+    assert.equal(legacy.workbench.version_compatibility.status, 'legacy_recomputed')
+    assert.equal(legacy.summary.buyPrice, result.summary.buyPrice)
     assert.equal(fs.existsSync(path.join(cache, 'research-index.json')), false)
   } finally {
     await new Promise(resolve => server.close(resolve))

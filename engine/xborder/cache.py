@@ -43,6 +43,17 @@ SEC_UA = "xborder-research/0.1 (contact: research@example.com)"
 CACHE_SCHEMA_VERSION = 2
 
 
+def sec_contact_note() -> str:
+    return "SEC 联系标识已通过环境变量配置" if os.environ.get("XBORDER_SEC_CONTACT", "").strip() else "联系标识未配置"
+
+
+def sec_user_agent() -> str:
+    contact = os.environ.get("XBORDER_SEC_CONTACT", "").strip()
+    if any(ord(char) < 32 or ord(char) > 126 for char in contact):
+        raise ValueError("XBORDER_SEC_CONTACT 必须为单行 ASCII 联系标识")
+    return f"xborder-research/0.1 (contact: {contact})" if contact else SEC_UA
+
+
 class DataUnavailable(RuntimeError):
     """Raised when a required data point cannot be obtained."""
 
@@ -233,7 +244,7 @@ class Cache:
     ) -> dict[str, str]:
         request_headers = dict(self.session.headers)
         if sec:
-            request_headers["User-Agent"] = SEC_UA
+            request_headers["User-Agent"] = sec_user_agent()
             request_headers["Accept-Encoding"] = "gzip, deflate"
         if headers:
             request_headers.update(headers)
@@ -286,6 +297,7 @@ class Cache:
                     url, params=params, headers=request_headers, timeout=45
                 )
                 if response.status_code == 429:
+                    last_error = DataUnavailable("HTTP 429: 来源限频")
                     time.sleep(2 + attempt * 2)
                     continue
                 response.raise_for_status()

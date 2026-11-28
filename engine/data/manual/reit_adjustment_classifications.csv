@@ -1,0 +1,2 @@
+code,period_end,amount,category,source_url,known_on,basis,note
+508091,2025-12-31,1823687.40,opening_cash,https://pdf.dfcfw.com/pdf/H2_AN202601211818218461_1.pdf,2026-11-28,system_inferred,系统曾依据合并行示例词期初现金余额推断性质；原表仅支持合并金额1823687.40元而非科目拆分；待核，撤回用户确认归因，不据此扣款或排除环比

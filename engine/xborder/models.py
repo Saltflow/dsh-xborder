@@ -49,6 +49,8 @@ class Company:
     # "equity" for operating companies, "etf" for exchange-traded funds.  ETFs
     # deliberately do not use the company driver/statement models.
     instrument_type: str = "equity"
+    # Source-backed issuer and selected-security metadata, separate from models.
+    identity_metadata: dict[str, Any] = field(default_factory=dict, compare=False)
 
     @property
     def is_financial(self) -> bool:
@@ -57,6 +59,10 @@ class Company:
     @property
     def is_etf(self) -> bool:
         return self.instrument_type == "etf"
+
+    @property
+    def is_reit(self) -> bool:
+        return self.instrument_type == "reit"
 
 
 @dataclass
@@ -294,8 +300,12 @@ class CompanyHistory:
         return None
 
     def to_dict(self) -> dict[str, Any]:
+        from .history_status import history_status
+        status = history_status(self.company, self.years)
         return {
             "company": self.company.key,
+            **({"identity": {**self.company.identity_metadata, **status}} if self.company.identity_metadata else {}),
+            **status,
             "name": self.company.name,
             "current_price": self.current_price,
             "current_price_date": self.current_price_date.isoformat(),

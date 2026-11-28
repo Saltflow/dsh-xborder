@@ -4,6 +4,7 @@ No repository/provider is constructed here. Models, plots and reports all use
 build_driver_model -> evaluate and the same ProjectionChain for perturbations.
 """
 import json
+import re
 from copy import deepcopy
 from dataclasses import fields, is_dataclass
 from datetime import date
@@ -467,8 +468,29 @@ def independent_project_returns(bundle, request):
 
 
 def calculate(request):
-    if request.get("model_version") != version():
-        raise ValueError("模型版本已变化，请重新研究；旧公式结果不能混入新图")
+    if request.get("model_id") == "reit":
+        from .reit_workbench import calculate as calculate_reit
+        return calculate_reit(request)
+    original, current = request.get("model_version"), version()
+    if not isinstance(original, str) or not re.fullmatch(r"[0-9a-f]{16}", original):
+        raise ValueError("不支持的模型版本")
+    try:
+        result = _calculate_stock(request)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"不支持的快照结构：{exc}") from exc
+    if original != current:
+        disclosure = {"status": "legacy_recomputed", "original_version": original,
+                      "current_version": current,
+                      "note": "旧快照资料经校验，使用当前公式重新计算；非旧公式结果复现"}
+        if isinstance(result, models.ReportBundle):
+            result.workbench["version_compatibility"] = disclosure
+            result.data_notes.append(disclosure["note"] + f"（{original} → {current}）")
+        else:
+            result["version_compatibility"] = disclosure
+    return result
+
+
+def _calculate_stock(request):
     bundle = restore(request["snapshot"])
     if request.get("dividend_input") is not None and request.get("action") != "tax_reference":
         raise ValueError("公告股息只用于独立扣税参考，不能替换预测现金流")

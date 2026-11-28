@@ -11,7 +11,7 @@ import logging
 from datetime import date
 from typing import Any
 
-from ..cache import Cache, DataUnavailable
+from ..cache import Cache, DataUnavailable, sec_contact_note
 from ..models import Company, FiscalYear
 from ..util import fiscal_year_from_end, parse_date
 
@@ -33,6 +33,34 @@ def _to_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+def _annual_facts(facts: dict, company: Company) -> dict:
+    """Keep full-year durations and fiscal-end instants, in reported units."""
+    month, day = map(int, company.fiscal_year_end.split("-"))
+    result = {}
+    for concept, node in facts.items():
+        units = {}
+        for unit, rows in node.get("units", {}).items():
+            if unit not in {company.financial_currency, "shares", company.financial_currency + "/shares"}:
+                continue
+            annual = []
+            for row in rows:
+                end, start = parse_date(row.get("end")), parse_date(row.get("start"))
+                if end is None or (row.get("start") and (start is None or not 300 <= (end - start).days <= 380)):
+                    continue
+                expected = []
+                for year in (end.year - 1, end.year, end.year + 1):
+                    try:
+                        expected.append(date(year, month, day))
+                    except ValueError:
+                        continue
+                if expected and min(abs((end - point).days) for point in expected) <= 7:
+                    annual.append(row)
+            if annual:
+                units[unit] = annual
+        result[concept] = {"units": units, "fiscal_year_end": company.fiscal_year_end}
+    return result
 
 
 class SecProvider:
@@ -68,7 +96,7 @@ class SecProvider:
         if not isinstance(node, dict):
             return {}
         units = node.get("units")
-        if not isinstance(units, dict):
+        if not isinstance(units, dict) or not units:
             return {}
         unit, rows = max(units.items(), key=lambda item: len(item[1]))
         by_end: dict[date, dict[str, Any]] = {}
@@ -88,7 +116,7 @@ class SecProvider:
 
         result: dict[int, tuple[float, str, date]] = {}
         for end, row in by_end.items():
-            year = fiscal_year_from_end(end, "12-31")
+            year = fiscal_year_from_end(end, node.get("fiscal_year_end", "12-31"))
             # For a March year-end the helper above is fed by the caller; here
             # the raw end date is returned and the caller re-labels.
             result[year] = (
@@ -103,17 +131,20 @@ class SecProvider:
         facts: dict[str, Any],
         concepts: tuple[str, ...],
     ) -> dict[int, tuple[float, str, date]]:
+        result = {}
         for concept in concepts:
             series = SecProvider._series(facts, concept)
-            if series:
-                return series
-        return {}
+            if series and "fiscal_year_end" not in facts[concept]:
+                return series  # Preserve existing non-US provider behavior.
+            for year, value in series.items():
+                result.setdefault(year, value)
+        return result
 
     def fetch(self, company: Company) -> tuple[list[FiscalYear], dict[str, str]]:
         ticker = company.sec_ticker
         if not ticker:
             raise DataUnavailable(f"no SEC ticker for {company.key}")
-        cik = self._cik(ticker)
+        cik = company.identity_metadata.get("cik") or self._cik(ticker)
         response = self.cache.get_json(
             SEC_FACTS.format(cik=cik), sec=True, headers={"Accept": "application/json"}
         )
@@ -124,6 +155,8 @@ class SecProvider:
         us_gaap = all_facts.get("us-gaap") or {}
         ifrs = all_facts.get("ifrs-full") or {}
         facts = {**ifrs, **us_gaap}
+        if company.market == "US":
+            facts = _annual_facts(facts, company)
 
         revenue = self._pick(
             facts,
@@ -211,7 +244,7 @@ class SecProvider:
             }
         )
         if not all_years:
-            raise DataUnavailable(f"SEC returned no annual fundamentals for {ticker}")
+            raise DataUnavailable(f"[financial_insufficient] SEC 无可用完整年度财务：{ticker}")
 
         years: list[FiscalYear] = []
         for year in all_years[-8:]:
@@ -319,7 +352,10 @@ class SecProvider:
         if not years:
             raise DataUnavailable(f"no usable SEC annual rows for {ticker}")
         return years, {
+            **company.identity_metadata.get("source_notes", {}),
             "provider": "sec_edgar",
             "url": SEC_FACTS.format(cik=cik),
             "note": "SEC XBRL companyfacts; annual 10-K/20-F frames only.",
+            "sec_contact": sec_contact_note(),
+            "receipt": f"{response.retrieved_at}; HTTP {response.status}; sha256={response.sha256}; stale={response.stale}",
         }

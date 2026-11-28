@@ -9,6 +9,8 @@ manual supplement (for DBS: the 2019 and 2020 five-year summary in the
 from __future__ import annotations
 
 import logging
+import calendar
+from datetime import date
 import re
 
 from bs4 import BeautifulSoup
@@ -78,6 +80,18 @@ def _find(table_maps: list[dict[str, dict[int, str]]], *prefixes: str) -> dict[i
     return {}
 
 
+# Exact SG statement labels; cash excludes short-term investments, FCF excludes
+# per-share / levered / after-lease rows. No inferred substitute or zero filling.
+SG_CASH_FIELDS = {
+    "cash": ("balance", "Cash & Equivalents"),
+    "debt": ("balance", "Total Debt"),
+    "depreciation": ("cashflow", "Depreciation & Amortization"),
+    "cfo": ("cashflow", "Operating Cash Flow"),
+    "capex": ("cashflow", "Capital Expenditures"),
+    "fcf": ("cashflow", "Free Cash Flow"),
+}
+
+
 class StockAnalysisProvider:
     def __init__(self, cache: Cache):
         self.cache = cache
@@ -92,8 +106,43 @@ class StockAnalysisProvider:
             "cashflow": base + "/cash-flow-statement/",
             "ratios": base + "/ratios/",
         }
-        html = {name: self.cache.get_text(url).payload for name, url in pages.items()}
+        responses = {name: self.cache.get_text(url) for name, url in pages.items()}
+        html = {name: response.payload for name, response in responses.items()}
+        source_notes = {}
+        end_month = 12
+        if company.market == "SG":
+            from .sg import ResolutionError, fiscal_year_end, resolve_sg
+            identified = company if company.identity_metadata else resolve_sg(company.key, self.cache)
+            fiscal = identified.identity_metadata.get("company_page", {}).get("Fiscal Year")
+            try:
+                year_end = fiscal_year_end(fiscal)
+            except ResolutionError as exc:
+                raise DataUnavailable(str(exc)) from exc
+            end_month = int(year_end[:2])
+            if identified.financial_currency != company.financial_currency:
+                raise DataUnavailable("[source_conflict] SG 公司身份与财务请求的报告币种不一致")
+            for name, text in html.items():
+                visible = BeautifulSoup(text, "html.parser").get_text(" ", strip=True)
+                units = set(re.findall(r"\bin millions ([A-Z]{3})\b", visible))
+                if not units:
+                    raise DataUnavailable(f"[source_data_missing] {pages[name]} 缺少明确 millions 金额单位")
+                if units != {company.financial_currency} or f"Fiscal year is {fiscal}." not in visible:
+                    raise DataUnavailable(f"[source_conflict] {pages[name]} 单位币种或 Fiscal Year 与公司页不一致")
+            source_notes.update(identified.identity_metadata.get("source_notes", {}))
+            source_notes.update(
+                fiscal_year_end=f"公司页 Fiscal Year={fiscal} → {year_end}；财务页逐页核对；每年按结束月末计算",
+                amount_unit=f"来源页 millions {company.financial_currency}；金额及股数 ×1,000,000；每股值不放大，ROE 百分比转小数",
+                financial_pages=" ; ".join(pages.values()),
+                receipts=" ; ".join(f"{pages[name]} @ {getattr(response, 'retrieved_at', '未提供获取时间')}"
+                                    for name, response in responses.items()))
         tables = {name: _table_map(text) for name, text in html.items()}
+        sg_fields = {}
+        if company.market == "SG":
+            for field, (page, label) in SG_CASH_FIELDS.items():
+                sg_fields[field] = next((table[label] for table in tables[page] if label in table), {})
+            source_notes["cash_fields"] = "；".join(f"{field} ← {label} ({pages[page]})"
+                for field, (page, label) in SG_CASH_FIELDS.items())
+            source_notes["cash_fields"] += "；millions ×1e6；capex 转支出正数；FCF 优先保留来源披露值（可能有显示舍入差），缺失时仅在 CFO/Capex 均有值时沿用既有差额推导"
 
         revenue = _find(tables["financials"], "Revenue")
         net_income = _find(tables["financials"], "Net Income")
@@ -114,7 +163,8 @@ class StockAnalysisProvider:
         for year in years:
             if not isinstance(year, int):
                 continue
-            period_end = parse_date(f"{year}-12-31")
+            period_end = (date(year, end_month, calendar.monthrange(year, end_month)[1])
+                          if company.market == "SG" else parse_date(f"{year}-12-31"))
             if period_end is None:
                 continue
             rows.append(
@@ -172,13 +222,32 @@ class StockAnalysisProvider:
                         "dps": "StockAnalysis.com annual financials (aggregator)",
                         "roe": "StockAnalysis.com annual ratios (aggregator)",
                     },
-                    flags=["aggregator data; 2019-2020 added from the company annual report"],
+                    flags=(["aggregator data; annual financials, amounts normalized from millions"] if company.market == "SG"
+                           else ["aggregator data; 2019-2020 added from the company annual report"]),
                 )
             )
+            if company.market == "SG":
+                row = rows[-1]
+                for field, (page, label) in SG_CASH_FIELDS.items():
+                    value = _number(sg_fields[field].get(year))
+                    setattr(row, field, (abs(value) if field == "capex" else value) * million if value is not None else None)
+                    row.sources.pop(field, None)
+                    if value is not None:
+                        row.sources[field] = f"{pages[page]} ; {label} ; millions {company.financial_currency} ×1e6"
+                    else:
+                        row.flags.append(f"[field_missing] FY{year} {field}：{label} 无可用年度值；{pages[page]}")
+                # Recompute only the existing FiscalYear derivation, after exact
+                # matching replaces prefix matches. Never retain a spurious FCF.
+                row.fcf_conversion = None
+                row.__post_init__()
+                if "fcf" not in row.sources and row.fcf is not None:
+                    row.sources["fcf"] = "既有口径：cfo - abs(capex)；来源分别见 cfo/capex；非页面披露 FCF"
         if not rows:
             raise DataUnavailable(f"StockAnalysis returned no annual rows for {company.key}")
         return rows, {
+            **source_notes,
             "provider": "stockanalysis",
             "url": base,
-            "note": "5-year free window; older years supplied by manual annual-report supplement.",
+            "note": (f"来源实际完整年度 {[row.year for row in rows]}；本 provider 未补齐或外推年度"
+                     if company.market == "SG" else "5-year free window; older years supplied by manual annual-report supplement."),
         }

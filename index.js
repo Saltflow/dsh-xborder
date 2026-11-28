@@ -269,6 +269,21 @@ function forecastSeries(bundle, key, financial) {
 }
 
 function summarize(bundle) {
+  if (bundle?.instrument_type === 'reit') {
+    const hurdles = bundle.hurdles
+    if (!hurdles || !['buy', 'sell', 'sensitivity'].every(role =>
+      typeof hurdles[role] === 'number' && Number.isFinite(hurdles[role]) && hurdles[role] > 0 && hurdles[role] < 1)) {
+      throw new Error('REIT 引擎结果缺少有效门槛配置，请重新计算')
+    }
+    return { instrumentType: 'reit', symbol: bundle.code, name: bundle.fund.name,
+      market: bundle.fund.exchange, sector: 'reit', valuationBasis: 'reit',
+      currentPrice: bundle.price, priceCurrency: 'CNY', currency: 'CNY', asOf: bundle.as_of,
+      buyPrice: bundle.lifecycle?.hurdle_prices?.[String(hurdles.buy)]?.price ?? null,
+      hurdles, hurdleNote: bundle.hurdle_note, zone: 'unknown', peers: [],
+      reit: { status: bundle.status, income: bundle.income, lifecycle: bundle.lifecycle,
+        fiveYear: bundle.five_year, residualSensitivity: bundle.residual_sensitivity,
+        refusal: bundle.refusal, fund: bundle.fund, rights: bundle.rights } }
+  }
   const target = bundle?.target ?? {}
   const base = bundle?.valuations?.base ?? {}
   const sourceNotes = target.source_notes && typeof target.source_notes === 'object'

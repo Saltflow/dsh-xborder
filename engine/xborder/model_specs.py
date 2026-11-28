@@ -4,8 +4,7 @@ This is a registry of reviewed Python calculators, not an expression evaluator.
 Changing formulas or metadata changes the replay version automatically.
 """
 from functools import lru_cache
-from hashlib import sha256
-from pathlib import Path
+from .model_versions import fingerprint
 
 SCENARIOS = ("low", "base", "high")
 LABELS = {
@@ -113,11 +112,7 @@ for _key, _name in (("nuclear", "核电全生命周期"), ("nuclear_platform", "
 
 @lru_cache(maxsize=1)
 def version():
-    root = Path(__file__).parent
-    data = root.parent / "data"
-    files = sorted(root.rglob("*.py")) + sorted(data.glob("*.yaml"))
-    return sha256(b"".join(p.relative_to(root.parent).as_posix().encode() + p.read_bytes()
-                           for p in files)).hexdigest()[:16]
+    return fingerprint("stock")
 
 
 def catalog():

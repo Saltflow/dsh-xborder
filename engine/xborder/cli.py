@@ -16,7 +16,7 @@ from .events import events_from_candidates, save_events
 from .fx import cny_per_unit, in_cny
 from .history import central_price_payload, indexed_trajectory, peer_metrics
 from .models import ReportBundle
-from .pipeline import build_bundle
+from .pipeline import build_bundle, load_data
 from .report import render_report
 from .repository import ResearchRepository
 from .universe import COMPANIES, DUAL_LISTINGS
@@ -119,7 +119,7 @@ def _driver_payload(model: dict | None) -> dict:
 def _bundle_json(bundle: ReportBundle) -> dict:
     from .charts import build_charts
     from .workbench import prepare
-    if not bundle.workbench and bundle.driver_model:
+    if not bundle.workbench and bundle.driver_model and not bundle.driver_model.get("history_blocked"):
         bundle.workbench = prepare(bundle)
     return {
         "workbench": bundle.workbench,
@@ -241,6 +241,19 @@ def cmd_report(args: argparse.Namespace) -> int:
     )
     _configure_logging(args.verbose)
     company, auto_peers = resolve_target(args.company, settings)
+    if company.is_reit:
+        from .reit_workbench import load
+        from .reit_report import render_reit_report
+        payload = load(args, company)
+        out = Path(args.out) if args.out else settings.report_dir / f"{company.key.replace('.', '_')}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(render_reit_report(payload), encoding="utf-8")
+        if args.json:
+            target = Path(args.json)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+        print(f"report: {out}\nREIT {payload['code']} | {payload['status']}")
+        return 0
     explicit = resolve_peer_keys(args.peers) if args.peers else None
     overrides = _parse_overrides(args.set)
     driver_overrides = _parse_driver_overrides(args.driver)
@@ -317,6 +330,22 @@ def cmd_peers(args: argparse.Namespace) -> int:
     print("")
     for history in [target, *peers]:
         metrics = peer_metrics(history)
+        if history.company.market in {"US", "SG"}:
+            print(f"{history.company.key}: {history.source_notes.get('financial_history', '')}")
+            print(f"  财务来源：{history.source_notes.get('url', '')}")
+            if history.company.identity_metadata.get("peer_evidence"):
+                print(f"  同行依据：{history.source_notes.get('peer_selection', '')}")
+            if history.source_notes.get("security_type_note"):
+                print(f"  {history.source_notes['security_type_note']}")
+            for flag in history.flags:
+                print(f"  {flag}")
+            def metric(key, spec):
+                value = metrics[key]
+                return format(value, spec) if value is not None else "—"
+            print(f"{history.company.name}: rev_cagr={metric('revenue_cagr', '+.2%')} "
+                  f"roe={metric('avg_roe', '.1%')} pe={metric('current_pe', '.1f')} "
+                  f"pb={metric('current_pb', '.2f')} tsr={metric('tsr', '+.1%')}")
+            continue
         print(
             f"{history.company.name:12s} {history.company.market:2s} "
             f"rev_cagr={metrics['revenue_cagr'] or 0:+.2%} "
@@ -336,9 +365,7 @@ def cmd_data(args: argparse.Namespace) -> int:
     )
     _configure_logging(args.verbose)
     company, _ = resolve_target(args.company, settings)
-    repo = ResearchRepository(settings)
-    history = repo.load_company(company)
-    payload = history.to_dict()
+    payload = load_data(company, settings)
     if args.json_out:
         path = Path(args.json_out)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -390,13 +417,88 @@ def cmd_recalculate(args):
     raw = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8")
     request = json.loads(raw)
     result = calculate(request)
-    if isinstance(result, dict):
+    if isinstance(result, dict) and result.get("instrument_type") == "reit":
+        from .reit_report import render_reit_report
+        payload, markdown = result, render_reit_report(result)
+    elif isinstance(result, dict):
         payload, markdown = {"defaults": result}, ""
     else:
         payload, markdown = _bundle_json(result), render_report(result)
     Path(args.json).write_text(json.dumps(payload, ensure_ascii=False, allow_nan=False), encoding="utf-8")
     Path(args.out).write_text(markdown, encoding="utf-8")
     return 0
+
+
+def cmd_identity(args: argparse.Namespace) -> int:
+    """Inspect US/SG identity without triggering peers, financials or valuation."""
+    from .cache import Cache
+    from .identity import identity_payload
+    from .providers.us import USResolutionError, resolve_us
+    from .providers.sg import resolve_sg
+
+    cache = Cache(offline=args.offline, force=args.refresh)
+    try:
+        resolver = resolve_sg if args.company.strip().upper().endswith(".SI") else resolve_us
+        company = resolver(args.company, cache)
+        result = dict(status="ok", identity=identity_payload(company))
+    except USResolutionError as exc:
+        result = dict(status="error", code=exc.code, reason=str(exc), identity=exc.identity)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0 if result["status"] == "ok" else 2
+
+
+def cmd_reit(args) -> int:
+    from .reit_workbench import load
+
+    _configure_logging(args.verbose)
+    payload = load(args)
+    output = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
+    if args.json_out:
+        path = Path(args.json_out)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(output + "\n", encoding="utf-8")
+    else:
+        print(output)
+    print(f"REIT {payload['code']} | {payload['as_of']} | {payload['status']} | P={payload['price']}", file=sys.stderr)
+    trend = payload["growth_estimate"]
+    print(f"  growth_estimate: {trend['growth_value']} | n={trend['sample_size']} | {trend['confidence']} | {trend['reason'] or trend['method']}", file=sys.stderr)
+    if trend.get("confidence_downgraded"):
+        print(f"    {trend['confidence_reason']}: {trend['base_confidence']} -> {trend['confidence']}", file=sys.stderr)
+    for item in trend.get("unclassified_adjustments", []):
+        print(f"    unclassified_adjustment {item['period_end']}: 未拆分金额 {item.get('amount')} 元；不因调整而排除环比", file=sys.stderr)
+    print(f"    median={trend['median_annualized']} geometric={trend['geometric_annualized']} difference={trend['annualized_difference']} | usable_for_baseline={trend['usable_for_baseline']} | {trend['baseline_block_reason']}", file=sys.stderr)
+    for key, scenario in trend["scenarios"].items():
+        path = scenario.get("lifecycle") or {}
+        print(f"    {key}: IRR={path.get('irr')} | {path.get('hurdle_prices')} | {scenario['status']}", file=sys.stderr)
+    print(f"  residual_sensitivity [assumption]: {payload['residual_sensitivity']['note']}", file=sys.stderr)
+    for tier, scenario in payload["residual_sensitivity"]["scenarios"].items():
+        path = scenario.get("lifecycle") or {}
+        print(f"  residual_sensitivity {tier}% [assumption]: IRR={path.get('irr')} | {path.get('hurdle_prices')} | {scenario.get('reason', '')}", file=sys.stderr)
+    for name, item in payload["income"].items():
+        print(f"  {name}: rate={item['rate']} [{item['status']}] {item['period_start']}..{item['period_end']}", file=sys.stderr)
+    for name in ("lifecycle", "five_year"):
+        item = payload[name]
+        print(f"  {name}: IRR={item['irr']} | {item.get('hurdle_prices')} | {item.get('reason', item['status'])}", file=sys.stderr)
+        if item.get("cash_summary"):
+            print(f"    cash_summary={item['cash_summary']}", file=sys.stderr)
+    values = payload["assumptions"]
+    print(f"  研究假设: growth={values.get('growth')}, payout={values.get('payout')}, exit_discount={values.get('exit_discount_rate')}, schedule={values.get('payment_schedule')}", file=sys.stderr)
+    for key, scenarios in payload.get("sensitivity", {}).items():
+        for value, scenario in scenarios.items():
+            print(f"  sensitivity {key}={value}: lifecycle={scenario['lifecycle']['irr']}, five_year={scenario['five_year']['irr']}", file=sys.stderr)
+    print(f"  term_rule={values['_disclosure']['term_rule']}", file=sys.stderr)
+    for key, scenario in payload.get("term_scenarios", {}).items():
+        print(f"  term {key}: {scenario.get('horizon')} | {scenario['status']} | {scenario['reason']}", file=sys.stderr)
+        for name in ("lifecycle", "five_year"):
+            path = scenario.get(name, {})
+            print(f"    {name}: IRR={path.get('irr')} | {path.get('hurdle_prices')}", file=sys.stderr)
+    return 0
+
+
+class HurdleOverride(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        namespace.hurdle_overrides = {**getattr(namespace, "hurdle_overrides", {}), self.dest: values}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -406,6 +508,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    identity = sub.add_parser("identity", help="resolve US/SG identity and industry only; SG requires .SI")
+    identity.add_argument("company")
+    identity.add_argument("--offline", action="store_true")
+    identity.add_argument("--refresh", action="store_true")
+    identity.set_defaults(func=cmd_identity)
 
     recalc = sub.add_parser("recalculate", help="offline valuation on a fixed snapshot")
     recalc.add_argument("--input", required=True, help="recipe JSON path, or - for stdin")
@@ -430,11 +538,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     report.add_argument("--out", help="Markdown output path")
     report.add_argument("--json", help="optional JSON output path")
+    report.add_argument("--assumptions", help="REIT research assumptions JSON")
+    report.add_argument("--growth-from-quarters", action="store_true", help="REIT: use disclosed quarterly DPU trend as baseline growth")
+    report.add_argument("--residual-per-unit", type=float, help="REIT terminal appraisal sensitivity basis, yuan/unit")
     report.add_argument("--history-years", type=int, default=Settings.history_years)
     report.add_argument("--forecast-years", type=int, default=Settings.forecast_years)
-    report.add_argument("--buy-hurdle", type=float, default=Settings.buy_hurdle)
-    report.add_argument("--sell-hurdle", type=float, default=Settings.sell_hurdle)
-    report.add_argument("--sensitivity-hurdle", type=float, default=Settings.sensitivity_hurdle)
+    for role in ("buy", "sell", "sensitivity"):
+        report.add_argument(f"--{role}-hurdle", type=float, action=HurdleOverride, default=getattr(Settings, role + "_hurdle"))
     report.add_argument("--offline", action="store_true")
     report.add_argument("--refresh", action="store_true")
     report.add_argument("--verbose", action="store_true")
@@ -456,6 +566,19 @@ def build_parser() -> argparse.ArgumentParser:
     data.add_argument("--refresh", action="store_true")
     data.add_argument("--verbose", action="store_true")
     data.set_defaults(func=cmd_data)
+
+    reit = sub.add_parser("reit", help="REIT cash-income measures and finite-rights valuation JSON")
+    reit.add_argument("company")
+    for role in ("buy", "sell", "sensitivity"):
+        reit.add_argument(f"--{role}-hurdle", type=float, action=HurdleOverride, default=getattr(Settings, role + "_hurdle"))
+    reit.add_argument("--assumptions", help="sourced economic assumptions JSON; missing evidence blocks IRR")
+    reit.add_argument("--json-out")
+    reit.add_argument("--growth-from-quarters", action="store_true", help="use disclosed quarterly DPU trend as baseline growth")
+    reit.add_argument("--residual-per-unit", type=float, help="terminal appraisal sensitivity basis, yuan/unit")
+    reit.add_argument("--offline", action="store_true")
+    reit.add_argument("--refresh", action="store_true")
+    reit.add_argument("--verbose", action="store_true")
+    reit.set_defaults(func=cmd_reit)
 
     events = sub.add_parser(
         "events-import",

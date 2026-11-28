@@ -23,13 +23,13 @@ npm pack --dry-run
 npm run pack
 ```
 
-当前产物为 `dist/dsh-xborder-1.2.1.tgz`，版本随 package.json。
+当前产物为 `dist/dsh-xborder-1.4.0.tgz`，版本随 package.json。
 归档包含 Host/Client、Python 引擎、locale、icon 和包文档；分发清单由 `files` 字段限定。
 
 ```text
 plugin_manager install_bundle E:/CodeBases/dsh-plugins/packages/xborder
 # 或安装已检查的归档
-plugin_manager install_bundle E:/CodeBases/dsh-plugins/packages/xborder/dist/dsh-xborder-1.2.1.tgz
+plugin_manager install_bundle E:/CodeBases/dsh-plugins/packages/xborder/dist/dsh-xborder-1.4.0.tgz
 ```
 
 不要在 DSH profile 手工运行包管理器覆盖其他依赖。现有 desktop profile 已链接到 monorepo 包；

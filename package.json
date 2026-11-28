@@ -1,6 +1,6 @@
 {
   "name": "dsh-xborder",
-  "version": "1.2.1",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "description": "跨市场投研：输入公司代码，自动比较同行并计算 5%/7%/9% hurdle 买入价。",

@@ -339,6 +339,8 @@ class ResearchRepository:
         return history
 
     def load_company(self, company: Company) -> CompanyHistory:
+        if company.is_reit:
+            raise DataUnavailable("REIT uses the data pipeline, not corporate annual financials")
         if company.key in self._histories:
             return self._histories[company.key]
         if company.is_etf:
@@ -357,12 +359,20 @@ class ResearchRepository:
                 )
 
         primary, fundamentals_notes = self._primary_fundamentals(company)
-        years = self._merge_manual(primary, self._manual_rows(company))
+        manual = self._manual_rows(company)
+        years = self._merge_manual(primary, manual)
+        if manual:
+            fundamentals_notes["manual_supplement"] = "仅 D05.SI：本地 DBS 2019–2020 CSV；来源与字段见 CSV，未对其他证券应用"
         years = [year for year in years if year.revenue or year.net_income]
         years.sort(key=lambda year: year.period_end)
         if not years:
             raise DataUnavailable(f"no fundamentals for {company.key}")
+        if company.market == "US":
+            first_year = years[-1].year - self.settings.history_years + 1
+            years = [year for year in years if year.year >= first_year]
         years = years[-self.settings.history_years :]
+        if company.market == "SG":
+            fundamentals_notes["financial_history"] = f"实际财年 {[row.year for row in years]}；期末 {[row.period_end.isoformat() for row in years]}；未补造缺年"
 
         currency = (company.financial_currency or "").strip().upper()
         chart = self.yahoo.chart(company.yahoo, range_="10y")
@@ -414,6 +424,12 @@ class ResearchRepository:
                     latest_yoy_net_income = value
 
         flags: list[str] = []
+        if company.market == "US":
+            actual = [year.year for year in years]
+            missing = sorted(set(range(actual[-1] - self.settings.history_years + 1, actual[-1] + 1)) - set(actual))
+            fundamentals_notes["financial_history"] = f"实际年度 {actual}；窗口缺年 {missing}；未补齐或外推"
+            if missing:
+                flags.append(f"[financial_insufficient] {fundamentals_notes['financial_history']}")
         flags.extend(self._reconcile_annual_shares(years, current_shares))
         anomalous_years = sorted(
             year.year
@@ -602,6 +618,48 @@ class ResearchRepository:
         notes: list[str] = []
         rule_based = False
         candidates: list[Company] = []
+        if target.market == "SG" and not explicit and not auto_peers:
+            from .providers.sg import SG_PEER_CANDIDATES, peer_industry_basis, resolve_sg
+            identified = target if target.identity_metadata else resolve_sg(target.key, self.cache)
+            fields = identified.identity_metadata.get("company_page", {})
+            evidence = fields.get("Industry URL") or "来源未披露行业候选链接"
+            keys = [c.key for c in candidates_for(target) if c.market == "SG"] + list(SG_PEER_CANDIDATES)
+            seeds = [key for key in dict.fromkeys(keys) if key != target.key][:12]
+            selected, failures = [], []
+            seen = {identified.name.casefold()}
+            isins = {identified.identity_metadata.get("isin")} - {None}
+            for seed in seeds:
+                try:
+                    candidate = resolve_sg(seed, self.cache)
+                    meta = candidate.identity_metadata
+                    page = meta.get("company_page", {})
+                    basis = peer_industry_basis(fields, page)
+                    if not basis:
+                        failures.append(f"{seed} 排除：公司页行业 {page.get('Sector')} / {page.get('Industry')} 与目标不一致；{meta['source_notes']['identity_sources']}")
+                        continue
+                    if candidate.key == target.key or candidate.name.casefold() in seen or meta.get("isin") in isins:
+                        continue
+                    seen.add(candidate.name.casefold())
+                    if meta.get("isin"):
+                        isins.add(meta["isin"])
+                    reason = (f"SGX 公司页逐证核验；{basis}；SIC={meta.get('sic')}；"
+                              f"{meta['source_notes']['identity_sources']}")
+                    meta["peer_evidence"] = dict(basis=reason)
+                    meta["source_notes"]["peer_selection"] = reason
+                    selected.append(candidate)
+                except (ValueError, DataUnavailable) as exc:
+                    failures.append(f"{seed} 核验失败：{exc}")
+            selected = selected[:5]
+            notes = [f"SGX 内置池及手工补充清单候选逐公司页核验 {len(seeds)}/12；通过 {len(selected)} 家。"
+                     f"目标行业：{fields.get('Industry')}，{evidence}；美股行业页不用于 SG 同行，未扫描全市场。"]
+            notes.extend(c.identity_metadata["source_notes"]["peer_selection"] for c in selected)
+            notes.extend(failures)
+            if len(selected) < 3:
+                notes.append(f"[peers_insufficient] SGX 可核验同行仅 {len(selected)} 家；缺少更多可靠同市场候选，未用跨市场公司补齐。")
+            return selected, notes
+        if target.market == "US" and not explicit and not auto_peers:
+            from .providers.us_peers import discover_us_peers
+            return discover_us_peers(target, self.cache)
         if explicit:
             notes.append("用户显式指定同行；候选仍经过统一业务筛选与发行人去重。")
             for key in explicit:
@@ -696,6 +754,11 @@ class ResearchRepository:
         peer_companies, selection_notes = self.select_peers(
             target_company, explicit_peers, auto_peers
         )
+        if target_company.market == "US":
+            target.source_notes.update(target_company.identity_metadata.get("source_notes", {}))
+        elif target_company.market == "SG":
+            for key, value in target_company.identity_metadata.get("source_notes", {}).items():
+                target.source_notes.setdefault(key, value)
         if auto_peers:
             selection_notes.insert(
                 0,
@@ -710,7 +773,8 @@ class ResearchRepository:
                 selection_notes.append(f"警告：{company.name} 数据加载失败（{exc}），已从同行表剔除。")
         if not target_company.is_etf and len(peers) < 3:
             selection_notes.append(
-                f"警告：仅成功加载 {len(peers)} 家同行，低于 3 家；跨市场比较的统计意义有限。"
+                ("[peers_insufficient] " if target_company.market == "SG" else "")
+                + f"警告：仅成功加载 {len(peers)} 家同行，低于 3 家；跨市场比较的统计意义有限。"
             )
         return target, peers, selection_notes
 

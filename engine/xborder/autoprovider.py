@@ -19,6 +19,7 @@ from .identity import known_company
 from .mineral import resource_activity
 from .models import Company
 from .providers.etf import EtfProvider
+from .providers.us import is_us_input, resolve_us
 from .universe import etf_listing_key, is_a_share_etf_code
 
 logger = logging.getLogger(__name__)
@@ -521,6 +522,20 @@ class AutoProvisioner:
         return company, peers
 
     def provision(self, raw: str) -> tuple[Company, list[Company]]:
+        from .providers.reit import ReitProvider, reit_candidate
+        if reit_candidate(raw):
+            return ReitProvider(self.cache).resolve(raw), []
+        if raw.strip().upper().endswith(".SI"):
+            from .providers.sg import resolve_sg
+            company = resolve_sg(raw, self.cache)
+            metadata = company.identity_metadata
+            if company.is_financial and re.match(r"^Banks?(?:$| - )", metadata["company_page"].get("Industry", "")):
+                metadata["classification"].update(profile="bank",
+                    proxy_note="SG 银行按来源行业进入既有银行模型；NIM 等关键 KPI 缺失时停止估值，不套工业财务路径")
+                metadata["source_notes"]["industry_proxy"] = metadata["classification"]["proxy_note"]
+            return company, []
+        if is_us_input(raw):
+            return resolve_us(raw, self.cache), []
         if is_a_share_etf_code(raw):
             return self._provision_etf(raw)
         if _is_hk_input(raw):
@@ -664,7 +679,7 @@ class AutoProvisioner:
 
 
 def resolve_target(raw: str, settings: Settings) -> tuple[Company, list[Company]]:
-    """Resolve a known ticker or auto-provision an unknown A-share."""
+    """Resolve a curated security or discover A/H/US identity on demand."""
 
     try:
         company = known_company(raw)

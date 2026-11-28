@@ -1164,6 +1164,16 @@ def _data_source_table(bundle: ReportBundle) -> str:
                 "10-K/20-F 年度 frame；收入、净利、EPS、权益、CFO、Capex、股息",
             ]
         )
+    elif provider == "stockanalysis" and target.company.market == "SG":
+        notes = target.source_notes
+        rows.append(["SG 基本面", "StockAnalysis.com（聚合器）", _window(target),
+                     notes.get("note", "实际取得的完整财年")])
+        for key, label in (("fiscal_year_end", "财年结束日"), ("amount_unit", "金额口径"),
+                           ("cash_fields", "现金流字段口径"),
+                           ("financial_pages", "财务来源链接"), ("receipts", "获取时间"),
+                           ("manual_supplement", "手工补充范围")):
+            if notes.get(key):
+                rows.append([label, notes[key], "", ""])
     elif provider == "stockanalysis":
         rows.append(
             [
@@ -2298,6 +2308,9 @@ def render_report(bundle: ReportBundle) -> str:
         f"**财报币种**：{company.financial_currency} ｜ "
         f"**价格币种**：{company.price_currency}"
     )
+    from .history_status import history_status, history_status_text
+    sample_status = history_status(company, bundle.target.years, bundle.generated_at)
+    lines.append("\n**上市与历史分档**：" + history_status_text(sample_status))
     if company.price_currency != "CNY" and not unavailable:
         lines.append(f"固定人民币口径：当前价 {_price(in_cny(current, company.price_currency), 'CNY')}，"
                      f"{buy} 基准现值 {_price(in_cny(buy_price, company.price_currency), 'CNY')}。")
@@ -2836,6 +2849,10 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append("### 8.1 数据来源")
     lines.append("")
+    lines.append(history_status_text(sample_status))
+    lines.append(sample_status["history_count_basis"])
+    lines.append("上市日期来源：" + (sample_status["ipo_date_source"] or "来源未披露有效上市日期"))
+    lines.append("")
     lines.append(_data_source_table(bundle))
     lines.append("")
     freshness = _freshness_text(bundle)
@@ -2844,9 +2861,10 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append("")
     lines.append("**关键来源链接**：")
     lines.append("")
-    lines.append(
-        "- Eastmoney F10 数据中心：[datacenter.eastmoney.com](https://datacenter.eastmoney.com/securities/api/data/v1/get)"
-    )
+    if company.market != "SG":
+        lines.append(
+            "- Eastmoney F10 数据中心：[datacenter.eastmoney.com](https://datacenter.eastmoney.com/securities/api/data/v1/get)"
+        )
     if bundle.target.source_notes.get("provider") == "sec_edgar" or any(
         peer.company.market in ("US", "JP") for peer in bundle.peers
     ):

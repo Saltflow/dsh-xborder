@@ -129,6 +129,9 @@ def _metadata_profile(company: Company) -> str | None:
 
 
 def profile_for(company: Company) -> str:
+    classification = company.identity_metadata.get("classification", {})
+    if classification.get("basis") and classification.get("profile") in PROFILE_LABELS:
+        return classification["profile"]
     # Reuse sourced local business metadata; never refetch its report here.
     curated = _curated_company(company).get("profile")
     if curated in PROFILE_LABELS and curated != "generic":
@@ -553,6 +556,9 @@ def build_industry_panel(
     conflict = profile_conflict(target.company)
     tier1 = gross_margin_panel(target, peers)
     notes: list[str] = []
+    classification = target.company.identity_metadata.get("classification", {})
+    if classification:
+        notes.append(classification["proxy_note"])
     curated_entry = _curated_company(target.company)
     if curated_entry:
         profile_basis = "本地已整理业务资料"
@@ -567,7 +573,7 @@ def build_industry_panel(
                 "本次仍按本地画像计算，但该画像可能过时，需人工复核，不能视为已确认。"
             )
     else:
-        profile_basis = "公司行业元数据"
+        profile_basis = classification.get("basis", "公司行业元数据")
     definitions = tier1.get("definitions") or []
     if {"a_share_operating_cost", "hk_operating_expense"} <= set(definitions):
         notes.append(

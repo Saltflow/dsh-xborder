@@ -25,6 +25,13 @@ window.__ModuleLoader__.load({
 
     const DICT = {
       zh: {
+        reit: 'REIT', reitConditional: 'conditional · 条件估算', reitUnavailable: '拒绝估值',
+        reitPaid: '历史实派率', reitAvailable: '年化可供分配率', reitForward: '未来12个月预测分派率',
+        reitLife: '生命周期 IRR', reitFive: '五年出售份额 IRR', reitHurdle: '{rate}% 对应价（元/份）',
+        reitCurrent: '现价（元/份）', reitEstimated: '估计', reitObserved: '观察值',
+        reitShort: '不足12个月，观察区间实派', reitSnapshot: 'REIT 快照 JSON',
+        reitRecalculate: '从快照重算', reitExport: '导出快照', reitImport: '导入快照',
+        reitFailed: 'REIT 重算失败', reitTerms: '成立日 / 存续期 / 份额',
         navLabel: '跨市场投研',
         title: '跨市场投研',
         subtitle: '输入公司代码，比较跨市场同行的历史经营与估值，并计算 hurdle 买入价。',
@@ -268,6 +275,13 @@ window.__ModuleLoader__.load({
         peerTableTsr: 'TSR',
       },
       en: {
+        reit: 'REIT', reitConditional: 'conditional · Research assumptions', reitUnavailable: 'Valuation unavailable',
+        reitPaid: 'Historical paid yield', reitAvailable: 'Annual distributable yield', reitForward: 'Forward 12-month distribution yield',
+        reitLife: 'Lifecycle IRR', reitFive: 'Five-year unit-sale IRR', reitHurdle: 'Price at {rate}% (CNY/unit)',
+        reitCurrent: 'Current price (CNY/unit)', reitEstimated: 'Estimated', reitObserved: 'Observed',
+        reitShort: 'Observed interval, less than 12 months', reitSnapshot: 'REIT snapshot JSON',
+        reitRecalculate: 'Recalculate snapshot', reitExport: 'Export snapshot', reitImport: 'Import snapshot',
+        reitFailed: 'REIT recalculation failed', reitTerms: 'Founded / Contract term / Units',
         navLabel: 'Cross-market research',
         title: 'Cross-market research',
         subtitle: 'Enter a ticker to compare historical results across markets, and calculate hurdle buy prices.',
@@ -4251,6 +4265,63 @@ window.__ModuleLoader__.load({
       )
     }
 
+    function ReitPanel({ summary, result, t, onResult }) {
+      const [draft, setDraft] = useState(() => JSON.stringify(result.workbench?.recipe || {}, null, 2))
+      const [working, setWorking] = useState(false)
+      const [error, setError] = useState('')
+      const controller = useRef(null)
+      useEffect(() => () => controller.current?.abort(), [])
+      useEffect(() => { setDraft(JSON.stringify(result.workbench?.recipe || {}, null, 2)) }, [result.workbench])
+      const reit = summary.reit
+      const fmt = (v, percent = false) => v == null ? '—' : percent ? `${(v * 100).toFixed(2)}%` : Number(v).toFixed(4)
+      const save = (content, extension) => {
+        const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
+        const a = document.createElement('a'); a.href = url; a.download = `${summary.symbol}-reit.${extension}`
+        a.click(); URL.revokeObjectURL(url)
+      }
+      const recalculate = async () => {
+        setError(''); setWorking(true)
+        controller.current?.abort(); const active = new AbortController(); controller.current = active
+        try {
+          const recipe = JSON.parse(draft)
+          if (recipe.model_id !== 'reit') throw Error(t('reitFailed'))
+          const response = await fetch('/xborder/recalculate', {
+            method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: active.signal,
+            headers: { 'content-type': 'application/json', 'x-xborder-client': 'web' }, body: JSON.stringify(recipe),
+          })
+          const body = await response.json()
+          if (!response.ok || !body.ok) throw Error(body.message || body.error || t('reitFailed'))
+          if (!active.signal.aborted) onResult(body)
+        } catch (e) { if (!active.signal.aborted) setError(e.message) }
+        finally { if (!active.signal.aborted) setWorking(false) }
+      }
+      const metrics = reit.status === 'unavailable' ? [] : [
+        ['reitCurrent', summary.currentPrice, false], ['reitHurdle', summary.buyPrice, false],
+        ...[['historical_paid', 'reitPaid'], ['annual_available', 'reitAvailable'], ['forward_12m', 'reitForward']].map(([key, label]) => {
+          const row = reit.income[key] || {}
+          return [label, row.rate, true, `${row.period_start || '—'} → ${row.period_end || '—'} · ${t(row.estimated ? 'reitEstimated' : 'reitObserved')} · ${row.status === 'observed_interval_not_ttm' ? t('reitShort') : row.status}`]
+        }), ['reitLife', reit.lifecycle.irr, true], ['reitFive', reit.fiveYear.irr, true],
+      ]
+      return h('section', { className: 'xb-result xb-print-area', 'data-instrument-type': 'reit' },
+        h('div', { className: 'xb-company' }, h('h2', null, `${t('reit')} · ${summary.name} (${summary.symbol})`)),
+        h('p', null, t(reit.status === 'conditional' ? 'reitConditional' : 'reitUnavailable'), ` · ${summary.asOf}`),
+        h('p', null, `${t('reitTerms')}: ${reit.fund.founded} / ${reit.fund.contract_term} / ${reit.fund.shares}`),
+        reit.refusal ? h('p', { role: 'status' }, reit.refusal) : null,
+        h('div', { className: 'xb-metrics' }, ...metrics.map(([label, amount, percent, hint]) =>
+          h(Metric, { key: label, label: label === 'reitHurdle' ? t(label).replace('{rate}', String(Number((summary.hurdles.buy * 100).toFixed(8)))) : t(label), value: fmt(amount, percent), hint: label === 'reitHurdle' ? summary.hurdleNote : hint }))),
+        result.workbench ? h('details', { className: 'xb-research-details' },
+          h('summary', null, t('reitSnapshot')),
+          h('textarea', { 'aria-label': t('reitSnapshot'), value: draft, rows: 10, onChange: e => setDraft(e.target.value) }),
+          h('button', { type: 'button', disabled: working, onClick: recalculate }, t('reitRecalculate')),
+          h('button', { type: 'button', onClick: () => save(draft, 'json') }, t('reitExport')),
+          h('label', null, t('reitImport'), h('input', { type: 'file', accept: '.json', onChange: async e => {
+            try { const file = e.target.files?.[0]; if (file) setDraft(await file.text()) } catch (err) { setError(err.message) }
+          } })), error ? h('p', { role: 'alert' }, error) : null) : null,
+        h('details', { className: 'xb-report' }, h('summary', null, t('report')),
+          h(MarkdownReport, { markdown: result.report, t, onDownload: () => save(result.report, 'md') })),
+      )
+    }
+
     function Page(props) {
       const { locale } = props || {}
       const language = activeLanguage(locale)
@@ -4529,7 +4600,9 @@ window.__ModuleLoader__.load({
                 h('span', null, t('emptyHint')),
               )
             : null,
-          summary
+          summary?.instrumentType === 'reit'
+            ? h(ReitPanel, { key: researchEpoch, summary, result, t, onResult: setResult })
+            : summary
             ? h(
                 'div',
                 { className: 'xb-result xb-print-area' },
@@ -5228,6 +5301,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply,
       __test: {
+        ReitPanel,
         Page,
         parameterView, toDisplay, fromDisplay, sliderTravel,
         ValuationWorkbench,

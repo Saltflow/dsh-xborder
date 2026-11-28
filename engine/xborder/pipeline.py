@@ -411,6 +411,15 @@ def _build_etf_bundle(
     )
 
 
+def load_data(company: Company, settings: Settings) -> dict:
+    """Route REIT records before any company history or ETF loading."""
+    repo = ResearchRepository(settings)
+    if company.is_reit:
+        from .providers.reit import ReitProvider
+        return ReitProvider(repo.cache).load(company).to_dict()
+    return repo.load_company(company).to_dict()
+
+
 def build_bundle(
     target_key: str | Company,
     settings: Settings,
@@ -420,21 +429,31 @@ def build_bundle(
     overrides: dict[str, float] | None = None,
     driver_overrides: dict[str, float] | None = None,
 ) -> ReportBundle:
+    from .providers.reit import reit_candidate
+    if isinstance(target_key, str) and reit_candidate(target_key):
+        from .autoprovider import resolve_target
+        target_key, _ = resolve_target(target_key, settings)
+    if isinstance(target_key, Company) and target_key.is_reit:
+        raise DataUnavailable("REIT本轮仅支持 xborder data <code>；未实现报告或估值")
     repo = ResearchRepository(settings)
     target, peers, selection_notes = repo.load_bundle(
         target_key, explicit_peers, auto_peers
     )
     if target.company.is_etf:
         return _build_etf_bundle(target, repo, settings, selection_notes)
+    from .history_status import history_status, history_status_text
+    history = history_status(target.company, target.years)
+    target.source_notes["listing_history"] = history_status_text(history)
+    short_history = history["history_years_available"] < 3
 
     # Unknown reporting currency must not be guessed (the old HK fallback used
     # HKD).  Keep the fundamental/peer data for display but stop every
     # FX-dependent price/valuation calculation.
     known_currency = (target.company.financial_currency or "").strip().upper() in cny_per_unit()
-    if not known_currency or not target.fx_current:
+    if short_history or not known_currency or not target.fx_current:
         event_set = load_events(target.company.key)
         try:
-            industry = build_industry_panel(target, peers, repo.eastmoney)
+            industry = build_industry_panel(target, peers, None if short_history or target.company.market == "SG" else repo.eastmoney)
         except Exception:  # noqa: BLE001 - data display must survive metadata gaps
             industry = {
                 "profile": "unknown",
@@ -442,7 +461,9 @@ def build_bundle(
                 "tier1": {},
                 "tier2": {},
             }
-        if not known_currency:
+        if short_history:
+            reason = "[history_insufficient] " + history["history_note"]
+        elif not known_currency:
             reason = (
                 "财报币种无法识别：未做汇率折算，已暂停涉及换汇的价格/估值计算；"
                 "仅展示公司资料与同行数据"
@@ -483,6 +504,7 @@ def build_bundle(
                 "profile_label": industry.get("profile_label") or "",
                 "status": "unavailable",
                 "reason": reason,
+                "history_blocked": short_history,
                 "scenarios": {},
             },
             cross_check={},
@@ -493,14 +515,16 @@ def build_bundle(
     assumptions = derive_assumptions(target, settings, event_set)
     if overrides:
         assumptions = apply_overrides(assumptions, overrides)
-    industry = build_industry_panel(target, peers, repo.eastmoney)
-    driver_model = build_driver_model(
-        target,
-        industry,
-        assumptions,
-        settings.forecast_years,
-        overrides=driver_overrides,
-    )
+    sg_financial = target.company.market == "SG" and target.company.is_financial
+    industry = build_industry_panel(target, peers, None if target.company.market == "SG" else repo.eastmoney)
+    if sg_financial and industry.get("profile") == "generic":
+        driver_model = dict(profile="generic", status="unavailable", scenarios={},
+                            reason="SG 金融公司缺少可核验的金融专用模型/KPI；未使用工业 statement 路径")
+    else:
+        driver_model = build_driver_model(target, industry, assumptions, settings.forecast_years, overrides=driver_overrides)
+    if sg_financial and industry.get("profile") == "bank" and driver_model is None:
+        driver_model = dict(profile="bank", profile_label="银行", status="unavailable", scenarios={},
+                            reason="银行模型入口停止：缺少净息差（NIM）年度序列，拨贷比等经营 KPI 亦未核验；未用工业财务代理替代")
 
     data_notes: list[str] = []
     data_notes.extend(target.flags)
