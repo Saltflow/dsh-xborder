@@ -51,7 +51,7 @@ PROFILE_DRIVER_LABELS = {
     "mineral_mining": "矿产分矿储量与现金流",
     "unit_sales": "售酒量价与归母现金估计",
     "oil_gas": "油气业务驱动",
-    "insurance_sotp": "财险、寿险、健康险和集团对账项的股东分配",
+    "insurance_sotp": "财险、寿险、健康险和集团对账项的30年股息贡献归因（终值0）",
     "insurance": "保险集团ROE/分红代理",
     "bank": "银行业务驱动",
     "nuclear": "核电业务驱动（机组投产）",
@@ -594,12 +594,7 @@ def _scenario_dict(
 
 
 def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int | str]]:
-    """Equity DCF value path: PV of remaining cash flows + Gordon terminal.
-
-    Points cover only the explicit forecast window (seven years by default).
-    The last point is value at year seven, including the discounted cash-flow
-    tail thereafter; it is not value at the end of the asset's lifetime.
-    """
+    """Ex-payment value at each forecast date, including the model's terminal value."""
     years = valuation_years(projection)
     count = len(years)
     if count == 0 or rate <= -1:
@@ -1642,6 +1637,7 @@ def build_driver_model(
         requested_profile = "insurance_sotp"
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
     projections: dict[str, Projection] = {}
+    projection_context = "输入与默认参数"
     try:
         timing_conflict = nuclear_timing_conflict(history, panel, project_overrides)
         if timing_conflict:
@@ -1690,24 +1686,30 @@ def build_driver_model(
             quote_opening = baseline.bridge["quote_bridge"]
         project = partial(_project, quote_opening=quote_opening) if quote_opening else _project
         scenarios, applied_overrides = _apply_overrides(scenarios, overrides)
+        failures = []
         for scenario, driver in scenarios.items():
+            projection_context = f"{scenario} 情景，参数={driver.drivers}"
             scenario_panel = deepcopy(panel)
             scenario_panel.setdefault("tier2", {}).update((project_overrides or {}).get(scenario, {}))
-            projections[scenario] = project(
-                history,
-                profile,
-                scenario,
-                driver,
-                assumptions,
-                forecast_years,
-                scenario_panel,
-            )
+            try:
+                projections[scenario] = project(
+                    history, profile, scenario, driver, assumptions, forecast_years, scenario_panel,
+                )
+            except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
+                if profile != "insurance_sotp":
+                    raise
+                failures.append(dict(scenario=scenario, inputs=driver.drivers,
+                                     reason=f"{projection_context}：{type(error).__name__}: {error}"))
+        if failures:
+            return dict(profile=profile, profile_label=PROFILE_DRIVER_LABELS[profile], status="unavailable",
+                        reason="；".join(f["reason"] for f in failures), failed_scenarios=failures, scenarios={})
     except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
         return {
             "profile": profile,
             "profile_label": PROFILE_DRIVER_LABELS.get(profile, profile),
             "status": "unavailable",
-            "reason": str(error),
+            "reason": (f"{projection_context}：{type(error).__name__}: {error}"
+                       if profile == "insurance_sotp" else str(error)),
             "scenarios": {},
         }
     cross: dict[str, dict[str, Any]] = {}

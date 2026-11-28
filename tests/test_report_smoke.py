@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import date
 from types import SimpleNamespace
 
@@ -105,6 +106,7 @@ def test_risk_wording_does_not_apply_perpetuity_or_invent_sensitivity():
 
 def test_financial_report_renders_without_revenue():
     history = _history("financial")
+    history.company = replace(history.company, subsector="bank")
     for year in history.years:
         year.revenue = None
         year.net_margin = None
@@ -127,6 +129,7 @@ def test_financial_report_renders_without_revenue():
     markdown = render_report(bundle)
     assert "增长诊断状态" in markdown
     assert "金融模型不依赖收入" in markdown
+    assert "**行业**：金融 / 银行" in markdown
 
 
 def test_unavailable_valuation_report_renders_failure_state_without_prices():

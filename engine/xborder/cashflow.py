@@ -139,6 +139,10 @@ def terminal_value_at_horizon(projection: Projection, hurdle: float) -> float | 
     if not projection.years:
         return None
     final = projection.years[-1]
+    if projection.terminal_mode == "finite_explicit_zero":
+        if projection.cash_flow_basis != "dps" or projection.cash_flow_tail:
+            return None
+        return 0.0  # User-approved finite window; no book recovery or perpetuity.
     growth = projection.perpetual_growth
     if projection.terminal_mode == "equity_reinvestment":
         roe = projection.assumptions.get("reinvestment_roe")

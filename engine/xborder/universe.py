@@ -12,7 +12,7 @@ from .models import Company
 
 SECTOR_LABELS = {
     "energy": "能源（煤炭 / 油气 / 电力）",
-    "financial": "金融（银行）",
+    "financial": "金融",
     "consumer": "消费（白酒 / 啤酒 / 品牌饮料）",
     "generic": "通用经营模型（自动识别行业）",
     "fund": "ETF / 指数基金",

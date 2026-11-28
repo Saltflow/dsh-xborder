@@ -596,6 +596,10 @@ def build_industry_panel(
         tier2 = bank_panel(provider, target.company)
     else:
         tier2 = _curated_panel(target.company, profile)
+    if profile == "insurance" and provider is not None and tier2.get("insurance_disclosures"):
+        tier2["insurance_disclosures"] = provider.insurance_financials(
+            target.company, tier2["insurance_disclosures"], target.current_price_date)
+        notes.extend(tier2["insurance_disclosures"].get("acquisition_notes", []))
     if tier2.get("mineral_disclosures"):
         notes.append("采掘、产量、单位分配及许可期限的来源，按矿区列于工作台分部输入。")
     elif not any(tier2.get(key) for key in ("metrics", "anchors", "unit_sales_facts", "insurance_disclosures")):

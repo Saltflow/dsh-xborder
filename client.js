@@ -246,6 +246,8 @@ window.__ModuleLoader__.load({
         impliedTitle: '当前价隐含的关键假设',
         impliedGrowth: '预测期收入增速',
         impliedExit: '终值倍数',
+        finiteBasis: '显式期 30 年、终值 0、期后账面不计；买卖判断仅基于这30年股息。',
+        finiteEnd: '显式期 30 年、终值 0、期后账面不计；DCF末点为最后一次派息后的剩余现金流现值0。',
         impliedRoe: '正常化ROE',
         impliedNone: '超出模型合理区间',
         verdictUnavailable: '未估值（行业模型不可用）',
@@ -487,6 +489,8 @@ window.__ModuleLoader__.load({
         impliedTitle: 'What the current price implies',
         impliedGrowth: 'Forecast revenue growth',
         impliedExit: 'Exit multiple',
+        finiteBasis: '30 explicit years; terminal value 0; post-horizon book value excluded. Buy/hold/sell uses only these dividends.',
+        finiteEnd: '30 explicit years; terminal value 0; post-horizon book excluded. The DCF endpoint after the last dividend is zero.',
         impliedRoe: 'Normalized ROE',
         impliedNone: 'Outside the plausible range',
         verdictUnavailable: 'Not valued (sector model unavailable)',
@@ -916,6 +920,7 @@ window.__ModuleLoader__.load({
           onlyHistory ? t('chartHistoryOnly') : null,
           onlyForecast ? t('chartForecastOnly') : null,
           t('chartOperatingNote'),
+          summary.terminalMode === 'finite_explicit_zero' ? t('finiteBasis') : null,
         ].filter(Boolean).join(' '),
         wide: true,
       },
@@ -1526,7 +1531,7 @@ window.__ModuleLoader__.load({
         ChartFrame,
         {
           title: t('chartBvpsTitle'),
-          question: t('chartBvpsQuestion'),
+          question: summary.terminalMode === 'finite_explicit_zero' ? t('finiteBasis') : t('chartBvpsQuestion'),
           note: t('chartBvpsNote'),
           wide: true,
         },
@@ -2241,6 +2246,7 @@ window.__ModuleLoader__.load({
           h('span', { className: 'xb-verdict-eyebrow' }, summary.symbol || ''),
           h('strong', { className: 'xb-verdict-title' }, label),
           h('span', { className: 'xb-verdict-sub' }, distanceText),
+          summary.terminalMode === 'finite_explicit_zero' && h('span', { className: 'xb-verdict-sub' }, t('finiteBasis')),
         ),
         h(
           'div',
@@ -3162,7 +3168,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含显式预测期后的现金流' : t('driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含显式预测期后的现金流' : t(summary.terminalMode === 'finite_explicit_zero' ? 'finiteEnd' : 'driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -3946,6 +3952,11 @@ window.__ModuleLoader__.load({
               business.price_currency !== 'CNY' && output.prices_cny?.[sc]?.[String(business.hurdle)] != null
                 ? h('span', null, price(output.prices_cny[sc][String(business.hurdle)], 'CNY')) : null))),
           h('p', { className: 'xb-business-sentence' }, h('strong', null, names[active] + '情景　'), business.scenarios[active]),
+          summary.horizonSensitivity && h('div', { className: 'xb-business-sentence' },
+            h('strong', null, `基准显式期长度敏感性 · ${hurdlePercent(summary.horizonSensitivity.hurdle)} · 各档终值0、期后账面不计`),
+            table(['显式期（年）', `${hurdlePercent(summary.horizonSensitivity.hurdle)} ${business.financial_currency}/股`, `${hurdlePercent(summary.horizonSensitivity.hurdle)} ${business.price_currency}/股`, '当前价隐含折现率'],
+              summary.horizonSensitivity.cases.map(row => [row.years, price(row.price_fin, business.financial_currency),
+                price(row.price_quote, business.price_currency), pct(row.current_irr)]))),
           h('div', { className: 'xb-print-business' }, ...scenarios.map(sc =>
             h('p', { key: sc }, `${names[sc]} · ${price(business.quote_prices[sc], business.price_currency)}　${business.scenarios[sc]}`))),
           draftCard && h('div', { className: 'xb-assumptions', 'aria-label': names[active] + '经营假设' },
@@ -4111,7 +4122,7 @@ window.__ModuleLoader__.load({
         ...scenarios.map(sc => h('details', { key: `trace-${sc}` }, h('summary', null, `${names[sc]}：折现率曲线与逐年推导`),
           h(KpiLineChart, { label: `${names[sc]} hurdle / 今日价值`, unit: currency,
             points: [...displayedRates].sort((a,b) => a-b).map(r => ({ x: r, period: `${editNumber(r*100)}%`, value: output.prices?.[sc]?.[String(r)] })) }),
-          h('h4', null, '逐年每股现金（财报币，含生命周期尾部）'),
+          h('h4', null, summary.terminalMode === 'finite_explicit_zero' ? '逐年每股分红（财报币）' : '逐年每股现金（财报币，含生命周期尾部）'),
           h(KpiLineChart, { label: `${names[sc]} 每股现金`, unit: summary.currency, points: (output.traces[sc]?.years || []).map(row => ({ period: row.period_end ?? row.year, value: row.cash_per_share })) }),
           table(['现金流期间', '收入', '利润', '股本', '每股现金'], (output.traces[sc]?.years || []).map(r =>
             [r.period_start && r.period_end ? `${r.period_start} 至 ${r.period_end}` : r.period_end ?? r.year, ...['revenue','net_income','shares','cash_per_share'].map(k => r[k] == null ? '—' : Number(r[k]).toLocaleString(undefined, { maximumFractionDigits: 3 }))])),
@@ -4358,7 +4369,9 @@ window.__ModuleLoader__.load({
         Boolean(summary) &&
         (summary.valuationBasis === 'unavailable' || summary.buyPrice == null)
       const implied = summary?.implied || {}
-      const impliedText = financial
+      const impliedText = summary?.terminalMode === 'finite_explicit_zero'
+        ? t('finiteBasis')
+        : financial
         ? `${t('impliedRoe')}: ${implied.roe == null ? t('impliedNone') : pct(implied.roe)} · ${t('impliedExit')}: ${implied.exitMultiple == null ? t('impliedNone') : multiple(implied.exitMultiple)}`
         : `${t('impliedGrowth')}: ${implied.growth == null ? t('impliedNone') : pct(implied.growth)} · ${t('impliedExit')}: ${implied.exitMultiple == null ? t('impliedNone') : multiple(implied.exitMultiple)}`
 
@@ -4630,7 +4643,7 @@ window.__ModuleLoader__.load({
                             : 'sell',
                   }),
                 ),
-                valuationUnavailable || ['coal_finite','exhaustible'].includes(summary.terminalMode)
+                valuationUnavailable || summary.fixedDividends || ['coal_finite','exhaustible'].includes(summary.terminalMode)
                   ? null
                   : h('p', { className: 'xb-implied' }, impliedText),
                 h(

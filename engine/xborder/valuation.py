@@ -15,6 +15,7 @@ EPS/BVPS.  They are *not* added again as a cash flow, avoiding double counting.
 from __future__ import annotations
 
 from copy import deepcopy
+from dataclasses import replace
 from math import isfinite
 from statistics import median
 from typing import Callable
@@ -445,8 +446,8 @@ def price_for_hurdle(projection: Projection, hurdle: float) -> float | None:
     return pv if isfinite(pv) else None
 
 
-def solve_irr(price: float, projection: Projection) -> float | None:
-    if price <= 0:
+def solve_irr(price: float | None, projection: Projection) -> float | None:
+    if price is None or not isfinite(price) or price <= 0:
         return None
     if projection.terminal_mode == "coal_finite":
         coal = projection.bridge.get("coal_reserves") or {}
@@ -472,7 +473,7 @@ def solve_irr(price: float, projection: Projection) -> float | None:
 
     low = (
         -0.95
-        if projection.terminal_mode in ("exhaustible", "coal_finite", "nuclear_lifecycle")
+        if projection.terminal_mode in ("exhaustible", "coal_finite", "nuclear_lifecycle", "finite_explicit_zero")
         else max(-0.95, projection.perpetual_growth + 1e-6)
     )
     if projection.terminal_mode == "coal_finite" and coal.get("noncoal_tail_mode") == "continue":
@@ -844,6 +845,11 @@ def evaluate(
     projections = chain.projections()
     if not projections.get("base"):
         return {}
+    if (projections["base"].terminal_mode == "finite_explicit_zero" and history.company.price_currency != history.company.financial_currency
+            and (not history.fx_current or not isfinite(history.fx_current) or history.fx_current <= 0)):
+        if driver_model is not None:
+            driver_model["valuation_error"] = "缺少有效的报价币与财报币换算率"
+        return {}
     results: dict[str, ValuationResult] = {}
     current = history.current_price_fin
     fx_current = history.fx_current if history.fx_current and history.fx_current > 0 else 1.0
@@ -859,10 +865,12 @@ def evaluate(
         if invalid:
             final = projection.years[-1] if projection.years else None
             last_cash = cash_flow_value(projection, final) if final else None
+            terminal_input = (f"显式期 {len(projection.years)} 年、终值 0、期后账面不计"
+                              if projection.terminal_mode == "finite_explicit_zero" else f"永续 g={projection.perpetual_growth}")
             reason = (
                 f"{scenario} 情景 DCF 不适用：折现率 {invalid}，"
                 f"终年现金流 {last_cash}，"
-                f"永续 g={projection.perpetual_growth}；请核对现金流、股本及终值适用条件"
+                f"{terminal_input}；请核对现金流、股本及终值适用条件"
             )
             if driver_model is not None:
                 driver_model["valuation_error"] = reason
@@ -877,7 +885,19 @@ def evaluate(
             warnings.append("当前价反解未给出单值（区间无解、非单调现金路径或公式不适用）；各指定折现率的价格独立计算。")
         if any(value <= 0 for value in hurdle_prices.values()):
             warnings.append("模型股权价值非正：保留原始值，未换模型；不生成买卖区间结论")
-        if scenario == "base":
+        horizon_sensitivity = None
+        if projection.terminal_mode == "finite_explicit_zero":
+            from .insurance_parts import HORIZON_CASES
+            rate = settings.buy_hurdle
+            cases = []
+            for years in HORIZON_CASES:
+                truncated = replace(projection, years=projection.years[:years])
+                value = price_for_hurdle(truncated, rate)
+                cases.append(dict(years=years, price_fin=value, price_quote=value / fx_current,
+                                  current_irr=solve_irr(current, truncated)))
+            horizon_sensitivity = dict(hurdle=rate, cases=cases,
+                                       basis=projection.bridge["insurance_parts"]["terminal_basis"])
+        elif scenario == "base":
             (
                 implied_growth,
                 implied_multiple,
@@ -897,7 +917,7 @@ def evaluate(
         )
         if distance_kind == "overlap":
             warnings.append(OVERLAPPING_PRICES)
-        if (projection.terminal_mode == "coal_finite" and projection.cash_flow_basis == "dps") or chain.profile == "insurance_sotp":
+        if projection.terminal_mode == "coal_finite" and projection.cash_flow_basis == "dps":
             zone, distance, distance_kind = "unknown", None, "unknown"
             warnings.append("股息现值仅包含计划分配及单列期末价值。留存部分未完整计价。")
         results[scenario] = ValuationResult(
@@ -911,6 +931,7 @@ def evaluate(
             current_price_fin=history.current_price_fin,
             implied_growth=implied_growth,
             implied_exit_multiple=implied_multiple,
+            horizon_sensitivity=horizon_sensitivity,
             implied_roe=implied_roe,
             warnings=warnings,
             price_currency=history.company.price_currency,
@@ -1073,7 +1094,7 @@ def classify_price(
     for choosing quote or financial currency; this function never converts.
     """
 
-    if current_price is None or current_price <= 0 or buy_price is None or buy_price <= 0 or sell_price is None or sell_price <= 0:
+    if current_price is None or not isfinite(current_price) or current_price <= 0 or buy_price is None or buy_price <= 0 or sell_price is None or sell_price <= 0:
         return "unknown", None, "unknown"
     if buy_price > sell_price:
         return "unknown", None, "overlap"

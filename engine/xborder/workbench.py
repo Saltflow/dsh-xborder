@@ -331,6 +331,9 @@ def coal_input_template(bundle, years, model="coal"):
 
 
 def prepare(bundle, snapshot=None, request=None):
+    base = (bundle.valuations or {}).get("base")
+    if base and base.projection.terminal_mode == "finite_explicit_zero":
+        bundle.forecast_years = len(base.projection.years)
     snapshot = snapshot or make_snapshot(bundle)
     original = restore(snapshot)
     model = (request or {}).get("model_id") or bundle.driver_model.get("profile")
@@ -409,6 +412,7 @@ def prepare(bundle, snapshot=None, request=None):
         prices_cny={s: {str(r): in_cny(p, v.price_currency) for r, p in v.hurdle_prices_quote.items()}
                     for s, v in bundle.valuations.items()},
         chart_notes=["历史实际值保持原样；所有预测使用当前已计算假设。",
+            "显式期 30 年、终值 0、期后账面不计；DCF 图末点为最后一次派息后剩余现金流现值0。" if base_projection and base_projection.terminal_mode == "finite_explicit_zero" else
             "DCF图仅展示预测窗口，末点包含后续现金价值，不是寿命末终值。"])
 
 

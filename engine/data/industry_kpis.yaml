@@ -508,6 +508,12 @@ companies:
     insurance_disclosures:
       period_end: "2026-09-30"
       published: "2026-10-30"
+      # Listed subsidiary identity, not model routing; see ownership source below.
+      provider_entities: {property: "02328"}
+      periods:
+        fy: {period_end: "2025-12-31", published: "2026-03-26"}
+        prior_interim: {period_end: "2025-09-30", published: "2025-10-30"}
+        interim: {period_end: "2026-09-30", published: "2026-10-30"}
       accounting: "中国企业会计准则，金额均为人民币百万元，股本为股。"
       # 财险为人保财险子公司，香港财险等其余业务在集团对账项。
       ownership: {property: 0.6898, life: 0.80, health: 0.9545}

@@ -297,6 +297,68 @@ class EastmoneyProvider:
     def __init__(self, cache: Cache):
         self.cache = cache
 
+    def insurance_rows(self, report: str, field: str, identity: str) -> list[dict]:
+        """Preserve dated raw insurance observations; share the existing HTTP cache."""
+        params = dict(reportName=report, columns="ALL", filter=f'({field}="{identity}")',
+                      pageNumber=1, pageSize=1000, sortColumns="REPORT_DATE", sortTypes=-1,
+                      source="F10", client="PC")
+        rows = []
+        while True:
+            response = self.cache.get_json(EM_BASE, params=params, headers={"Referer": EM_REFERER})
+            payload = response.payload
+            result = payload.get("result") if isinstance(payload, dict) else None
+            if not isinstance(result, dict) or not result.get("data"):
+                raise DataUnavailable(f"{report} {field}={identity}: {payload.get('message') if isinstance(payload, dict) else 'invalid response'}")
+            source = f"Eastmoney {report} {field}={identity} page={params['pageNumber']} sha256={response.sha256}"
+            if any(str(r.get(field)) != str(identity) for r in result["data"]):
+                raise DataUnavailable(f"{report} 返回与 {field}={identity} 不一致的发行人记录")
+            rows.extend({**r, "source": source, "cache_stale": response.stale,
+                         "refresh_failed": response.refresh_failed} for r in result["data"])
+            if params["pageNumber"] >= int(result.get("pages") or 1):
+                return rows
+            params["pageNumber"] += 1
+
+    def insurance_financials(self, company, disclosures, quote):
+        from ..insurance_data import assemble, segment_observations
+        errors, income, balance, segments = [], [], [], {}
+
+        def read(report, field, identity):
+            try:
+                rows = self.insurance_rows(report, field, identity)
+                if any(r["refresh_failed"] or r["cache_stale"] for r in rows):
+                    errors.append(f"{report} {identity} 使用已有缓存：stale={any(r['cache_stale'] for r in rows)}，"
+                                  f"refresh_failed={any(r['refresh_failed'] for r in rows)}")
+                return rows
+            except DataUnavailable as error:
+                errors.append(str(error))
+                return []  # Explicit diagnostics retained; never fabricate a period.
+
+        if company.market == "HK":
+            raw = read("RPT_HKF10_FN_INCOME", "SECURITY_CODE", company.key.split(".")[0].zfill(5))
+        else:
+            raw = read(A_INCOME, "SECUCODE", (company.eastmoney or company.key).replace(".SS", ".SH"))
+        orgs = {r.get("ORG_CODE") for r in raw if r.get("ORG_CODE")}
+        if len(orgs) == 1:
+            org = next(iter(orgs))
+            income = read(A_INCOME, "ORG_CODE", org)
+            balance = read("RPT_F10_FINANCE_IBALANCE", "ORG_CODE", org)
+        else:
+            errors.append(f"发行人 ORG_CODE 缺失或不唯一：{sorted(orgs)}")
+        for part, code in disclosures.get("provider_entities", {}).items():
+            rows = read("RPT_HKF10_FN_INCOME", "SECURITY_CODE", str(code).zfill(5))
+            try:
+                segments[part] = segment_observations(rows, part)
+            except ValueError as error:
+                errors.append(f"{part} 结构化分部损益：{error}")
+            periods = sorted({str(r.get("REPORT_DATE"))[:10] for r in rows})
+            standards = sorted({str(r.get("ACCOUNT_STANDARD")) for r in rows})
+            errors.append(f"{part} 接口取得 {len(periods)} 期，最近期间 {periods[-4:]}，准则 {standards}；"
+                          f"兼容会计口径损益 {len(segments.get(part, []))} 期，仍须逐项满足季度与披露日证据。")
+        result = assemble(disclosures, income, balance, segments, quote, errors)
+        result["issuer_evidence"] = [dict(security=r.get("SECUCODE", r.get("SECURITY_CODE")),
+            org_code=r.get("ORG_CODE"), source=r["source"]) for r in raw[:1]]
+        return result
+
     # ------------------------------------------------------------------
     # A-share
     # ------------------------------------------------------------------

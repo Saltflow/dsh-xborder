@@ -221,6 +221,8 @@ def investor_dividend_valuation(
         return {"available": False, "reason": "FCFF/FCFE 可分配现金不是实际股息，不能计算税后DDM"}
     if not assume_forecast_dividends:
         return {"available": False, "reason": "必须显式采用预测股息及终值分配假设"}
+    if projection.terminal_mode == "finite_explicit_zero":
+        return {"available": False, "reason": "本轮不提供整体税后估值；退出税费未建模。当前模型仅计有限期股息，期后终值为0，不含退出收入。"}
     if projection.terminal_mode not in ("perpetual", "exhaustible", "equity_reinvestment"):
         return {"available": False, "reason": "此终值类型没有可验证的股息路径"}
     if not isinstance(tax_context, dict):

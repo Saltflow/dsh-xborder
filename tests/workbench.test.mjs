@@ -118,6 +118,72 @@ test('insurance payouts at a flat terminal dividend carry no whole-company tradi
   assert.doesNotMatch(text(panel),/有限期股息现值/)
 })
 
+test('insurance finite horizon sensitivity and zero terminal reach the workbench and page', async () => {
+  const fixture = spawnSync(python, ['-B', '-c', `import json
+from tests.test_insurance_parts import insurance_bundle
+from xborder.cli import _bundle_json
+print(json.dumps(_bundle_json(insurance_bundle())))`], {
+    encoding:'utf8', env:{...process.env, PYTHONPATH:'engine', PYTHONUTF8:'1'},
+  })
+  assert.equal(fixture.status, 0, fixture.stderr)
+  const data = JSON.parse(fixture.stdout)
+  const summary = host.summarize(data)
+  assert.equal(summary.fixedDividends, false)
+  assert.match(summary.terminalBasis, /显式期 30 年、终值 0、期后账面不计/)
+  assert.equal(summary.zone, 'buy')
+  assert.equal(summary.forecastYears, 30)
+  assert.ok(Math.abs(summary.distance - (1 - 4.2415 / 4.8747964894)) < .00001)
+  assert.equal(data.charts.operating.metrics[0].forecast.base.length, 30)
+  assert.equal(summary.driverModel.trajectories.base.terminalMultiple, 0)
+  const panel = harness().render('ValuationWorkbench', {workspace:data.workbench,summary,onResult(){},onDirty(){}})
+  assert.match(text(panel), /显式期长度敏感性.*7%.*当前价隐含折现率/)
+  assert.deepEqual(Array.from(summary.horizonSensitivity.cases, row => row.years), [15,20,25,30])
+  assert.doesNotMatch(text(panel), /1×|退出 P\/B|基准账面现值/)
+  for (const lang of ['zh', 'en']) {
+    const app = harness(async url => ({ok:true, json:async () => url.includes('/cached') ? {ok:true,entries:[]} : {ok:true,summary}}))
+    const page = () => app.render('Page', {locale:{getSnapshot:() => ({active:lang})}})
+    find(page(), n => n.type === 'form').props.onSubmit({preventDefault(){}})
+    await tick()
+    const implied = text(find(page(), n => n.props.className === 'xb-implied'))
+    assert.match(implied, lang === 'zh' ? /显式期 30 年、终值 0、期后账面不计/ : /30 explicit years; terminal value 0; post-horizon book value excluded/)
+    assert.doesNotMatch(implied, /ROE|超出|growth/i)
+    const verdict = find(page(), n => typeof n.type === 'function' && n.type.name === 'Verdict')
+    assert.match(text(verdict.type(verdict.props)), lang === 'zh' ? /终值 0/ : /terminal value 0/)
+    const chart = app.render('OperatingChart', {summary, t:k=>k, scenario:'base', showForecast:true})
+    assert.match(chart.props.note, /finiteBasis/)
+  }
+})
+
+test('insurance horizon table follows custom buy hurdles through replay and host summary', () => {
+  const fixture = spawnSync(python, ['-B', '-c', `import json
+from tests.test_insurance_parts import insurance_bundle
+from xborder.cli import _bundle_json
+from xborder.workbench import calculate, prepare
+print(json.dumps([_bundle_json(calculate(prepare(insurance_bundle(r))["recipe"])) for r in (.06,.07,.0825)]))`], {
+    maxBuffer: 8 * 1024 * 1024, // Three complete 30-year replay payloads exceed spawnSync's default buffer.
+    encoding:'utf8', env:{...process.env, PYTHONPATH:'engine', PYTHONUTF8:'1'},
+  })
+  assert.equal(fixture.status, 0, fixture.stderr)
+  const results = JSON.parse(fixture.stdout)
+  for (const data of results) {
+    const summary = host.summarize(data), rate = data.hurdles.buy
+    const label = {0.06:'6%', 0.07:'7%', 0.0825:'8.25%'}[rate]
+    assert.equal(summary.horizonSensitivity.hurdle, rate)
+    assert.equal(data.workbench.business.hurdle, rate)
+    const panel = harness().render('ValuationWorkbench', {workspace:data.workbench,summary,onResult(){},onDirty(){}})
+    const content = text(panel)
+    assert.ok(content.includes(`显式期长度敏感性 · ${label}`))
+    assert.ok(content.includes(`${label} CNY/股`) && content.includes(`${label} HKD/股`))
+    const base = data.valuations.base
+    summary.horizonSensitivity.cases.forEach((row, i) => {
+      const expected = base.years.slice(0,row.years).reduce((total,y,j) => total + y.dps / (1+rate)**(j+1),0)
+      assert.ok(Math.abs(row.price_fin - expected) < 1e-10)
+      assert.equal(row.current_irr, results[1].valuations.base.horizon_sensitivity.cases[i].current_irr)
+    })
+    assert.equal(summary.horizonSensitivity.cases[3].price_quote, summary.buyPrice)
+  }
+})
+
 test('custom role rates drive the verdict, KPI colour, price legend and dated DCF table in both languages', async () => {
   const hurdles = {sell:0.06, buy:0.0825, sensitivity:0.105, grid:[0.06,0.0825,0.105]}
   const base = {...payload.valuations.base, buy_price_quote:12, sell_price_quote:14,

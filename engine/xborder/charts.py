@@ -63,8 +63,8 @@ def _finite(value: Any) -> float | None:
 def _value_kind_for(projection, profile: str | None, *, etf: bool = False) -> tuple[str, str]:
     if etf:
         return "etf_pv", "每份可分配利润的折现值"
-    if profile == "insurance_sotp":
-        return "dividend_pv", "每股分红现值"
+    if projection.terminal_mode == "finite_explicit_zero":
+        return "dividend_pv", "30年每股股息现值（终值0）"
     if projection.cash_flow_basis == "dps":
         return "dividend_pv", "每股分配现值"
     return "equity", "每股股权价值"
@@ -400,7 +400,8 @@ def build_charts(bundle: ReportBundle) -> dict[str, Any]:
         "model": profile,
         "valuation_basis": bundle.valuation_basis,
         "windows": {
-            "forecast_years": bundle.forecast_years,
+            "forecast_years": (len(bundle.valuations["base"].projection.years)
+                               if profile == "insurance_sotp" and "base" in bundle.valuations else bundle.forecast_years),
             "history_years": len(years),
             "first_fiscal": years[0].year if years else None,
             "last_fiscal": years[-1].year if years else None,
@@ -413,6 +414,7 @@ def build_charts(bundle: ReportBundle) -> dict[str, Any]:
         "sources": _sources(bundle, profile),
         "notes": [
             "图表数据由 Python 生成；客户端只格式化与绘制，不推算估值、股息或期间。",
+            *(["显式期 30 年、终值 0、期后账面不计"] if profile == "insurance_sotp" else []),
             "不可用项必须显示原因，不用空序列或零代替。",
         ],
         "currency": {

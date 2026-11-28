@@ -163,6 +163,8 @@ def _bundle_json(bundle: ReportBundle) -> dict:
                 "current_irr": result.current_irr,
                 "implied_discount_rate": result.implied_discount_rate,
                 "implied_growth": result.implied_growth,
+                **({"horizon_sensitivity": result.horizon_sensitivity}
+                   if result.horizon_sensitivity is not None else {}),
                 "implied_roe": result.implied_roe,
                 "perpetual_growth": result.projection.perpetual_growth,
                 "cash_flow_basis": result.projection.cash_flow_basis,
@@ -272,7 +274,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     if base is None:
         reason = ""
         if isinstance(bundle.driver_model, dict):
-            reason = str(bundle.driver_model.get("reason") or "")
+            reason = str(bundle.driver_model.get("valuation_error") or bundle.driver_model.get("reason") or "")
         print(
             f"{bundle.target.company.name}: current={current:.2f} "
             f"未估值（行业模型不可用：{reason or '关键经营数据不足'}；"
@@ -290,10 +292,11 @@ def cmd_report(args: argparse.Namespace) -> int:
             f"appraisal={display_buy} issue={issue} (交易口径)"
         )
     else:
-        scope = ("distribution_pv" if (bundle.driver_model or {}).get("profile") == "insurance_sotp"
-                 or (base.projection.terminal_mode == "coal_finite" and base.projection.cash_flow_basis == "dps") else "buy")
+        scope = "distribution_pv" if base.projection.terminal_mode == "coal_finite" and base.projection.cash_flow_basis == "dps" else "buy"
         print(f"{bundle.target.company.name}: current={current:.2f} "
               f"{settings.buy_hurdle * 100:g}%_{scope}={display_buy} {distance}")
+        if base.horizon_sensitivity:
+            print(base.horizon_sensitivity["basis"])
     return 0
 
 

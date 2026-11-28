@@ -886,6 +886,16 @@ def _terminal_cross_check(bundle: ReportBundle) -> tuple[str, str]:
     terminal = terminal_value_at_horizon(projection, bundle.hurdles["buy"])
     growth = projection.perpetual_growth
     final = projection.years[-1] if projection.years else None
+    if projection.terminal_mode == "finite_explicit_zero":
+        data = base.horizon_sensitivity
+        rate = _rate(data["hurdle"])
+        unit, quote = bundle.target.company.financial_currency, bundle.target.company.price_currency
+        table = md_table(["显式期（年）", f"{rate} 每股价值（{unit}）", f"{rate} 每股价值（{quote}）", "当前价隐含折现率"], [
+            [str(row["years"]), _num(row["price_fin"], 4), _num(row["price_quote"], 4), _pct(row["current_irr"], 2)]
+            for row in data["cases"]])
+        return f"**显式期长度敏感性（{rate}，基准经营及派息路径）**\n\n" + table, (
+            data["basis"] + f"各档只截取同一路径，均不回收期末权益。15/20/25/30年由用户选择，非历史分位；折现率跟随当前买入门槛 {rate}。"
+            "集团盈利能力不衰减（含对账项）属于研究假设；当前价缺失或无解时隐含折现率显示—。")
     if projection.terminal_mode == "coal_finite":
         coal = projection.bridge["coal_reserves"]
         currency = bundle.target.company.financial_currency
@@ -1045,6 +1055,11 @@ def _implied_table(bundle: ReportBundle) -> str:
     )
     missing_text = "未生成（同链不可解）" if driver_active else "超出区间"
     rows: list[list[str]] = []
+    if result.projection.terminal_mode == "finite_explicit_zero":
+        return md_table(["指标", "结果"], [
+            ["固定30年股息路径及终值0，当前价隐含折现率", _current_irr(result)],
+            ["预测期后假设", result.projection.bridge["insurance_parts"]["terminal_basis"]],
+        ])
     if profile in ("coal", "mineral_mining"):
         return md_table(["指标", "结果"], [
             ["基准路径对应的当前价隐含折现率", _current_irr(result)],
@@ -1252,7 +1267,7 @@ def _estimated_items(bundle: ReportBundle) -> list[str]:
     if bundle.target.company.is_financial or any(
         peer.company.is_financial for peer in bundle.peers
     ):
-        items.append("银行/金融不适用 FCF；估值用 ROE/BVPS，FCF 列显示为 N/M。")
+        items.append("金融企业的 FCF 列显示为 N/M，估值口径见第 1 节。")
     keys = {bundle.target.company.key, *(peer.company.key for peer in bundle.peers)}
     if "601088.SS" in keys:
         items.append(
@@ -1281,7 +1296,9 @@ def _missing_items(bundle: ReportBundle) -> list[str]:
             "标准财务表未完整披露能源业务的产量、实现价格、单位成本、储量与资源接续；"
             "能源模型用收入与净利率作为合并代理，没有逐矿/逐项目建模。"
         )
-    if sector == "financial":
+    if (bundle.industry or {}).get("profile") in ("insurance", "insurance_sotp") or (bundle.driver_model or {}).get("profile") in ("insurance", "insurance_sotp"):
+        items.append("保险偿付能力、其他综合收益和资本交易可能改变可分配股息与退出时的归母权益。")
+    elif (bundle.driver_model or {}).get("profile") == "bank" or bundle.target.company.subsector == "bank":
         items.append(
             "银行的分部不良率、房地产敞口、资本充足率明细未进入模型；"
             "这些是 ROE 假设的重要背景，但不做机械量化。"
@@ -1700,7 +1717,13 @@ def _driver_section(bundle: ReportBundle) -> str:
                       f"报价日 {oil.get('valuation_date')}，储量披露基准日 {oil.get('reserve_date')}，"
                       f"扣除期间开采后的期初估计 {oil.get('opening_reserves_mmboe')} 百万桶油当量。",
                       f"{oil.get('basis', '')}。依据 {oil.get('sources', '')}。", ""])
-    if cash_bridge.get("annual_path"):
+    if cash_bridge.get("insurance_parts"):
+        lines.extend(["**基准归母权益变动（CNY 百万）**", "",
+                      md_table(["年", "ROE", "期初权益", "归母利润", "股息", "留存", "期末权益"],
+                               [[str(row["year"]), _pct(row["roe"], 2), *[f"{row[k]/1e6:,.2f}" for k in
+                                 ("opening_equity", "net_income", "dividends", "retained", "closing_equity")]]
+                                for row in cash_bridge["annual_path"]])])
+    elif cash_bridge.get("annual_path"):
         lines.extend(["**逐年盈利、资金留存与现金桥（财报币百万）**", ""])
         fields = ["net_income", "reinvestment", "cash_before_funding", "cash_used", "equity_raised", "new_shares", "closing_shares", "fcfe", "dividends", "opening_equity", "closing_equity"]
         lines.append(md_table(["年", "归母利润", "再投资", "融资前现金", "使用储备", "增发金额", "新增百万股", "期末百万股", "可分配现金", "股息", "期初权益", "期末权益"],
@@ -1901,7 +1924,7 @@ def _industry_section(bundle: ReportBundle) -> str:
 
 def _failure_reason(bundle: ReportBundle) -> str:
     model = bundle.driver_model or {}
-    reason = str(model.get("reason") or "").strip()
+    reason = str(model.get("valuation_error") or model.get("reason") or "").strip()
     if reason:
         return reason
     for item in [*bundle.model_failure, *bundle.data_notes]:
@@ -2204,14 +2227,20 @@ def _business_lines(bundle, model):
     lines = ["## 这门生意值多少", "", card["description"], "",
              md_table(["情景", "经营假设", f"{_rate(card['hurdle'])} 每股现值（{unit}）"], rows), ""]
     if card["parts"]:
-        parts = [[p["label"], *[_price(p["values"].get(s), unit) for s, _ in scenarios]] for p in card["parts"]]
-        parts.append(["合计", *[_price(card["prices"][s], unit) for s, _ in scenarios]])
+        def part_price(value):
+            return _num(value, 4) if model == "insurance_sotp" else _price(value, unit)
+        parts = [[p["label"], *[part_price(p["values"].get(s)) for s, _ in scenarios]] for p in card["parts"]]
+        parts.append(["合计", *[part_price(card["prices"][s]) for s, _ in scenarios]])
+        headers = ["业务", "悲观", "基准", "乐观"]
         lines.extend([card.get("parts_title", f"分部估值（{unit}/股）"), "",
-                      md_table(["业务", "悲观", "基准", "乐观"], parts), ""])
+                      md_table(headers, parts), ""])
     return lines
 
 
 def render_report(bundle: ReportBundle) -> str:
+    base = (bundle.valuations or {}).get("base")
+    if base and base.projection.terminal_mode == "finite_explicit_zero":
+        bundle.forecast_years = len(base.projection.years)
     buy = _rate(bundle.hurdles["buy"])
     sell = _rate(bundle.hurdles["sell"])
     grid = " / ".join(_rate(r) for r in bundle.hurdles["grid"])
@@ -2224,9 +2253,7 @@ def render_report(bundle: ReportBundle) -> str:
     base = bundle.valuations.get("base") if bundle.valuations else None
     current = bundle.target.current_price
     model = (bundle.driver_model or {}).get("profile")
-    coal_dividends = bool(base and base.projection.terminal_mode == "coal_finite" and base.projection.cash_flow_basis == "dps")
-    distribution_only = coal_dividends or model == "insurance_sotp"
-    distribution_label = "有限期股息现值" if coal_dividends else "固定分配情景股息现值"
+    distribution_only = bool(base and base.projection.terminal_mode == "coal_finite" and base.projection.cash_flow_basis == "dps")
     buy_price = base.buy_price_quote if base else None
     sell_price = base.sell_price_quote if base else None
     status = (
@@ -2291,7 +2318,7 @@ def render_report(bundle: ReportBundle) -> str:
             "核电资产级 DCF 与交易桥接完成前，隐含折现率/买入区暂不生成。"
         )
     elif distribution_only:
-        lines.append(f"> **{distribution_label}**　{buy} 折现率下每股 {_price(buy_price, company.price_currency)}。"
+        lines.append(f"> **有限期股息现值**　{buy} 折现率下每股 {_price(buy_price, company.price_currency)}。"
                      "只计入情景中的股息和期末分配；未分配资产的其余价值尚未估计。")
     else:
         lines.append(
@@ -2300,6 +2327,8 @@ def render_report(bundle: ReportBundle) -> str:
             f"{sell} hurdle 卖出价约 {_price(sell_price, company.price_currency)}。"
             f"当前价对应基准隐含折现率 **{_current_irr(base)}**；{status}，{gap_text}。"
         )
+        if base.horizon_sensitivity:
+            lines.append("> 前提：" + base.horizon_sensitivity["basis"])
     if bundle.valuation_basis == "pro_forma_nuclear":
         anchors = {
             item.get("key"): item.get("value")
@@ -2353,7 +2382,8 @@ def render_report(bundle: ReportBundle) -> str:
             ["当前价对应基准隐含折现率", _current_irr(base)],
             ["判断", status],
             [f"距 {buy} 买入价", gap_text],
-            ["误差边界", "未估计统计误差；终值/储量寿命、正常化利润率及折现率均需做敏感性分析"],
+            ["误差边界", "留存资本的盈利能力与30年截断均为研究假设；终值0、期后账面不计" if model == "insurance_sotp" else
+             "未估计统计误差；终值/储量寿命、正常化利润率及折现率均需做敏感性分析"],
         ]
     if not unavailable and company.price_currency != company.financial_currency:
         rows.insert(
@@ -2379,6 +2409,8 @@ def render_report(bundle: ReportBundle) -> str:
         )
     elif distribution_only:
         lines.append("估值覆盖各分部计划分配给股东的现金。未设变现路径的留存收益和资产仍待单独估值。")
+    elif base.projection.terminal_mode == "finite_explicit_zero":
+        lines.append(f"买入和卖出门槛分别为 {buy} 和 {sell}。两档价格均只折现30年普通股分红；终值0、期后账面不计。")
     else:
         lines.append(
             f"**价格纪律的解释**：买入门槛为 {buy}，卖出门槛为 {sell}。"
@@ -2390,7 +2422,8 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append(f"**公司**：{company.name}（{company.name_en}）  ")
     lines.append(f"**市场 / 代码**：{company.market} / {company.key}  ")
-    lines.append(f"**行业**：{SECTOR_LABELS.get(company.sector, company.sector)} / {company.subsector}  ")
+    subsector = {"bank": "银行", "insurance": "保险"}.get(company.subsector, company.subsector)
+    lines.append(f"**行业**：{SECTOR_LABELS.get(company.sector, company.sector)} / {subsector}  ")
     lines.append(f"**业务**：{company.description}")
     lines.append("")
     lines.extend(_model_text(bundle))
@@ -2438,7 +2471,7 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append(
         f"注：年化按各公司实际财年区间计算（{len(bundle.target.years)}个财年通常对应"
         f"{max(0, len(bundle.target.years) - 1)}个年度间隔）；"
-        "银行 FCF 不适用，以 N/M 表示。"
+        "金融企业 FCF 不适用，以 N/M 表示。"
     )
     lines.append("")
     lines.append("### 2.2 当前估值与股东回报")
@@ -2601,6 +2634,9 @@ def render_report(bundle: ReportBundle) -> str:
         elif base.projection.terminal_mode == "exhaustible":
             endpoint = (final_row.fcf / final_row.shares if base.projection.cash_flow_basis == "fcff" else final_row.dps) if final_row else None
             endpoint_note = "油气标的按探明储量有限期，储量耗尽后不永续；无退出 PE/PB。"
+        elif base.projection.terminal_mode == "finite_explicit_zero":
+            endpoint = final_row.dps
+            endpoint_note = "末年每股分红；显式期30年、终值0、期后账面不计，期限敏感性见5.1。"
         elif base.projection.terminal_mode == "equity_reinvestment":
             endpoint = base.projection.bridge.get("steady_cash_per_share")
             endpoint_note = "稳态归母盈利扣g/ROE所需留存后的每股现金；非公司分红指引。"
@@ -2724,7 +2760,9 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(_implied_table(bundle))
         lines.append("")
         summary = growth_summary(bundle.target)
-        if bundle.target.company.sector == "financial":
+        if base.projection.terminal_mode == "finite_explicit_zero":
+            lines.append(f"15/20/25/30年股息路径的隐含折现率及{buy}现值见5.1。")
+        elif bundle.target.company.sector == "financial":
             lines.append(
                 "银行不报告“隐含ROE/PB”单变量解：永续 DCF 固定 "
                 f"g={base.projection.perpetual_growth * 100:.1f}% 与派息现金流，"
@@ -2905,7 +2943,9 @@ def render_report(bundle: ReportBundle) -> str:
             f"模型：{workspace['model']['name']}；版本：{workspace['recipe']['model_version']}",
             f"资料快照：{workspace['recipe']['snapshot']['id']}；结果：{workspace['result_id']}", ""])
         lines.append("经营公式见第 1 节。")
-        lines.append("参数为小数原值；逐年列表按预测年份排列；末期条件延续到生命周期尾部。")
+        lines.append("参数为小数原值；显式期30年，短参数路径的末值延续；终值0、期后账面不计。"
+                     if base and base.projection.terminal_mode == "finite_explicit_zero" else
+                     "参数为小数原值；逐年列表按预测年份排列；末期条件延续到生命周期尾部。")
         lines.append("")
         lines.append(md_table(["参数", "悲观", "基准", "乐观"], [
             [p["label"], *(_appendix_number(workspace["recipe"]["parameters"][s].get(p["key"]))

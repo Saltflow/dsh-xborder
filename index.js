@@ -287,11 +287,12 @@ function summarize(bundle) {
     pointInTimeWarning: sourceText('ttm_point_in_time_warning'),
   }
   const ttmProvenance = Object.values(ttmFields).some(value => value !== null) ? ttmFields : null
-  const modes = ['perpetual', 'equity_reinvestment', 'exhaustible', 'coal_finite', 'nuclear_lifecycle']
+  const modes = ['perpetual', 'equity_reinvestment', 'finite_explicit_zero', 'exhaustible', 'coal_finite', 'nuclear_lifecycle']
   const basisLabels = { fcff: 'FCFF 代理', fcfe: 'FCFE 代理', dps: 'DPS' }
   const validTerminal = bundle?.valuation_basis !== 'unavailable' &&
     modes.includes(base.terminal_mode) && Object.hasOwn(basisLabels, base.cash_flow_basis) &&
-    (base.terminal_mode !== 'nuclear_lifecycle' || base.cash_flow_basis === 'fcfe')
+    (base.terminal_mode !== 'nuclear_lifecycle' || base.cash_flow_basis === 'fcfe') &&
+    (base.terminal_mode !== 'finite_explicit_zero' || base.cash_flow_basis === 'dps')
   const mode = validTerminal ? base.terminal_mode : null
   const basis = validTerminal ? base.cash_flow_basis : null
   const model = bundle?.workbench?.recipe?.model_id ?? bundle?.driver_model?.profile
@@ -305,6 +306,8 @@ function summarize(bundle) {
       : `${basisLabels[basis]} 煤炭有限储量 DCF（含非煤约定尾值）`
   } else if (mode === 'exhaustible') {
     terminalBasis = `${basisLabels[basis]} 有限储量 DCF`
+  } else if (mode === 'finite_explicit_zero') {
+    terminalBasis = '显式期 30 年、终值 0、期后账面不计；只计期内股息现值'
   } else if (fixedDividends) {
     terminalBasis = '固定派息现值（末年每股分配持平）'
   } else if (mode === 'perpetual' || mode === 'equity_reinvestment') {
@@ -412,9 +415,6 @@ function summarize(bundle) {
           trajectories: Object.fromEntries(
             Object.entries(bundle.driver_model.projections || {}).map(
               ([key, projection]) => {
-                const financial = ['bank', 'insurance'].includes(
-                  bundle.driver_model.profile,
-                )
                 return [
                   key,
                   {
@@ -447,7 +447,9 @@ function summarize(bundle) {
     implied: {
       growth: number(base.implied_growth),
       roe: number(base.implied_roe),
+      exitMultiple: null,
     },
+    horizonSensitivity: mode === 'finite_explicit_zero' ? base.horizon_sensitivity ?? null : null,
     terminalBasis,
     cashFlowBasis: basis,
     terminalMode: mode,

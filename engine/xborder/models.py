@@ -399,6 +399,7 @@ class ValuationResult:
     zone: str = "unknown"
     distance: float | None = None
     distance_kind: str = "unknown"
+    horizon_sensitivity: dict | None = None
 
 
 @dataclass
