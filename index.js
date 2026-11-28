@@ -280,7 +280,7 @@ function summarize(bundle) {
       currentPrice: bundle.price, priceCurrency: 'CNY', currency: 'CNY', asOf: bundle.as_of,
       buyPrice: bundle.lifecycle?.hurdle_prices?.[String(hurdles.buy)]?.price ?? null,
       hurdles, hurdleNote: bundle.hurdle_note, zone: 'unknown', peers: [],
-      reit: { status: bundle.status, income: bundle.income, lifecycle: bundle.lifecycle,
+      reit: { status: bundle.status, code: bundle.error_code, message: bundle.message, dataErrors: bundle.data_errors || [], income: bundle.income, lifecycle: bundle.lifecycle,
         fiveYear: bundle.five_year, residualSensitivity: bundle.residual_sensitivity,
         refusal: bundle.refusal, fund: bundle.fund, rights: bundle.rights } }
   }
@@ -486,6 +486,33 @@ function readableError(stderr, fallback) {
   return preferred.replace(/^ERROR:\s*/i, '').slice(0, 500)
 }
 
+function outputError(error, code = 'bundle_invalid') {
+  return {ok: false, status: 'error', error: code, code,
+    message: `引擎输出不兼容或缺少字段，请重启 DSH 后重试：${String(error?.message || error)}`}
+}
+
+function engineResponse(bundle, markdown) {
+  const object = value => value && typeof value === 'object' && !Array.isArray(value)
+  try {
+    if (!object(bundle)) throw Error('bundle')
+    if (bundle.ok === false && bundle.code && bundle.message) return bundle
+    if (bundle.defaults) {
+      if (!object(bundle.defaults.recipe)) throw Error('defaults.recipe')
+    } else if (bundle.instrument_type === 'reit') {
+      for (const key of ['fund', 'rights', 'income', 'lifecycle', 'five_year', 'residual_sensitivity']) {
+        if (!object(bundle[key])) throw Error(`REIT ${key}`)
+      }
+      if (!bundle.fund.name || !bundle.code || typeof bundle.status !== 'string') throw Error('REIT identity/status')
+    } else if (!object(bundle.target) || typeof bundle.target.company !== 'string' || !bundle.target.company || !object(bundle.valuations) ||
+               (bundle.instrument_type && !['stock', 'etf'].includes(bundle.instrument_type))) {
+      throw Error('unknown bundle schema')
+    }
+    return {ok: true, summary: bundle.defaults ? null : summarize(bundle),
+      workbench: bundle.defaults || bundle.workbench || null, report: markdown,
+      generatedAt: new Date().toISOString()}
+  } catch (error) { return outputError(error) }
+}
+
 function runResearch(settings, symbol, refresh = false, signal = null, experiment = null) {
   return new Promise((resolvePromise) => {
     const enginePackage = join(settings.engineDir, 'xborder', '__main__.py')
@@ -528,7 +555,7 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
         },
       })
     } catch (error) {
-      rmSync(tempDir, { recursive: true, force: true })
+      try { rmSync(tempDir, { recursive: true, force: true }) } catch { /* preserve the spawn error */ }
       resolvePromise({
         ok: false,
         error: 'spawn-failed',
@@ -545,7 +572,7 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
       if (settled) return
       settled = true
       if (timer) clearTimeout(timer)
-      rmSync(tempDir, { recursive: true, force: true })
+      try { rmSync(tempDir, { recursive: true, force: true }) } catch { /* cleanup must not swallow a response */ }
       resolvePromise(value)
     }
 
@@ -571,6 +598,13 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
     child.on('close', (code) => {
       if (settled) return
       if (code !== 0) {
+        try {
+          const failure = JSON.parse(readFileSync(jsonPath, 'utf8'))
+          if (failure.ok === false && failure.status === 'error' && failure.code && failure.message) {
+            finish(failure)
+            return
+          }
+        } catch { /* legacy engine: use stderr below */ }
         finish({
           ok: false,
           error: experiment && code === 2 ? 'invalid-experiment' : 'research-failed',
@@ -584,19 +618,13 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
       try {
         const bundle = JSON.parse(readFileSync(jsonPath, 'utf8'))
         const markdown = readFileSync(markdownPath, 'utf8')
-        const success = {
-          ok: true,
-          summary: bundle.defaults ? null : summarize(bundle),
-          workbench: bundle.defaults || bundle.workbench || null,
-          report: markdown,
-          generatedAt: new Date().toISOString(),
-        }
-        if (!experiment) recordResearch(settings, success)
+        const success = engineResponse(bundle, markdown)
+        if (success.ok && !experiment) recordResearch(settings, success)
         finish(success)
       } catch (error) {
         finish({
           ok: false,
-          error: 'bad-output',
+          error: 'bad-output', code: 'bundle_invalid', status: 'error',
           message: String(error?.message || error),
           stderr: stderr.trim(),
         })
@@ -635,6 +663,8 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
 
 /** Pure helpers exposed for local smoke tests. */
 export const __test = {
+  runResearch,
+  engineResponse,
   summarize,
   hostMetrics,
   issueAuthToken,
@@ -705,6 +735,7 @@ function createResearchJob(settings, symbol, refresh, experiment = null, jobKey 
     promise: null,
   }
   job.promise = runResearch(settings, symbol, refresh, controller.signal, experiment)
+    .catch(error => outputError(error, 'host_error'))
   job.promise.finally(() => {
     if (activeResearch.get(jobKey) === job) activeResearch.delete(jobKey)
   })

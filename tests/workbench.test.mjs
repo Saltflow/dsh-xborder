@@ -64,6 +64,62 @@ print(json.dumps(build(*fixture())))`], {
 assert.equal(reitFixture.status, 0, reitFixture.stderr)
 const reitPayload = JSON.parse(reitFixture.stdout)
 
+test('Host returns structured errors for unknown or incomplete engine output', () => {
+  for (const broken of [null, {}, [], {instrument_type:'alien'},
+    {...reitPayload, fund:null}, {...reitPayload, income:null}, {...reitPayload, lifecycle:null},
+    {...reitPayload, hurdles:null}, {instrumentType:'reit', reit:undefined}]) {
+    const response = host.engineResponse(broken, 'fixture')
+    assert.equal(response.ok, false)
+    assert.equal(response.code, 'bundle_invalid')
+    assert.equal(response.status, 'error')
+    assert.ok(response.message.includes('重启 DSH'))
+    assert.doesNotThrow(() => JSON.stringify(response))
+  }
+  const dependency = {ok:false,status:'error',code:'dependency_missing',error:'dependency_missing',message:'install pypdf',installation_hint:'python -m pip install pypdf'}
+  assert.deepEqual(host.engineResponse(dependency, ''), dependency)
+  assert.equal(host.engineResponse(reitPayload, 'fixture').ok, true)
+  assert.equal(host.engineResponse(payload, 'fixture').ok, true)
+})
+
+test('REIT component renders a recovery message when Host versions or fields differ', () => {
+  const valid = host.summarize(reitPayload)
+  for (const locale of ['zh-CN', 'en-US']) {
+    for (const broken of [{...valid,reit:undefined}, {...valid,reit:{status:'conditional'}},
+      {...valid,hurdles:undefined}, null]) {
+      const view=harness(), t=key=>view.client.__test.translate(locale.split('-')[0],key)
+      const tree=view.render('ReitPanel',{summary:broken,result:null,t})
+      assert.ok(find(tree,n=>n.props.role==='alert'))
+      assert.ok(text(tree).includes(locale==='zh-CN'?'重启 DSH':'Restart DSH'))
+      assert.equal(nodes(tree).filter(n=>n.type?.name==='Metric').length,0)
+    }
+  }
+})
+
+test('Host child-process boundary preserves dependency errors and rejects malformed bundles', async () => {
+  const base = path.resolve('.tmp')
+  fs.mkdirSync(base, {recursive:true})
+  const root = fs.mkdtempSync(path.join(base, 'reit-host-errors-'))
+  try {
+    fs.mkdirSync(path.join(root, 'xborder'))
+    fs.writeFileSync(path.join(root, 'xborder', '__init__.py'), '')
+    const script = path.join(root, 'xborder', '__main__.py')
+    const settings = {engineDir:root,pythonCommand:path.resolve(python),cacheDir:root,timeoutMs:15000}
+    for (const failure of [null, {ok:false,status:'error',code:'dependency_missing',error:'dependency_missing',
+      message:'缺少 pypdf，请安装',installation_hint:'python -m pip install pypdf'}]) {
+      const body = JSON.stringify(failure || {instrument_type:'reit',fund:{name:'fixture'}})
+      fs.writeFileSync(script, `import sys\nfrom pathlib import Path\nPath(sys.argv[sys.argv.index('--json')+1]).write_text(${JSON.stringify(body)},encoding='utf-8')\nPath(sys.argv[sys.argv.index('--out')+1]).write_text('fixture',encoding='utf-8')\nsys.exit(${failure?1:0})\n`)
+      const result = await host.runResearch(settings, '508091')
+      assert.equal(result.ok, false)
+      assert.equal(result.code, failure ? 'dependency_missing' : 'bundle_invalid')
+      assert.equal(result.status, 'error')
+      if (failure) assert.equal(result.installation_hint, failure.installation_hint)
+    }
+  } finally {
+    assert.ok(path.resolve(root).startsWith(base + path.sep))
+    fs.rmSync(root, {recursive:true,force:true})
+  }
+})
+
 test('REIT Host refuses missing hurdle roles instead of inventing 7 percent', () => {
   const missing = structuredClone(reitPayload)
   delete missing.hurdles

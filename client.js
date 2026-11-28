@@ -29,6 +29,7 @@ window.__ModuleLoader__.load({
         reitPaid: '历史实派率', reitAvailable: '年化可供分配率', reitForward: '未来12个月预测分派率',
         reitLife: '生命周期 IRR', reitFive: '五年出售份额 IRR', reitHurdle: '{rate}% 对应价（元/份）',
         reitCurrent: '现价（元/份）', reitEstimated: '估计', reitObserved: '观察值',
+        reitVersionMismatch: 'REIT 数据版本不匹配或字段缺失，请重启 DSH 后重新研究。',
         reitShort: '不足12个月，观察区间实派', reitSnapshot: 'REIT 快照 JSON',
         reitRecalculate: '从快照重算', reitExport: '导出快照', reitImport: '导入快照',
         reitFailed: 'REIT 重算失败', reitTerms: '成立日 / 存续期 / 份额',
@@ -279,6 +280,7 @@ window.__ModuleLoader__.load({
         reitPaid: 'Historical paid yield', reitAvailable: 'Annual distributable yield', reitForward: 'Forward 12-month distribution yield',
         reitLife: 'Lifecycle IRR', reitFive: 'Five-year unit-sale IRR', reitHurdle: 'Price at {rate}% (CNY/unit)',
         reitCurrent: 'Current price (CNY/unit)', reitEstimated: 'Estimated', reitObserved: 'Observed',
+        reitVersionMismatch: 'REIT data version mismatch or missing fields. Restart DSH and research again.',
         reitShort: 'Observed interval, less than 12 months', reitSnapshot: 'REIT snapshot JSON',
         reitRecalculate: 'Recalculate snapshot', reitExport: 'Export snapshot', reitImport: 'Import snapshot',
         reitFailed: 'REIT recalculation failed', reitTerms: 'Founded / Contract term / Units',
@@ -4265,14 +4267,19 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ReitPanel({ summary, result, t, onResult }) {
+    function ReitPanel({ summary, result = {}, t, onResult }) {
+      result = result || {}
       const [draft, setDraft] = useState(() => JSON.stringify(result.workbench?.recipe || {}, null, 2))
       const [working, setWorking] = useState(false)
       const [error, setError] = useState('')
       const controller = useRef(null)
       useEffect(() => () => controller.current?.abort(), [])
       useEffect(() => { setDraft(JSON.stringify(result.workbench?.recipe || {}, null, 2)) }, [result.workbench])
-      const reit = summary.reit
+      const reit = summary?.reit
+      if (!reit || !reit.fund || !reit.income || !reit.lifecycle || !reit.fiveYear ||
+          typeof reit.status !== 'string' || !Number.isFinite(summary?.hurdles?.buy)) {
+        return h('section', {className: 'xb-result', role: 'alert'}, t('reitVersionMismatch'))
+      }
       const fmt = (v, percent = false) => v == null ? '—' : percent ? `${(v * 100).toFixed(2)}%` : Number(v).toFixed(4)
       const save = (content, extension) => {
         const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))

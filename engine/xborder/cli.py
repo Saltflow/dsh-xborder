@@ -10,6 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from . import __version__
+from .reit_errors import ReitError
 from .autoprovider import resolve_target
 from .config import Settings, resolve_peer_keys, settings_for
 from .events import events_from_candidates, save_events
@@ -609,6 +610,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
+    except ReitError as exc:
+        payload = exc.to_dict()
+        serialized = json.dumps(payload, ensure_ascii=False)
+        destination = getattr(args, "json", None) or getattr(args, "json_out", None)
+        if destination:
+            path = Path(destination)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(serialized, encoding="utf-8")
+        print(serialized)
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
     except (ValueError, KeyError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 2

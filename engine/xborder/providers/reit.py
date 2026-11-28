@@ -12,6 +12,7 @@ from ..models import Company
 from ..reit_data import (ReitData, ReitFund, ReitRights, assign_scopes,
                          decimal_text, period_coverage, restore_quarters)
 from .reit_tables import compact, parse_distribution, parse_quarter
+from ..reit_errors import ReitError, acquisition_error, pdf_reader
 
 BASE = "https://datacenter-web.eastmoney.com/api/data/v1/get"
 BASIC = "RPT_REITS_BS_BASICINFO"
@@ -36,11 +37,18 @@ class ReitProvider:
         self.cache = cache
         self.sources = []
         self.gaps = []
+        self.errors = []
+
+    def get_json(self, url, **kwargs):
+        try:
+            return self.cache.get_json(url, **kwargs)
+        except Exception as exc:
+            raise acquisition_error(exc, url) from exc
 
     def table(self, code, report):
         params = {"reportName": report, "columns": "ALL",
                   "filter": f'(SECURITY_CODE="{code}")', "pageSize": 5, "pageNumber": 1}
-        response = self.cache.get_json(BASE, params=params)
+        response = self.get_json(BASE, params=params)
         source = provenance(response, params)
         self.sources.append(source)
         payload = response.payload
@@ -80,13 +88,16 @@ class ReitProvider:
             return payload["pages"], source
         if self.cache.offline:
             raise DataUnavailable(f"offline REIT PDF cache miss: {url}")
-        from pypdf import PdfReader
-        response = self.cache.session.get(url, timeout=30)
-        response.raise_for_status()
-        if not response.content.startswith(b"%PDF"):
-            raise DataUnavailable(f"not a PDF: {url}: {response.text[:200]}")
-        reader = PdfReader(io.BytesIO(response.content))
-        pages = [reader.pages[i].extract_text() for i in range(min(limit, len(reader.pages)))]
+        PdfReader = pdf_reader()  # Check before downloading any PDF; never turn this into a sample gap.
+        try:
+            response = self.cache.session.get(url, timeout=30)
+            response.raise_for_status()
+            if not response.content.startswith(b"%PDF"):
+                raise ReitError("parse_failed", f"来源未返回 PDF：{url}", url=url)
+            reader = PdfReader(io.BytesIO(response.content))
+            pages = [reader.pages[i].extract_text() for i in range(min(limit, len(reader.pages)))]
+        except Exception as exc:
+            raise acquisition_error(exc, url) from exc
         source = {"url": url, "retrieved_at": datetime.now(timezone.utc).isoformat(),
                   "http_status": response.status_code, "sha256": hashlib.sha256(response.content).hexdigest(),
                   "from_cache": False, "stale": False, "pages_checked": len(pages)}
@@ -99,12 +110,12 @@ class ReitProvider:
         # Bounded, code-filtered scan; stop once the requested quarterly evidence is present.
         for page in range(1, 4):
             params = {"fundcode": code, "pageIndex": page, "pageSize": 30, "type": 0}
-            response = self.cache.get_json(ANNOUNCEMENTS, params=params,
+            response = self.get_json(ANNOUNCEMENTS, params=params,
                                           headers={"Referer": "https://fundf10.eastmoney.com/"})
             self.sources.append(provenance(response, params))
             payload = response.payload
             if payload.get("ErrCode") != 0:
-                raise DataUnavailable(f"REIT announcements: {payload!r}")
+                raise ReitError("source_unavailable", f"公告接口返回失败：{payload!r}", url=ANNOUNCEMENTS)
             batch = payload.get("Data") or []
             rows.extend(r for r in batch if r.get("FUNDCODE") == code)
             quarter_count = sum(bool(re.search(r"20\d{2}年第\s*[1-4]\s*季度报告$", r.get("TITLE", ""))) for r in rows)
@@ -115,7 +126,7 @@ class ReitProvider:
     def quote(self, company):
         params = {"secid": ("1." if company.exchange == "SSE" else "0.") + company.key[:6],
                   "fields": "f43,f57,f58,f86", "fltt": 2}
-        response = self.cache.get_json("https://push2.eastmoney.com/api/qt/stock/get", params=params)
+        response = self.get_json("https://push2.eastmoney.com/api/qt/stock/get", params=params)
         source = provenance(response, params)
         self.sources.append(source)
         row = response.payload.get("data") or {}
@@ -140,10 +151,15 @@ class ReitProvider:
         except (DataUnavailable, ValueError) as exc:
             quote = {"price": None, "timestamp": None, "currency": "CNY", "status": "unavailable"}
             self.gaps.append(f"quote: {exc}")
+            self.errors.append(acquisition_error(exc, "quote").to_dict())
         notices = [r for r in self.announcements(code, quarter_limit) if r["PUBLISHDATE"][:10] <= as_of]
         periods, distributions, events = [], [], []
         selected_quarters = [r for r in notices if re.search(r"20\d{2}年第\s*[1-4]\s*季度报告$", r["TITLE"])][:quarter_limit]
         selected_distributions = [r for r in notices if "收益分配" in r["TITLE"] and "公告" in r["TITLE"]][:1]
+        if not selected_quarters:
+            raise ReitError("no_reports", f"{code}：定向公告列表中没有截至 {as_of} 的季度报告；不代表全历史无报告",
+                            url=ANNOUNCEMENTS)
+        quarter_errors = []
         for notice in selected_quarters + selected_distributions:
             url = "https://pdf.dfcfw.com/pdf/H2_" + notice["ID"] + "_1.pdf"
             try:
@@ -152,12 +168,23 @@ class ReitProvider:
                 notice = {**notice, "source": source}
                 if quarter:
                     period, changes = parse_quarter(pages, notice, founded)
+                    if period.available is None and period.ytd_available is None:
+                        raise ReitError("parse_failed", f"{period.end} 缺可解析字段 available/ytd_available", url=url)
                     periods.append(period)
                     events.extend(changes)
                 else:
                     distributions.append(parse_distribution(pages, notice, as_of))
             except Exception as exc:  # retain a partial record, never invent source fields
-                self.gaps.append(f"{url}: {type(exc).__name__}: {exc}")
+                error = acquisition_error(exc, url)
+                if error.code == "dependency_missing":
+                    raise error
+                self.errors.append(error.to_dict())
+                if quarter:
+                    quarter_errors.append(error)
+                self.gaps.append(str(error))
+        if not periods and quarter_errors:
+            error = next((e for e in quarter_errors if e.code == "source_unavailable"), quarter_errors[0])
+            raise ReitError(error.code, error.message, errors=self.errors)
         events = list({(e["kind"], e["date"]): e for e in events}.values())
         periods = assign_scopes(sorted(periods, key=lambda p: p.end), events)
         if any("资产并表日尚未核实" in gap for p in periods for gap in p.gaps):
@@ -197,4 +224,4 @@ class ReitProvider:
         if not distributions:
             gaps.append("本次定向公告列表未取得可解析的收益分配公告，不等于全历史无分派")
         return ReitData(fund, periods, distributions, rights, events,
-                        period_coverage(periods), gaps, self.sources, as_of)
+                        {**period_coverage(periods), "errors": self.errors}, gaps, self.sources, as_of)

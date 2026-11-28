@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 from .reit_adjustments import sourced_classifications, adjustment_coverage
 from .reit_data import current_report_source
+from .reit_errors import ReitError, acquisition_error
 
 from .providers.reit_tables import compact, section
 
@@ -51,6 +52,9 @@ def valuation_evidence(provider, data):
                 item["normalization_gaps"].append(
                     f"{period.start}至{period.end} 缺字段 bridge（当前报告3.3.3调整桥）：{report_source['url']}")
         except Exception as exc:
+            if isinstance(exc, ReitError) and exc.code == "dependency_missing":
+                raise
+            item["error"] = acquisition_error(exc, report_source.get("url", "current_report_source.url")).to_dict()
             item["normalization_gaps"].append(
                 f"{period.start}至{period.end} 缺字段 bridge；adjustment table unavailable: {exc}")
         records.append(item)

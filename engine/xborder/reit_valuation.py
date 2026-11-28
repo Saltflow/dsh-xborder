@@ -74,10 +74,12 @@ def _compute_reit(data, evidence=None, assumptions=None):
               "fee_basis": assumptions.get("fee_source") or "未核交易费用；缺省f=k=0仅作税前比较口径",
               "hurdles": settings.hurdles,
               "hurdle_note": "本次使用指定门槛" if any(k in assumptions for k in HURDLE_KEYS) else "默认对照，非个人要求",
-              "comparison_hurdle": settings.buy_hurdle, "gaps": list(data.gaps)}
+              "comparison_hurdle": settings.buy_hurdle, "gaps": list(data.gaps),
+              "data_errors": data.coverage.get("errors", [])}
     complete = [p for p in data.periods if p.complete_quarter and p.available is not None]
     if not complete:
         result.update(status="unavailable", refusal="无完整季度：拒绝估值，仅输出身份与合同资料")
+        result.update(error_code="sample_insufficient", message=result["refusal"])
         result["lifecycle"]["reason"] = result["five_year"]["reason"] = result["refusal"]
         return result
     result["income"] = income_metrics(data, evidence, price, assumptions)
