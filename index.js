@@ -456,6 +456,7 @@ function summarize(bundle) {
           reverseDcf: bundle.driver_model.reverse_dcf || {},
           ...(bundle.driver_model.profile === 'tech_cycle' ? {
             techImpliedGrowth: bundle.tech_implied_growth || {}, priceRange: bundle.price_range || {},
+            growthGuard: bundle.driver_model.growth_guard || {},
           } : {}),
           profileLabel: bundle.driver_model.profile_label,
           status: bundle.driver_model.status,

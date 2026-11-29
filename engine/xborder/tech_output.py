@@ -4,11 +4,38 @@ from math import isfinite
 
 from .util import fmt_price
 
+GROWTH_LIMITS = dict(assumed_max=1., implied_min=0., implied_max=5.)
+GROWTH_MESSAGE = "模型无法为该增速提供可解释价格"
+REQUIRED_DATA = ["出货量与ASP", "产能与客户结构", "或行业可比正常期资料"]
+
+
+def apply_growth_guard(model):
+    if model.get("profile") != "tech_cycle":
+        return
+    reverse = model.get("reverse_dcf") or {}
+    assumed, implied = reverse.get("assumed_g1"), reverse.get("implied_g1")
+    triggers = []
+    if assumed is not None and assumed > GROWTH_LIMITS["assumed_max"]:
+        triggers.append("假设g1 > 100%")
+    if implied is not None and (implied < GROWTH_LIMITS["implied_min"] or implied > GROWTH_LIMITS["implied_max"]):
+        triggers.append("隐含g1 < 0 或 > 500%")
+    if triggers:
+        model["growth_guard"] = dict(triggers=triggers, limits=GROWTH_LIMITS.copy(),
+                                    required_data=REQUIRED_DATA, calculation_reason=model.get("reason"))
+        model.update(status="growth_unmodelled", reason=GROWTH_MESSAGE,
+                     projections={}, warnings=[GROWTH_MESSAGE])
+
 
 def outputs(history, model):
     from .tech_cycle import project
     from .valuation import price_for_hurdle
     implied = dict(model.get("reverse_dcf") or {})
+    if model.get("status") == "growth_unmodelled":
+        def pct(value):
+            return f"{value:.2%}" if value is not None else "未求得"
+        implied.update(judgment=GROWTH_MESSAGE, required_data=REQUIRED_DATA,
+                       conclusion=f"现价隐含 g1 = {pct(implied.get('implied_g1'))}（模型假设 {pct(implied.get('assumed_g1'))}）；{GROWTH_MESSAGE}")
+        return dict(tech_implied_growth=implied, price_range=dict(status="growth_unmodelled", reason=GROWTH_MESSAGE))
     delta = implied.get("delta_pp")
     implied["judgment"] = ("市场预期与你的假设基本一致" if abs(delta) < 5 else
                             "市场预期高于你的假设" if delta > 0 else "市场预期低于你的假设"
@@ -58,3 +85,22 @@ def discipline_rows(model, current, currency):
             ["7%对应价：低 / 基准 / 高", values], ["判断", implied["judgment"]],
             ["区间口径", band.get("reason") or band["fixed"]],
             ["单点值仅作参考", fmt_price(band["base"], currency)]]
+
+
+def unmodelled_report(bundle):
+    model, target = bundle.driver_model, bundle.target
+    guard = model["growth_guard"]
+    lines = [f"# 科技增长超出可解释范围｜{target.company.name}（{target.company.key}）", "",
+             "**状态：growth_unmodelled（增长路径尚未建模）**", "",
+             model["tech_implied_growth"]["conclusion"], "",
+             f"当前行情：{fmt_price(target.current_price, target.company.price_currency)}（{target.current_price_date}）；仅作市场参考。", "",
+             "触发条件：" + "；".join(guard["triggers"]), "",
+             "需要补充：" + "、".join(guard["required_data"]) + "。", "",
+             "隐含g1仅为原模型固定g2及其余参数的首期反解，作为诊断保留，不构成可定价结论。"]
+    if guard.get("calculation_reason"):
+        lines += ["", "原计算缺口：" + guard["calculation_reason"]]
+    lines += ["", "## 参数来源", ""]
+    for key in ("g1", "g2", "gN", "marginN", "cfo_ratio", "capex_ratio"):
+        item = model.get("inputs", {}).get("base", {}).get(key, {})
+        lines.append(f"- {key}：{item.get('value')}；{item.get('source', '缺资料')}")
+    return "\n".join(lines)

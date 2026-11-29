@@ -55,6 +55,27 @@ const text = n => (n?.children || []).map(c => typeof c === 'object' ? text(c) :
 const find = (tree, predicate) => nodes(tree).find(predicate)
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+test('growth_unmodelled has its own page and no blank price components', async () => {
+  const implied={assumed_g1:1.79,implied_g1:-.7867,conclusion:'现价隐含 g1 = -78.67%（模型假设 179%）；模型无法为该增速提供可解释价格'}
+  const mapped=host.summarize({...payload,valuations:{},valuation_basis:'growth_unmodelled',
+    tech_implied_growth:implied,price_range:{status:'growth_unmodelled'},
+    driver_model:{profile:'tech_cycle',status:'growth_unmodelled',growth_guard:{triggers:['假设g1 > 100%'],required_data:['出货量与ASP','产能与客户结构']}}})
+  const app=harness(async url=>({ok:true,json:async()=>url.includes('/cached')?{ok:true,entries:[]}:{ok:true,summary:mapped,report:'参数来源'}}))
+  find(app.render('Page',{locale:'zh-CN'}),n=>n.type==='form').props.onSubmit({preventDefault(){}})
+  await tick()
+  const page=app.render('Page',{locale:'zh-CN'})
+  const component=find(page,n=>n.type?.name==='GrowthUnmodelledPanel')
+  assert.ok(component)
+  const panel=component.type(component.props)
+  assert.equal(panel.props['data-status'],'growth_unmodelled')
+  assert.ok(panel.props.className.includes('xb-growth-unmodelled'))
+  assert.ok(text(panel).includes(implied.conclusion) && text(panel).includes('出货量与ASP'))
+  assert.doesNotMatch(text(panel),/买入价|卖出价|对应价区间|单点值|—/)
+  for(const name of ['Metric','TechMetrics','Verdict','ChartSection','DriverPanel','ValuationWorkbench'])
+    assert.ok(!nodes(page).some(n=>n.type?.name===name),name)
+  assert.equal(app.render('TechMetrics',{summary:mapped}),null)
+})
+
 test('technology conclusion uses REIT style and preserves reverse DCF status', () => {
   for (const reverse of [
     {status:'ok',assumed_g1:.2,implied_g1:.4,delta_pp:20,reason:'固定其余参数，仅作对照'},

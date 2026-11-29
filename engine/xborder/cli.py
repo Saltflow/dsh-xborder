@@ -87,6 +87,7 @@ def _driver_payload(model: dict | None) -> dict:
         "scenarios": model.get("scenarios") or {},
         "inputs": model.get("inputs") or {},
         "reverse_dcf": model.get("reverse_dcf") or {},
+        **({"growth_guard": model["growth_guard"]} if "growth_guard" in model else {}),
         "warnings": model.get("warnings") or [],
         "projections": {
             key: {
@@ -293,6 +294,10 @@ def cmd_report(args: argparse.Namespace) -> int:
         print(f"json:   {json_path}")
     base = bundle.valuations.get("base")
     current = bundle.target.current_price
+    if bundle.valuation_basis == "growth_unmodelled":
+        print(f"{bundle.target.company.name}: growth_unmodelled；" + bundle.driver_model["tech_implied_growth"]["conclusion"])
+        print("需要补充：" + "、".join(bundle.driver_model["growth_guard"]["required_data"]))
+        return 0
     if base is None:
         reason = ""
         if isinstance(bundle.driver_model, dict):

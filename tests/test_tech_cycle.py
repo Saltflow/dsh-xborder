@@ -18,6 +18,8 @@ def fixture():
     raw.update(known_on="2026-01-01", anchor_period="2025-12-31")
     raw["debt_cash"] = dict(value=[0]*11, source="synthetic no borrowing/repayment")
     h.company = replace(h.company, subsector="集成电路", identity_metadata={"tech_cycle": {s: deepcopy(raw) for s in ("low","base","high")}})
+    # Ordinary-path fixtures use an interpretable quote; out-of-range quotes have separate guard tests.
+    h.current_price = h.current_price_fin = price_for_hurdle(project(h, "base", raw), .07)
     return h, raw
 
 

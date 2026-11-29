@@ -2305,7 +2305,21 @@ window.__ModuleLoader__.load({
 
     const dividendLabel = summary => summary.fixedDividends ? '固定派息现值' : summary.finiteDistributions ? '有限期股息现值' : null
 
+    function GrowthUnmodelledPanel({ summary, result }) {
+      const model = summary.driverModel, implied = model.techImpliedGrowth || {}, guard = model.growthGuard || {}
+      return h('section', { className: 'xb-result xb-print-area xb-growth-unmodelled', 'data-status': 'growth_unmodelled' },
+        h('h2', null, `${summary.name || summary.symbol} · 增长路径尚未建模`),
+        h('strong', { role: 'status' }, implied.conclusion),
+        h('p', null, `当前行情：${price(summary.currentPrice, summary.priceCurrency)}；仅作市场参考`),
+        h('p', null, `触发条件：${(guard.triggers || []).join('；')}`),
+        h('p', null, `需要补充：${(guard.required_data || []).join('、')}`),
+        guard.calculation_reason ? h('p', null, `原计算缺口：${guard.calculation_reason}`) : null,
+        h('p', null, '隐含g1仅为原模型首期反解，作为诊断保留，不构成可定价结论。'),
+        result?.report ? h('details', null, h('summary', null, '参数来源与报告'), ...renderMarkdown(result.report)) : null)
+    }
+
     function TechMetrics({ summary }) {
+      if (summary.driverModel.status === 'growth_unmodelled') return null
       const implied = summary.driverModel.techImpliedGrowth || {}, band = summary.driverModel.priceRange || {}
       const percent = value => Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : '—'
       return h('div', { style: { display: 'contents' } },
@@ -4988,6 +5002,8 @@ window.__ModuleLoader__.load({
             : null,
           summary?.instrumentType === 'reit'
             ? h(ReitPanel, { key: researchEpoch, summary, result, t, onResult: setResult })
+            : summary?.driverModel?.profile === 'tech_cycle' && summary.driverModel.status === 'growth_unmodelled'
+            ? h(GrowthUnmodelledPanel, { summary, result })
             : summary
             ? h(
                 'div',
@@ -5490,6 +5506,7 @@ window.__ModuleLoader__.load({
 .xb-empty strong { font-size: 14px; color: var(--dsw-alias-label-primary, inherit); }
 .xb-empty-icon { color: var(--dsw-alias-brand-primary, #4d6bfe); opacity: .8; }
 .xb-result { display: flex; flex-direction: column; gap: 16px; }
+.xb-growth-unmodelled { border: 2px solid #b7791f; border-radius: 12px; padding: 20px; background: rgba(183,121,31,.08); }
 .xb-company { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .xb-company-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
 .xb-print-button { font: inherit; font-size: 12px; cursor: pointer; color: inherit; background: transparent;
@@ -5744,6 +5761,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply,
       __test: {
+        GrowthUnmodelledPanel,
         TechMetrics,
         Verdict,
         ReitPlot, CSS,

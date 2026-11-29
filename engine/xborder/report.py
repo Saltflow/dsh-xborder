@@ -2256,6 +2256,9 @@ def _business_lines(bundle, model):
 
 
 def render_report(bundle: ReportBundle) -> str:
+    if bundle.driver_model.get("profile") == "tech_cycle" and bundle.driver_model.get("status") == "growth_unmodelled":
+        from .tech_output import unmodelled_report
+        return unmodelled_report(bundle)
     base = (bundle.valuations or {}).get("base")
     if base and base.projection.terminal_mode == "finite_explicit_zero":
         bundle.forecast_years = len(base.projection.years)

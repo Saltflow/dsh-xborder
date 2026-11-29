@@ -618,6 +618,10 @@ def build_bundle(
             driver_model.get("reason") or "关键行业经营数据不足"
         )
 
+    if driver_model.get("status") == "growth_unmodelled":
+        valuation_basis = "growth_unmodelled"
+        data_notes.append(driver_model["reason"])
+        model_failure = [*model_failure, driver_model["reason"]]
     if valuation_basis == "unavailable":
         note = f"行业模型不可用：{failure_reason}；已停止估值，未用通用模型替代"
         data_notes.append(note)

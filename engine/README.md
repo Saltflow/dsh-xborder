@@ -210,3 +210,7 @@ gN是第10期增长；永续增长独立保持2%。第11期沿用同一现金桥
 第6轮呈现：科技以隐含首期g1为主，7%价格显示基准g1乘0.8/1/1.2、固定g2等其余参数的同模型区间；不是价格直接±20%或统计置信区间。
 科技JSON新增 `tech_implied_growth`、`price_range`，保留原 `hurdle_prices`；无解/缺资料明确置空。差额绝对值小于5个百分点判基本一致。
 报告与面板结论共用输出文本，单点价格仅作参考；11只对账见 `docs/llm/tech_range_acceptance_20261129.md`。
+
+第7轮护栏：仅科技，假设g1>100%或已求得隐含g1<0、>500%时为 `growth_unmodelled`，不输出估值与区间；等于边界不触发。
+保留g1诊断与原计算缺口，需出货量/ASP、产能与客户结构或行业可比正常期资料。报告和面板采用独立状态，不显示空价格行。
+阈值集中于 `tech_output.py::GROWTH_LIMITS`；验收见 `docs/llm/tech_growth_guard_acceptance_20261129.md`。

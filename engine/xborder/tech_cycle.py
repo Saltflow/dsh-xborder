@@ -249,7 +249,8 @@ def build(history, years, overrides=None):
     except (ValueError, KeyError, TypeError) as error:
         model["reason"] = str(error)
         model["reverse_dcf"]["reason"] = "主路径不可用：" + str(error)
-    from .tech_output import outputs
+    from .tech_output import apply_growth_guard, outputs
+    apply_growth_guard(model)
     model.update(outputs(history, model))
     return model
 
