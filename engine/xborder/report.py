@@ -710,6 +710,8 @@ def _event_table(bundle: ReportBundle) -> str:
 
 
 def _growth_quality_text(bundle: ReportBundle) -> str:
+    if bundle.driver_model.get("profile") == "tech_cycle":
+        return "**增长诊断**：近期同比与历史CAGR仅供核查；科技预测使用有来源的g1/g2/gN节点，缺依据则停算。"
     diagnostics = bundle.diagnostics or {}
     if diagnostics.get("status") in ("not_applicable", "missing_revenue", "insufficient_history"):
         return (
@@ -1533,6 +1535,9 @@ def _kpi_value(value: float | None, unit: str) -> str:
 
 
 def _driver_section(bundle: ReportBundle) -> str:
+    if bundle.driver_model.get("profile") == "tech_cycle":
+        from .tech_cycle import report
+        return report(bundle.driver_model)
     buy = _rate(bundle.hurdles["buy"])
     model = bundle.driver_model or {}
     if not model:

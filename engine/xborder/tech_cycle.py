@@ -1,0 +1,225 @@
+"""Technology cash proxy with labelled policy defaults, never ticker parameters."""
+from math import isfinite
+from datetime import date
+from statistics import median
+
+from .cashflow import anniversary_period
+from .models import Projection, ProjectionYear
+
+TECH_TERMS = ("电子", "半导体", "集成电路", "通信设备", "通信传输设备",
+              "光学元件", "光模块", "光器件", "软件", "计算机设备", "算力")
+KEYS = ("g1", "g2", "gN", "marginN", "cash_adjustment", "capex_ratio",
+        "perpetual_growth", "available_cash", "funding_limit", "issue_price")
+REVIEWS = ("low_base", "acquisition", "ai_cycle", "cash_scope", "anchor_bridge", "steady_state")
+POLICY = dict(gN=.03, perpetual_growth=.02, g2_weight=.5, available_cash=0., funding_limit=0.)
+POLICY_NOTE = "研究假设（默认），非公司指引"
+
+
+def applies(company, panel):
+    return panel.get("profile") == "generic" and any(t in company.subsector for t in TECH_TERMS)
+
+
+def defaults(history):
+    years = sorted(history.years, key=lambda y: y.year)[-3:]
+    if len(years) != 3 or len({y.year for y in years}) != 3 or years[-1].year-years[0].year != 2:
+        raise ValueError("默认端点需要最近三个连续完整财年")
+    for y in years:
+        if y.period_end > history.current_price_date:
+            raise ValueError("默认端点包含尚未完成的财年")
+        if y.filing_date and y.filing_date > history.current_price_date:
+            raise ValueError("默认端点财务披露晚于报价日")
+        for key in ("revenue", "net_income", "cfo", "capex"):
+            v = getattr(y, key)
+            if v is None or not isfinite(v) or (key == "revenue" and v <= 0):
+                raise ValueError(f"FY{y.year} 缺/无效 {key}；不跳过缺列或以零补齐")
+    periods = [y.year for y in years]
+    def item(value, origin, source, **extra):
+        return dict(value=value, origin=origin, source=source, **extra)
+    def ratio(key):
+        samples = [dict(year=y.year, numerator=getattr(y,key), revenue=y.revenue,
+                        ratio=getattr(y,key)/y.revenue, source=y.sources.get(key, "structured annual statements")) for y in years]
+        return item(median(s["ratio"] for s in samples), "data", f"FY{periods} {key}/收入中位数",
+                    samples=samples, basis="user_assumption")
+    margin, cfo, capex = ratio("net_income"), ratio("cfo"), ratio("capex")
+    recent = (years[-1].revenue/years[0].revenue)**.5-1
+    yoy = [years[i].revenue/years[i-1].revenue-1 for i in (1,2)]
+    results = {}
+    for s,g1 in dict(low=min(yoy), base=recent, high=max(yoy)).items():
+        raw = {k: item(v, "default", POLICY_NOTE, basis="user_assumption")
+               for k,v in POLICY.items() if k != "g2_weight"}
+        raw.update(g1=item(g1,"data",f"FY{periods}：基准两年收入CAGR；悲观/乐观取两次年度同比的最小/最大值"),
+                   marginN=margin, cfo_ratio=cfo, capex_ratio=capex,
+                   cash_adjustment=item(0.,"default","直接使用CFO率，现金调节率不参与本路径"),
+                   issue_price=item(history.current_price_fin,"data","当前财报币报价；默认融资额度为零"),
+                   debt_cash=item([0.]*8,"default",POLICY_NOTE+"；假设债务滚续净现金为零，未核实偿债表"))
+        raw["g2"] = item((1-POLICY["g2_weight"])*g1+POLICY["g2_weight"]*POLICY["gN"],
+                         "default",POLICY_NOTE+"；g2为g1与gN的中点")
+        raw["g1"]["samples"] = [dict(year=y.year, revenue=y.revenue,
+                                        source=y.sources.get("revenue", "structured annual statements")) for y in years]
+        raw.update(known_on=history.current_price_date.isoformat(), anchor_period=years[-1].period_end.isoformat())
+        raw.update({k: POLICY_NOTE for k in REVIEWS})
+        raw.update(low_base="低基数未剔除；完整年度增长仅作为前两期研究锚，见极端护栏",
+                   acquisition="未作并购有机增长调整；仍是报表口径代理",
+                   ai_cycle="未预测AI周期；g2过渡、3至7期衰减至政策gN",
+                   cash_scope="合并CFO/总capex作为股东现金代理，未完成少数股东/债务调节；非已核实归母现金",
+                   anchor_bridge="完整年度共同锚至报价日不作增长回填，滞后基期条件模拟",
+                   steady_state="三年中位数是用户授权研究代理，不代表已证实正常期；永续增长独立取政策值")
+        results[s] = raw
+    return results
+
+
+def endpoints(g1, g2, gN):
+    values = [g1, g2, *[(1 - (t-2)/5)*g2 + (t-2)/5*gN for t in range(3, 8)]]
+    if any(not isfinite(v) or v <= -1 for v in values):
+        raise ValueError("科技增长节点须有限且大于-100%")
+    return values
+
+
+def parameters(raw, quote):
+    values = {}
+    for key in KEYS:
+        item = raw.get(key) or {}
+        if not isinstance(item, dict) or not item.get("source"):
+            raise ValueError(f"缺 {key} 数值与来源依据")
+        if key in ("gN", "marginN") and item.get("basis") not in ("company_normal", "peer_normal", "user_assumption"):
+            raise ValueError(f"{key} 缺正常期/同组同行/用户假设依据")
+        value = item.get("value")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not isfinite(value):
+            raise ValueError(f"{key} 须为有限数值")
+        values[key] = value
+    for key in REVIEWS:
+        if not isinstance(raw.get(key), str) or not raw[key].strip():
+            raise ValueError(f"缺可持续性/现金口径核查：{key}")
+    if date.fromisoformat(raw["known_on"]) > quote:
+        raise ValueError("科技参数证据晚于报价日")
+    if any(values[k] < 0 for k in ("capex_ratio", "available_cash", "funding_limit")) or values["issue_price"] <= 0:
+        raise ValueError("资本支出/可用资金/融资上限不得为负，发行价须为正")
+    if values["perpetual_growth"] <= -1:
+        raise ValueError("永续增长须大于-100%")
+    debt = raw.get("debt_cash") or {}
+    flows = debt.get("value")
+    if not debt.get("source") or not isinstance(flows, list) or len(flows) != 8 or any(
+            isinstance(v, bool) or not isinstance(v, (int,float)) or not isfinite(v) for v in flows):
+        raise ValueError("缺八期已证实净借款/偿债现金及来源；无借款亦须明确为零")
+    if flows[-1] != 0:
+        raise ValueError("稳态不能依靠持续新增借款；第8期债务现金须为零")
+    values["debt_cash"] = flows
+    if "cfo_ratio" in raw:
+        cfo = raw["cfo_ratio"]
+        if not cfo.get("source") or not isinstance(cfo.get("value"), (float,int)) or not isfinite(cfo["value"]):
+            raise ValueError("cfo_ratio 缺有限值或来源")
+        values["cfo_ratio"] = cfo["value"]
+    return values
+
+
+def project(history, scenario, raw):
+    p = parameters(raw, history.current_price_date)
+    anchor = history.latest
+    if raw.get("anchor_period") != anchor.period_end.isoformat():
+        raise ValueError("现金桥须明确共同年度锚与至报价日的桥接依据")
+    if not anchor.revenue or anchor.revenue <= 0 or anchor.net_income is None or anchor.cfo is None or anchor.capex is None:
+        raise ValueError("缺同年度收入、利润、CFO或资本支出")
+    shares = history.current_shares
+    if not shares or shares <= 0 or anchor.equity is None:
+        raise ValueError("缺有效股本/归母权益")
+    growths = endpoints(p["g1"], p["g2"], p["gN"])
+    margin0 = anchor.net_income / anchor.revenue
+    revenue, equity, cash, raised = anchor.revenue, anchor.equity, p["available_cash"], 0.0
+    rows, path = [], []
+    for t in range(1, 9):
+        g = growths[t-1] if t <= 7 else p["perpetual_growth"]
+        margin = margin0 + min(t/7, 1)*(p["marginN"] - margin0)
+        revenue *= 1 + g
+        profit = revenue * margin
+        cfo = revenue*p.get("cfo_ratio", margin+p["cash_adjustment"])
+        capex = revenue*p["capex_ratio"]
+        fcfe = cfo - capex + p["debt_cash"][t-1]  # No ROE deduction.
+        opening_cash = cash
+        deficit = max(-fcfe-cash, 0)
+        if t == 8 and (fcfe < 0 or margin <= 0):
+            raise ValueError("默认端点下稳态利润率非正或现金消耗持续；需扭亏/现金消耗路径与融资发行价、额度依据")
+        if raised + deficit > p["funding_limit"]:
+            raise ValueError(f"第{t}期融资缺口 {deficit:g} 超过剩余额度；需现金消耗与融资锚")
+        raised += deficit
+        shares += deficit / p["issue_price"]
+        distribution = max(fcfe, 0)
+        cash = max(cash + min(fcfe, 0), 0)
+        equity += profit - distribution + deficit
+        row = dict(**anniversary_period(history.current_price_date, t), revenue_growth=g,
+                   net_margin=margin, revenue=revenue, net_income=profit, cfo=cfo, capex=capex,
+                   fcfe=fcfe, distribution=distribution, opening_cash=opening_cash,
+                   debt_cash=p["debt_cash"][t-1],
+                   closing_cash=cash, equity_raised=deficit, closing_shares=shares)
+        if t <= 7:
+            path.append(row)
+            rows.append(ProjectionYear(row["year"], revenue, profit, profit/shares,
+                                       distribution/shares, equity/shares, distribution, shares, equity))
+        else:
+            terminal = row
+    return Projection(scenario, {"low": "悲观", "base": "基准", "high": "乐观"}[scenario], rows, p,
+        bridge=dict(annual_path=path, terminal_year=terminal, evidence=raw,
+                    anchor_period=anchor.period_end.isoformat()),
+        warnings=["科技财务代理：完整年度共同锚；首期推进一次，年末融资/分配；并非分红承诺。",
+                  "现金调节含归母/合并、营运资金、债务及利息口径假设，见来源；未重复扣利润增量/ROE。"],
+        perpetual_growth=p["perpetual_growth"], cash_flow_basis="fcfe", terminal_mode="tech_cycle")
+
+
+def guard(projection, current):
+    from .valuation import price_for_hurdle, perpetual_terminal_value
+    price = price_for_hurdle(projection, .07)
+    terminal = perpetual_terminal_value(projection, .07)
+    share = terminal / 1.07**7 / price if price and price > 0 and terminal is not None else None
+    ratio = price / current if price is not None and current and current > 0 else None
+    p = projection.assumptions
+    message = f"7%终值现值占比：{share:.2%}" if share is not None else "7%终值现值占比不可计算"
+    if (ratio is not None and ratio > 5) or (share is not None and share > .85):
+        message += "；极端外推，谨慎使用；主导参数：" + "、".join(f"{k}={p[k]:.4g}" for k in KEYS[:7])
+    return dict(terminal_share=share, price_ratio=ratio, message=message,
+                extreme=bool((ratio is not None and ratio > 5) or (share is not None and share > .85)))
+
+
+def build(history, years, overrides=None):
+    model = dict(profile="tech_cycle", profile_label="科技周期财务代理", status="unavailable",
+                 scenarios={}, projections={}, warnings=[], reason=None)
+    try:
+        supplied = history.company.identity_metadata.get("tech_cycle") or {}
+        raw = defaults(history) if not supplied or any(set(KEYS)-set(supplied.get(s,{})) for s in ("low","base","high")) else {}
+        for s in ("low","base","high"):
+            raw.setdefault(s,{})
+            for k,v in supplied.get(s,{}).items():
+                raw[s][k] = {**v, "origin": "user"} if isinstance(v,dict) else v
+            if "g2" not in supplied.get(s,{}) and "g1" in raw[s] and "gN" in raw[s]:
+                raw[s]["g2"] = dict(value=(1-POLICY["g2_weight"])*raw[s]["g1"]["value"]+POLICY["g2_weight"]*raw[s]["gN"]["value"],
+                                    origin="default", source=POLICY_NOTE+"；g1与gN中点")
+        model["inputs"] = raw
+        model["scenarios"] = {s: dict(label=s, drivers={k:v["value"] for k,v in r.items() if isinstance(v,dict) and "value" in v}, calibration=[r]) for s,r in raw.items()}
+        if years != 7 or overrides:
+            raise ValueError("tech_cycle 使用七年路径；修改参数须通过带来源的 --tech-inputs")
+        projections = {s: project(history, s, raw[s]) for s in ("low", "base", "high")}
+        guards = {s: guard(p, history.current_price_fin) for s, p in projections.items()}
+        for s, p in projections.items():
+            p.bridge["extrapolation_guard"] = guards[s]
+            p.warnings.append(guards[s]["message"])
+        model.update(status="ok", reason=None, projections=projections,
+                     scenarios={s: dict(label=p.label, drivers=p.assumptions, calibration=[raw[s]]) for s,p in projections.items()},
+                     warnings=[f"{s}：{g['message']}" for s,g in guards.items()])
+    except (ValueError, KeyError, TypeError) as error:
+        model["reason"] = str(error)
+    return model
+
+
+def report(model):
+    lines = ["### 科技周期财务代理", model.get("reason") or "年度现金桥与终值见下表。"]
+    for s, raw in model.get("inputs", {}).items():
+        lines += [f"\n**{s} 参数来源**", "", "|参数|值|来源类别|依据|", "|---|---|---|---|"]
+        for k,v in raw.items():
+            if isinstance(v,dict) and "value" in v:
+                lines.append(f"|{k}|{v['value']}|{v.get('origin','user')}|{v.get('source','')}|")
+        lines.extend(f"- {k}：{raw[k]}" for k in REVIEWS if k in raw)
+    for s, p in model.get("projections", {}).items():
+        lines += [f"\n**{s}**：{p.bridge['extrapolation_guard']['message']}",
+                  "|期|增长|净利率|CFO|capex|融资|分配|", "|---|---:|---:|---:|---:|---:|---:|"]
+        for r in [*p.bridge["annual_path"], p.bridge["terminal_year"]]:
+            lines.append(f"|{r['year']}|{r['revenue_growth']:.2%}|{r['net_margin']:.2%}|{r['cfo']:.2f}|{r['capex']:.2f}|{r['equity_raised']:.2f}|{r['distribution']:.2f}|")
+        lines.append("参数及核查依据：" + str(p.bridge["evidence"]))
+    return "\n".join(lines)

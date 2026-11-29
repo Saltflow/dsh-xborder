@@ -85,6 +85,7 @@ def _driver_payload(model: dict | None) -> dict:
         "dcf_paths": model.get("dcf_paths") or {},
         "reason": model.get("valuation_error") or model.get("reason"),
         "scenarios": model.get("scenarios") or {},
+        "inputs": model.get("inputs") or {},
         "warnings": model.get("warnings") or [],
         "projections": {
             key: {
@@ -256,6 +257,10 @@ def cmd_report(args: argparse.Namespace) -> int:
         print(f"report: {out}\nREIT {payload['code']} | {payload['status']}")
         return 0
     explicit = resolve_peer_keys(args.peers) if args.peers else None
+    if getattr(args, "tech_inputs", None):
+        from dataclasses import replace
+        inputs = json.loads(Path(args.tech_inputs).read_text(encoding="utf-8"))
+        company = replace(company, identity_metadata={**company.identity_metadata, "tech_cycle": inputs})
     overrides = _parse_overrides(args.set)
     driver_overrides = _parse_driver_overrides(args.driver)
     bundle = build_bundle(
@@ -540,6 +545,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     report.add_argument("--out", help="Markdown output path")
     report.add_argument("--json", help="optional JSON output path")
+    report.add_argument("--tech-inputs", help="three-scenario sourced technology assumptions JSON")
     report.add_argument("--assumptions", help="REIT research assumptions JSON")
     report.add_argument("--growth-from-quarters", action="store_true", help="REIT: use disclosed quarterly DPU trend as baseline growth")
     report.add_argument("--residual-per-unit", type=float, help="REIT terminal appraisal sensitivity basis, yuan/unit")

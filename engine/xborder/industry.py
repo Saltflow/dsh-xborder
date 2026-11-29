@@ -50,6 +50,33 @@ PROFILE_LABELS = {
     "generic": "通用",
 }
 
+# Industry metadata keywords only; never security codes or company names.
+INDUSTRY_PROFILE_RULES = {
+    "bank": ("银行", "retail_bank", "corporate_bank", "megabank"),
+    "insurance": ("保险", "insurance"),
+    "coal": ("煤炭", "煤矿"),
+    "oil_gas": ("综合油气", "综合石油", "综合性油气"),
+    "nuclear": ("核电",),
+    "hydro": ("水电",),
+    "coal_power": ("火电", "煤电"),
+    "renewables": ("风电", "光伏", "新能源发电"),
+    "shipping": ("航运", "海运"),
+    "telecom": ("电信", "通信运营"),
+    "internet": ("互联网", "互动媒体"),
+    "gaming": ("游戏",),
+    "otc": ("中药", "非处方药"),
+    "external_medicine": ("外用药",),
+    "baijiu": ("白酒", "啤酒", "饮料", "beer", "beverages"),
+    "appliances": ("家电", "家用电器"),
+    "generic": ("电子", "半导体", "集成电路", "通信设备", "通信传输设备",
+                "光学元件", "光模块", "光器件", "软件", "计算机设备", "算力"),
+}
+UNKNOWN_INDUSTRIES = {
+    "", "other", "unknown", "unclassified", "generic", "none", "null", "n/a", "--", "-",
+    "未知", "行业未知", "未分类", "行业未分类", "不明确", "其他", "其它",
+}
+FINANCIAL_PROXY_NOTE = "财务代理，未使用专用经营模型"
+
 BANK_FIELDS = (
     ("net_interest_margin", "净息差", "NET_INTEREST_MARGIN"),
     ("npl_ratio", "不良率", "NONPERLOAN"),
@@ -98,34 +125,25 @@ def _normalize_key(key: str) -> str:
 def _metadata_profile(company: Company) -> str | None:
     """Profile implied by the company's own sector/subsector metadata."""
 
-    text = str(company.subsector or "").casefold()
+    text = str(company.subsector or "").strip().casefold()
+    if text in UNKNOWN_INDUSTRIES:
+        return None
     if text in PROFILE_LABELS and text != "generic":
         return text
     activity = resource_activity(text, company.description)
     if activity:
         return activity
-    aliases = {
-        "bank": ("银行", "retail_bank", "corporate_bank", "megabank"),
-        "insurance": ("保险", "insurance"),
-        "coal": ("煤炭", "煤矿"),
-        "oil_gas": ("综合油气", "综合石油", "综合性油气"),
-        "nuclear": ("核电",),
-        "hydro": ("水电",),
-        "coal_power": ("火电", "煤电"),
-        "renewables": ("风电", "光伏", "新能源发电"),
-        "shipping": ("航运", "海运"),
-        "telecom": ("电信", "通信运营"),
-        "internet": ("互联网", "互动媒体"),
-        "gaming": ("游戏",),
-        "otc": ("中药", "非处方药"),
-        "external_medicine": ("外用药",),
-        "baijiu": ("白酒", "啤酒", "饮料", "beer", "beverages"),
-        "appliances": ("家电", "家用电器"),
-    }
-    matches = [key for key, terms in aliases.items() if any(t in text for t in terms)]
-    if len(matches) != 1:
+    matches = [key for key, terms in INDUSTRY_PROFILE_RULES.items()
+               if key != "generic" and any(t in text for t in terms)]
+    if len(matches) > 1:
+        # Conflicting specialized profiles still require clarification.
         return None
-    return matches[0]
+    if matches:
+        return matches[0]
+    if any(term in text for term in INDUSTRY_PROFILE_RULES["generic"]):
+        return "generic"
+    # A meaningful source industry without a dedicated profile is not unknown.
+    return "generic"
 
 
 def profile_for(company: Company) -> str:
@@ -556,6 +574,8 @@ def build_industry_panel(
     conflict = profile_conflict(target.company)
     tier1 = gross_margin_panel(target, peers)
     notes: list[str] = []
+    if profile == "generic":
+        notes.append(FINANCIAL_PROXY_NOTE)
     classification = target.company.identity_metadata.get("classification", {})
     if classification:
         notes.append(classification["proxy_note"])
@@ -574,6 +594,11 @@ def build_industry_panel(
             )
     else:
         profile_basis = classification.get("basis", "公司行业元数据")
+        if profile == "generic" and not classification.get("basis"):
+            terms = [term for term in INDUSTRY_PROFILE_RULES["generic"]
+                     if term in target.company.subsector.casefold()]
+            rule = f"关键词：{'、'.join(terms)}" if terms else "已识别行业无专用画像"
+            profile_basis = f"公司行业元数据：{target.company.subsector}；{rule}"
     definitions = tier1.get("definitions") or []
     if {"a_share_operating_cost", "hk_operating_expense"} <= set(definitions):
         notes.append(

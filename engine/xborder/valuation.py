@@ -741,6 +741,9 @@ def _implied_metrics(
 ) -> tuple[float | None, float | None, float | None, list[str]]:
     """Current-price-implied growth/multiple/ROE on the chain's own model."""
 
+    if chain.profile == "tech_cycle":
+        return None, None, None, ["科技有来源路径不以当前价反推端点。"]
+
     hurdle = chain.settings.buy_hurdle
     notes: list[str] = []
     if chain.driver_active:
@@ -1071,6 +1074,8 @@ def sensitivity(
     of that same chain.
     """
 
+    if (driver_model or {}).get("profile") == "tech_cycle":
+        return []  # Sourced scenarios cannot be silently perturbed as statement drivers.
     chain = ProjectionChain(history, assumptions, settings, driver_model, industry_panel)
     base_price = chain.hurdle_price()
     if base_price is None:
