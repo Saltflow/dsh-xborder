@@ -12,6 +12,8 @@ KEYS = ("g1", "g2", "gN", "marginN", "cash_adjustment", "capex_ratio",
         "perpetual_growth", "available_cash", "funding_limit", "issue_price")
 REVIEWS = ("low_base", "acquisition", "ai_cycle", "cash_scope", "anchor_bridge", "steady_state")
 POLICY = dict(gN=.03, perpetual_growth=.02, g2_weight=.5, available_cash=0., funding_limit=0.)
+CALIBRATION_POLICY = dict(fabless_capex_cap=.05, outlier_multiple=3., outlier_floor=.01,
+                          review_low=.2, review_high=3.)
 POLICY_NOTE = "研究假设（默认），非公司指引"
 
 
@@ -19,7 +21,13 @@ def applies(company, panel):
     return panel.get("profile") == "generic" and any(t in company.subsector for t in TECH_TERMS)
 
 
-def defaults(history):
+def defaults(history, calibration=None):
+    policy_overrides = calibration or {}
+    calibration = {**CALIBRATION_POLICY, **(calibration or {})}
+    if set(calibration) != set(CALIBRATION_POLICY) or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in calibration.values()):
+        raise ValueError("校准政策键或数值无效")
+    if calibration["fabless_capex_cap"] < 0 or calibration["outlier_multiple"] <= 0 or calibration["outlier_floor"] <= 0 or not 0 <= calibration["review_low"] < calibration["review_high"]:
+        raise ValueError("校准政策范围无效")
     years = sorted(history.years, key=lambda y: y.year)[-3:]
     if len(years) != 3 or len({y.year for y in years}) != 3 or years[-1].year-years[0].year != 2:
         raise ValueError("默认端点需要最近三个连续完整财年")
@@ -41,13 +49,36 @@ def defaults(history):
         return item(median(s["ratio"] for s in samples), "data", f"FY{periods} {key}/收入中位数",
                     samples=samples, basis="user_assumption")
     margin, cfo, capex = ratio("net_income"), ratio("cfo"), ratio("capex")
-    recent = (years[-1].revenue/years[0].revenue)**.5-1
+    from .tech_business import classify
+    operating = history.company.identity_metadata.get("operating_model") or classify({})
+    capex["historical_median"] = capex["value"]
+    capex["mode"] = operating["mode"]
+    capex["note"] = operating["capex_split"] if operating["mode"] == "manufacturing" else operating["basis"]
+    if operating["mode"] == "fabless":
+        capex.update(value=min(capex["value"],calibration["fabless_capex_cap"]), origin="user" if "fabless_capex_cap" in policy_overrides else "default",
+                     note="设计公司资本投入以研发为主，已含在利润率；该表述为研究政策，未验证全部研发费用化。")
+        capex["source"] += f"；fabless政策上限 {calibration['fabless_capex_cap']:.2%}；" + capex["note"]
+    else:
+        capex["source"] += "；" + capex["note"]
+    four = sorted(history.years,key=lambda y:y.year)[-4:]
+    if len(four)!=4 or [y.year for y in four] != list(range(years[-1].year-3,years[-1].year+1)) or any(
+            y.revenue is None or not isfinite(y.revenue) or y.revenue <= 0 or
+            (y.filing_date and y.filing_date > history.current_price_date) for y in four):
+        raise ValueError("三年收入CAGR需要四期连续、正收入且已披露年度资料")
+    cagr = (four[-1].revenue/four[0].revenue)**(1/3)-1
     yoy = [years[i].revenue/years[i-1].revenue-1 for i in (1,2)]
+    recent = median([*yoy,cagr])
+    annual = [dict(year=four[i].year, growth=four[i].revenue/four[i-1].revenue-1) for i in (1,2,3)]
+    center = median(r["growth"] for r in annual)
+    for r in annual:
+        r["deviation_multiple"] = abs(r["growth"]-center)/max(abs(center),calibration["outlier_floor"])
+        r["outlier"] = r["deviation_multiple"] > calibration["outlier_multiple"]
     results = {}
     for s,g1 in dict(low=min(yoy), base=recent, high=max(yoy)).items():
         raw = {k: item(v, "default", POLICY_NOTE, basis="user_assumption")
                for k,v in POLICY.items() if k != "g2_weight"}
-        raw.update(g1=item(g1,"data",f"FY{periods}：基准两年收入CAGR；悲观/乐观取两次年度同比的最小/最大值"),
+        raw.update(g1=item(g1,"data",f"基准median(最近两个年度同比,三年CAGR={cagr:.4%})；低/高为两次同比最小/最大值",
+                           annual_growth=annual, three_year_cagr=cagr, candidates=[*yoy,cagr]),
                    marginN=margin, cfo_ratio=cfo, capex_ratio=capex,
                    cash_adjustment=item(0.,"default","直接使用CFO率，现金调节率不参与本路径"),
                    issue_price=item(history.current_price_fin,"data","当前财报币报价；默认融资额度为零"),
@@ -55,7 +86,9 @@ def defaults(history):
         raw["g2"] = item((1-POLICY["g2_weight"])*g1+POLICY["g2_weight"]*POLICY["gN"],
                          "default",POLICY_NOTE+"；g2为g1与gN的中点")
         raw["g1"]["samples"] = [dict(year=y.year, revenue=y.revenue,
-                                        source=y.sources.get("revenue", "structured annual statements")) for y in years]
+                                        source=y.sources.get("revenue", "structured annual statements")) for y in four]
+        raw.update(operating_model=operating, calibration_policy=calibration)
+        raw["calibration_policy_origin"] = {k: "user" if k in policy_overrides else "default" for k in calibration}
         raw.update(known_on=history.current_price_date.isoformat(), anchor_period=years[-1].period_end.isoformat())
         raw.update({k: POLICY_NOTE for k in REVIEWS})
         raw.update(low_base="低基数未剔除；完整年度增长仅作为前两期研究锚，见极端护栏",
@@ -174,7 +207,12 @@ def guard(projection, current):
     message = f"7%终值现值占比：{share:.2%}" if share is not None else "7%终值现值占比不可计算"
     if (ratio is not None and ratio > 5) or (share is not None and share > .85):
         message += "；极端外推，谨慎使用；主导参数：" + "、".join(f"{k}={p[k]:.4g}" for k in KEYS[:7])
+    policy = projection.bridge["evidence"].get("calibration_policy", CALIBRATION_POLICY)
+    review = ratio is not None and (ratio < policy["review_low"] or ratio > policy["review_high"])
+    if review:
+        message += f"；需人工复核：g1={p['g1']:.2%}、稳态净利率={p['marginN']:.2%}、capex率={p['capex_ratio']:.2%}、终值占比={share:.2%}"
     return dict(terminal_share=share, price_ratio=ratio, message=message,
+                manual_review=review,
                 extreme=bool((ratio is not None and ratio > 5) or (share is not None and share > .85)))
 
 
@@ -183,7 +221,7 @@ def build(history, years, overrides=None):
                  scenarios={}, projections={}, warnings=[], reason=None)
     try:
         supplied = history.company.identity_metadata.get("tech_cycle") or {}
-        raw = defaults(history) if not supplied or any(set(KEYS)-set(supplied.get(s,{})) for s in ("low","base","high")) else {}
+        raw = defaults(history, supplied.get("policy")) if not supplied or any(set(KEYS)-set(supplied.get(s,{})) for s in ("low","base","high")) else {}
         for s in ("low","base","high"):
             raw.setdefault(s,{})
             for k,v in supplied.get(s,{}).items():
@@ -216,6 +254,10 @@ def report(model):
             if isinstance(v,dict) and "value" in v:
                 lines.append(f"|{k}|{v['value']}|{v.get('origin','user')}|{v.get('source','')}|")
         lines.extend(f"- {k}：{raw[k]}" for k in REVIEWS if k in raw)
+        mode=raw.get("operating_model",{})
+        lines.append(f"- 经营模式：{mode.get('mode','unknown')}；{mode.get('basis','未识别')}；证据：{mode.get('evidence',[])}")
+        for r in raw.get("g1",{}).get("annual_growth",[]):
+            lines.append(f"- FY{r['year']}同比 {r['growth']:.2%}，偏离中位数 {r['deviation_multiple']:.2f} 倍；异常年={r['outlier']}")
     for s, p in model.get("projections", {}).items():
         lines += [f"\n**{s}**：{p.bridge['extrapolation_guard']['message']}",
                   "|期|增长|净利率|CFO|capex|融资|分配|", "|---|---:|---:|---:|---:|---:|---:|"]

@@ -610,6 +610,13 @@ class AutoProvisioner:
                             or industry or "行业未分类")[:320],
             business_tags=tuple(part for part in re.split(r"[-/]", industry) if part),
         )
+        from dataclasses import replace
+        from .tech_cycle import applies
+        if applies(company, {"profile": "generic"}) and sector == "generic":
+            from .tech_business import classify
+            from .identity import identity_payload
+            company = replace(company, identity_metadata={**identity_payload(company),
+                "operating_model": classify({k: profile.get(k) for k in ("ORG_PROFILE", "MAIN_BUSINESS", "MAINBUSINESS")})})
         board_code = self._industry_board(secucode)
         peers: list[Company] = []
         if board_code:
