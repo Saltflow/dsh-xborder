@@ -1821,6 +1821,7 @@ window.__ModuleLoader__.load({
     }
 
     function PeerComparison({ summary, t, marketFilter }) {
+      const digits = summary.driverModel?.profile === 'tech_cycle' ? 2 : 1
       const target = summary.targetMetrics
       if (!target) return null
       const peers = (summary.peerMetrics || []).filter(
@@ -1875,13 +1876,13 @@ window.__ModuleLoader__.load({
               'div',
               { key, className: 'xb-peer-card' },
               h('span', null, label),
-              h('strong', null, key === 'currentPe' || key === 'currentPb' ? multiple(rel?.own) : pct(rel?.own)),
+              h('strong', null, key === 'currentPe' || key === 'currentPb' ? multiple(rel?.own,digits) : pct(rel?.own,digits)),
               h(
                 'small',
                 null,
                 rel
-                  ? `${rel.word} ${Math.abs(rel.delta * 100).toFixed(0)}% · ${t('peerMedian')} ${
-                      key === 'currentPe' || key === 'currentPb' ? multiple(rel.peerMedian) : pct(rel.peerMedian)
+                  ? `${rel.word} ${Math.abs(rel.delta * 100).toFixed(digits===2?2:0)}% · ${t('peerMedian')} ${
+                      key === 'currentPe' || key === 'currentPb' ? multiple(rel.peerMedian,digits) : pct(rel.peerMedian,digits)
                     }`
                   : '—',
               ),
@@ -1918,11 +1919,11 @@ window.__ModuleLoader__.load({
                   { key: row.key, className: row.key === target.key ? 'xb-row-base' : '' },
                   h('td', null, row.name),
                   h('td', null, row.market || '—'),
-                  h('td', { className: 'xb-num' }, pct(row.revenueCagr)),
-                  h('td', { className: 'xb-num' }, pct(row.avgRoe)),
-                  h('td', { className: 'xb-num' }, multiple(row.currentPe)),
-                  h('td', { className: 'xb-num' }, multiple(row.currentPb)),
-                  h('td', { className: 'xb-num' }, pct(row.tsr)),
+                  h('td', { className: 'xb-num' }, pct(row.revenueCagr,digits)),
+                  h('td', { className: 'xb-num' }, pct(row.avgRoe,digits)),
+                  h('td', { className: 'xb-num' }, multiple(row.currentPe,digits)),
+                  h('td', { className: 'xb-num' }, multiple(row.currentPb,digits)),
+                  h('td', { className: 'xb-num' }, pct(row.tsr,digits)),
                 ),
               ),
             ),
@@ -2324,9 +2325,57 @@ window.__ModuleLoader__.load({
       const percent = value => Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : '—'
       return h('div', { style: { display: 'contents' } },
         h(Metric, { label: '现价隐含增长', value: percent(implied.implied_g1),
-          hint: `你的假设 ${percent(implied.assumed_g1)}；隐含首期θ（g2联动）` }),
-        h(Metric, { label: '7%对应价区间', value: band.display || '—（区间不可用）',
-          hint: `g1假设±20%；单点值仅作参考：${price(band.base, summary.priceCurrency)}` }))
+          hint: `你的假设 ${percent(implied.assumed_g1)} · g2联动` }),
+        band.status === 'ok' ? h(Metric, { label: '7%对应价区间',
+          value: h('span', { className: 'xb-tech-range' }, ...['low','high'].map((key,i)=>
+            h('span', { key }, h('small', null, i ? '上界' : '下界'), price(band[key], summary.priceCurrency)))),
+          hint: 'g1 ±20% · 固定g2' }) : null)
+    }
+
+    function TechPanel({ summary, result, t, language = 'zh' }) {
+      const model = summary.driverModel, band = model.priceRange || {}, inputs = model.scenarios || {}
+      const base = inputs.base?.calibration?.[0] || {}, valid = model.status === 'ok'
+      const percent = v => Number.isFinite(v) ? `${(v*100).toFixed(2)}%` : '未提供'
+      const fields = [['g1','首期增长 g1'],['g2','次期增长 g2'],['gN','归一化增长 gN'],['marginN','稳态净利率'],
+        ['cfo_ratio','CFO / 收入'],['capex_ratio','capex / 收入'],['perpetual_growth','永续增长']]
+      const section = (key,title,...content) => h('section', { className: 'xb-reit-section', 'data-tech-section': key }, h('h3', null, title), ...content)
+      const values = summary.charts?.valuation?.scenarios?.base?.values || {}
+      const gap = model.techImpliedGrowth?.reason || '缺少同口径现金消耗路径与融资依据'
+      return h('div', { className: 'xb-result xb-print-area xb-tech', 'data-status': model.status },
+        h('header', { className: 'xb-company' }, h('div', null,
+          h('h2', { className: 'xb-company-name' }, summary.name),
+          h('p', { className: 'xb-company-meta' }, `${summary.symbol} · ${summary.priceCurrency} · 报价 `,
+            h('time', { className: 'xb-tech-date', dateTime: summary.asOf }, summary.asOf))),
+          h('button', { type: 'button', className: 'xb-print-button xb-no-print', onClick: ()=>window.print() }, '导出 PDF')),
+        h(Verdict, { summary, t, language }),
+        !valid ? h('aside', { className: 'xb-growth-warning', role: 'status' }, h('strong', null, '未估值 · 缺少现金与融资依据'), h('p', null, gap)) : null,
+        section('metrics','核心指标', h('div', { className: 'xb-metrics' },
+          h(Metric, { label: '当前价', value: price(summary.currentPrice,summary.priceCurrency), hint: summary.asOf }),
+          h(TechMetrics, { summary }),
+          valid ? h(Metric, { label: '7%基准参考价', value: price(band.base,summary.priceCurrency), hint: '单点值仅作参考' }) : null,
+          ...[['g1','模型假设 g1','默认锚为三年收入CAGR'],['marginN','稳态净利率','最近三年中位数'],
+            ['cfo_ratio','CFO / 收入','最近三年中位数'],['capex_ratio','capex / 收入','按经营模式校准']].map(([key,label,hint])=>
+              h(Metric, { key, label, value: percent(base[key]?.value), hint })))),
+        section('prices','价格与 hurdle', valid ? h('div', { className: 'xb-tech-charts' },
+          h(ValueChart, { summary, t, activeScenario: 'base' }),
+          h('div', { className: 'xb-chart' }, h('h4', null, '基准情景 · 折现率与每股现值'),
+            h(KpiLineChart, { label: '基准 hurdle 价格', unit: summary.priceCurrency,
+              points: Object.entries(values).map(([rate,value])=>({ x:Number(rate),period:percent(Number(rate)),value:value.quote })) }),
+            h('p', { className: 'xb-chart-note' }, '采用已保存的同一模型价格；折现率越高，对应现值越低。')))
+          : h('p', null, '现金路径尚未成立，不生成 hurdle 价格与估值图。')),
+        section('peers','同行对照', h(PeerComparison, { summary, t, marketFilter: 'ALL' })),
+        section('scenarios','三情景参考', valid ? h(ScenarioTable, { summary, t, language }) : h('p', null, '三情景价格未生成；下方保留各情景假设。')),
+        section('assumptions','假设与来源', h('p', null, '反解θ时g2联动；±20%价格区间仍固定g2。研究假设不代表公司指引。'),
+          h('div', { className: 'xb-table-wrap', tabIndex: 0, 'aria-label': '科技假设表，可横向滚动' },
+            h('table', { className: 'xb-table xb-tech-assumptions' },
+              h('thead', null, h('tr', null, ...['参数','悲观','基准','乐观','基准来源'].map(label=>h('th', { key:label },label)))),
+              h('tbody', null, ...fields.map(([key,label])=>h('tr', { key }, h('td', null,label),
+                ...['low','base','high'].map(s=>h('td', { key:s, className:'xb-num' },percent(inputs[s]?.drivers?.[key]))),
+                h('td', { className:'xb-tech-evidence' }, h('details', null, h('summary', null, ({data:'数据',default:'默认研究假设',user:'用户输入'})[base[key]?.origin] || '来源'),
+                  h('p', null,base[key]?.source || '未提供')))))))),
+          h('p', { className:'xb-tech-candidates' }, '增长候选（两次年度同比 / 三年CAGR）：', (base.g1?.candidates || []).map(percent).join(' / '))),
+        section('report','完整报告', h('details', { className: 'xb-report' }, h('summary', null, '展开报告与逐年现金路径'),
+          h('div', { className: 'xb-report-content' }, ...renderMarkdown(result?.report || '报告未提供')))))
     }
 
     function Verdict({ summary, t, language }) {
@@ -5004,6 +5053,8 @@ window.__ModuleLoader__.load({
             ? h(ReitPanel, { key: researchEpoch, summary, result, t, onResult: setResult })
             : summary?.driverModel?.profile === 'tech_cycle' && summary.driverModel.status === 'growth_unmodelled'
             ? h(GrowthUnmodelledPanel, { summary, result })
+            : summary?.driverModel?.profile === 'tech_cycle'
+            ? h(TechPanel, { summary, result, t, language })
             : summary
             ? h(
                 'div',
@@ -5506,6 +5557,34 @@ window.__ModuleLoader__.load({
 .xb-empty strong { font-size: 14px; color: var(--dsw-alias-label-primary, inherit); }
 .xb-empty-icon { color: var(--dsw-alias-brand-primary, #4d6bfe); opacity: .8; }
 .xb-result { display: flex; flex-direction: column; gap: 16px; }
+.xb-tech { min-width: 0; }
+.xb-tech .xb-reit-section { padding: 20px 0; }
+.xb-tech .xb-metrics { grid-template-columns: repeat(4,minmax(0,1fr)); gap: 14px; }
+.xb-tech .xb-metric { min-width: 0; padding: 16px; gap: 8px; }
+.xb-tech .xb-metric-label { font-size: 13px; }
+.xb-tech .xb-metric-value { font-size: 26px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.xb-tech .xb-metric-hint { font-size: 12px; line-height: 1.6; }
+.xb-tech-range { display: grid; gap: 6px; font-size: 18px; }
+.xb-tech-range > span { display: flex; gap: 8px; align-items: baseline; white-space: nowrap; }
+.xb-tech-range small { font-size: 12px; font-weight: 400; }
+.xb-tech-charts { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; }
+.xb-tech .xb-chart { min-width: 0; padding: 16px; overflow-x: auto; }
+.xb-tech .xb-section-title { font-size: 15px; }
+.xb-tech .xb-table th, .xb-tech .xb-table td { font-size: 13px; line-height: 1.65; }
+.xb-tech .xb-table th { font-weight: 650; }
+.xb-tech .xb-table-wrap { max-width: 100%; overflow-x: auto; }
+.xb-tech .xb-table { min-width: 680px; }
+.xb-tech .xb-tech-date, .xb-tech .xb-metric-hint, .xb-tech .xb-table td:not(.xb-tech-evidence) { white-space: nowrap; }
+.xb-tech .xb-metric-hint { white-space: normal; }
+.xb-tech .xb-tech-evidence { min-width: 180px; max-width: 360px; white-space: normal; overflow-wrap: anywhere; }
+.xb-tech .xb-report th, .xb-tech .xb-report td { white-space: nowrap; }
+.xb-tech .xb-report p, .xb-tech .xb-report li, .xb-tech-candidates { overflow-wrap: anywhere; }
+.xb-tech .xb-report, .xb-tech .xb-report-content { min-width: 0; max-width: 100%; }
+.xb-tech .xb-report-table-wrap { max-width: 100%; max-height: 700px; overflow: auto; }
+.xb-tech .xb-peer-card small, .xb-tech .xb-chart-note, .xb-tech .xb-param-line { font-size: 12px; line-height: 1.6; }
+@media (min-width: 901px) and (max-width: 1199px) { .xb-tech .xb-metrics { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (max-width: 900px) { .xb-tech .xb-metrics { grid-template-columns: repeat(2,minmax(0,1fr)); } .xb-tech .xb-chart svg { min-width: 680px; } }
+@media (max-width: 480px) { .xb-tech .xb-metric { padding: 12px; } .xb-tech .xb-metric-value { font-size: 22px; } .xb-tech-range { font-size: 16px; } }
 .xb-growth-unmodelled { border: 2px solid #b7791f; border-radius: 12px; padding: 20px; background: rgba(183,121,31,.08); }
 .xb-company { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
 .xb-company-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -5761,6 +5840,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply,
       __test: {
+        TechPanel,
         GrowthUnmodelledPanel,
         TechMetrics,
         Verdict,

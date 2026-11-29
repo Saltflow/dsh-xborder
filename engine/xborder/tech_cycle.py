@@ -14,8 +14,25 @@ KEYS = ("g1", "g2", "gN", "marginN", "cash_adjustment", "capex_ratio",
 REVIEWS = ("low_base", "acquisition", "ai_cycle", "cash_scope", "anchor_bridge", "steady_state")
 POLICY = dict(perpetual_growth=.02, g2_weight=.5, available_cash=0., funding_limit=0.)
 CALIBRATION_POLICY = dict(fabless_capex_cap=.05, outlier_multiple=3., outlier_floor=.01,
-                          review_low=.2, review_high=3.)
+                          review_low=.2, review_high=3., scenario_low_factor=.75,
+                          scenario_high_factor=1.25, scenario_min_gap=.05)
 POLICY_NOTE = "研究假设（默认），非公司指引"
+
+
+def scenario_growth(cagr, yoy, policy):
+    low = min(*yoy, cagr)
+    if low == cagr:
+        low = policy["scenario_low_factor"] * cagr
+    low = min(low, cagr - policy["scenario_min_gap"])
+    high = max(*yoy, policy["scenario_high_factor"] * cagr)
+    if high <= cagr:  # Zero/negative CAGR must also have distinct scenarios.
+        high = cagr + policy["scenario_min_gap"]
+    return dict(low=low, base=cagr, high=high)
+
+
+def funding_amount(value, currency):
+    scale, unit = (1e8, "亿") if abs(value) >= 1e8 else (1e4, "万")
+    return f"约 {value / scale:.1f} {unit}{'元' if currency == 'CNY' else currency}"
 
 
 def applies(company, panel):
@@ -29,6 +46,8 @@ def defaults(history, calibration=None):
         raise ValueError("校准政策键或数值无效")
     if calibration["fabless_capex_cap"] < 0 or calibration["outlier_multiple"] <= 0 or calibration["outlier_floor"] <= 0 or not 0 <= calibration["review_low"] < calibration["review_high"]:
         raise ValueError("校准政策范围无效")
+    if not 0 < calibration["scenario_low_factor"] < 1 or calibration["scenario_high_factor"] <= 1 or calibration["scenario_min_gap"] < .05:
+        raise ValueError("情景政策须保证低档系数在0与1之间、高档系数大于1，低/基准间距至少5pp")
     years = sorted(history.years, key=lambda y: y.year)[-3:]
     if len(years) != 3 or len({y.year for y in years}) != 3 or years[-1].year-years[0].year != 2:
         raise ValueError("默认端点需要最近三个连续完整财年")
@@ -75,10 +94,13 @@ def defaults(history, calibration=None):
         r["deviation_multiple"] = abs(r["growth"]-center)/max(abs(center),calibration["outlier_floor"])
         r["outlier"] = r["deviation_multiple"] > calibration["outlier_multiple"]
     results = {}
-    for s,g1 in dict(low=min(*yoy,cagr), base=cagr, high=max(*yoy,cagr)).items():
+    for s,g1 in scenario_growth(cagr, yoy, calibration).items():
         raw = {k: item(v, "default", POLICY_NOTE, basis="user_assumption")
                for k,v in POLICY.items() if k != "g2_weight"}
-        raw.update(g1=item(g1,"data",f"基准取三年CAGR；候选FY{periods[1]}同比={yoy[0]:.4%}、FY{periods[2]}同比={yoy[1]:.4%}、三年CAGR={cagr:.4%}；低/高取三个候选最小/最大值",
+        origin = "data" if s == "base" else "user" if any(k.startswith("scenario_") for k in policy_overrides) else "default"
+        raw.update(g1=item(g1,origin,f"基准取三年CAGR；候选FY{periods[1]}同比={yoy[0]:.4%}、FY{periods[2]}同比={yoy[1]:.4%}、三年CAGR={cagr:.4%}；"
+                           f"低档取候选最小值，等于CAGR时改取{calibration['scenario_low_factor']:g}×CAGR，且至少低于基准{calibration['scenario_min_gap']*100:g}pp；"
+                           f"高档取max(两个同比,{calibration['scenario_high_factor']:g}×CAGR)，若不高于基准则取基准+{calibration['scenario_min_gap']*100:g}pp；{POLICY_NOTE}",
                            annual_growth=annual, three_year_cagr=cagr, candidates=[*yoy,cagr]),
                    gN=normal, marginN=margin, cfo_ratio=cfo, capex_ratio=capex,
                    cash_adjustment=item(0.,"default","直接使用CFO率，现金调节率不参与本路径"),
@@ -173,7 +195,14 @@ def project(history, scenario, raw):
         if t == HORIZON+1 and (fcfe < 0 or margin <= 0):
             raise ValueError("默认端点下稳态利润率非正或现金消耗持续；需扭亏/现金消耗路径与融资发行价、额度依据")
         if raised + deficit > p["funding_limit"]:
-            raise ValueError(f"第{t}期融资缺口 {deficit:g} 超过剩余额度；需现金消耗与融资锚")
+            money = lambda v: funding_amount(v, history.company.financial_currency)
+            period = "首年" if t == 1 else f"第{t}年"
+            missing = ("且缺少融资发行价和额度依据" if raw["funding_limit"].get("origin") == "default"
+                       else "现有融资上限不足，需补充现金消耗路径及融资发行价、额度依据")
+            raise ValueError(
+                f"{ {'low':'悲观','base':'基准','high':'乐观'}[scenario]}情景：{period}现金缺口（{money(max(-fcfe,0))}）超过可动用资金，{missing}，因此不出价。"
+                f"可动用资金（剩余额度）=可用资金（{money(cash)}）+融资上限扣除已用额度后的余额（{money(p['funding_limit']-raised)}）；"
+                f"扣除可用资金后的融资缺口为{money(deficit)}。")
         raised += deficit
         shares += deficit / p["issue_price"]
         distribution = max(fcfe, 0)

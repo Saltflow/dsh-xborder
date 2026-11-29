@@ -82,7 +82,7 @@ test('technology conclusion uses REIT style and preserves reverse DCF status', (
     {status:'no_root',assumed_g1:.2,implied_g1:null,reason:'搜索区间内无解'},
   ]) {
     const implied={...reverse,conclusion:`现价隐含 g1 = ${reverse.status==='ok'?'40.00%':'—'}（模型假设 20.00%）；7% 要求下对应价区间 ¥8.00–¥12.00（假设 ±20%）`,judgment:reverse.reason}
-    const band={display:'¥8.00–¥12.00',low:8,base:10,high:12}
+    const band={status:'ok',display:'¥8.00–¥12.00',low:8,base:10,high:12}
     const s=host.summarize({...payload,tech_implied_growth:implied,price_range:band,driver_model:{profile:'tech_cycle',reverse_dcf:reverse}})
     assert.deepEqual(s.driverModel.reverseDcf,reverse)
     const tree=harness().render('Verdict',{summary:s,t:key=>key,language:'zh'})
@@ -93,7 +93,9 @@ test('technology conclusion uses REIT style and preserves reverse DCF status', (
     const growth=find(cards,n=>n.props.label==='现价隐含增长')
     assert.equal(growth.props.value,reverse.status==='ok'?'40.00%':'—')
     assert.ok(growth.props.hint.includes('你的假设 20.00%'))
-    assert.equal(find(cards,n=>n.props.label==='7%对应价区间').props.value,band.display)
+    const range=find(cards,n=>n.props.label==='7%对应价区间').props.value
+    assert.equal(range.props.className,'xb-tech-range')
+    assert.match(text(range),/下界.*8\.00.*上界.*12\.00/)
   }
 })
 
@@ -575,6 +577,70 @@ test('REIT static DOM snapshot contains charts, values and readable evidence wit
 html{height:auto;min-height:0}body{height:auto;min-height:0;margin:24px auto;padding:0 24px;max-width:1200px;font:14px/1.6 system-ui,sans-serif;color:#1f2329;background:#fff}
 @media(prefers-color-scheme:dark){body{background:#161b22;color:#e3e8ef;--dsw-alias-label-primary:#e3e8ef;--dsw-alias-label-secondary:#aab6c5;--dsw-alias-border-l1:#48505c}}
 @media print{body{margin:0;color:#111;background:white}}</style><body><p>${file?'已保存的真实数据，数据时点 '+bundle.as_of+'；非本轮联网取数。':'合成测试数据；不代表 508091 的真实估值。'} 静态只读快照，编辑与重算已禁用。</p>${body}</body></html>`,'utf8')
+})
+
+test('technology static snapshots reuse the real panel and REIT serializer', async () => {
+  const directory=process.env.XBORDER_TECH_PREVIEW_DIR
+  const synthetic=spawnSync(python,['-B','-c',`import json
+from tests.test_tech_cycle import fixture
+from xborder.repository import ResearchRepository
+from xborder.pipeline import build_bundle
+from xborder.config import Settings
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+from dataclasses import replace
+from xborder.tech_cycle import defaults, project
+from xborder.valuation import price_for_hurdle
+h,_=fixture()
+h.company=replace(h.company,identity_metadata={})
+for year,revenue in zip(h.years[-4:],[100,120,180,300]): year.revenue=revenue
+h.current_price=h.current_price_fin=price_for_hurdle(project(h,'base',defaults(h)['base']),.07)
+ResearchRepository.load_bundle=lambda *a:(h,[],[])
+ResearchRepository.dual_listing_snapshot=lambda *a:None
+b=build_bundle(h.company,Settings(offline=True))
+print(json.dumps(dict(bundle=_bundle_json(b),report=render_report(b))))`],{encoding:'utf8',env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'}})
+  assert.equal(synthetic.status,0,synthetic.stderr)
+  const fallback=JSON.parse(synthetic.stdout)
+  for(const code of directory?['300308','300502','688825']:['fixture','unavailable-fixture']) {
+    const bundle=directory?JSON.parse(fs.readFileSync(path.join(directory,code+'.json'),'utf8')):structuredClone(fallback.bundle)
+    const report=directory?fs.readFileSync(path.join(directory,code+'.md'),'utf8'):fallback.report
+    if(code==='unavailable-fixture') { bundle.driver_model.status='unavailable'; bundle.valuations={}; bundle.price_range={status:'unavailable'} }
+    const original=JSON.stringify(bundle), mapped=host.summarize(bundle)
+    const view=harness(async url=>({ok:true,json:async()=>url.includes('/cached')?{ok:true,entries:[]}:{ok:true,summary:mapped,report}}))
+    find(view.render('Page',{locale:'zh-CN'}),n=>n.type==='form').props.onSubmit({preventDefault(){}})
+    await tick()
+    const page=view.render('Page',{locale:'zh-CN'}), panel=find(page,n=>n.type?.name==='TechPanel')
+    assert.ok(panel,'real Page must route to the shared TechPanel')
+    const tree=panel.type(panel.props), body=staticHtml(tree)
+    for(const key of ['metrics','prices','peers','scenarios','assumptions','report']) assert.ok(body.includes(`data-tech-section="${key}"`),key)
+    assert.ok(body.includes('现价隐含增长')); assert.ok(!body.includes('<script'))
+    if(mapped.driverModel.status==='ok') {
+      assert.ok(body.includes('xb-tech-range')); assert.ok((body.match(/<svg /g)||[]).length>=2)
+      const assumptions=staticHtml(find(tree,n=>n.props?.['data-tech-section']==='assumptions'))
+      const scenarios=staticHtml(find(tree,n=>n.props?.['data-tech-section']==='scenarios'))
+      const charts=staticHtml(find(tree,n=>n.props?.['data-tech-section']==='prices'))
+      const growth=['low','base','high'].map(s=>mapped.driverModel.scenarios[s].drivers.g1)
+      assert.ok(growth[0]<growth[1] && growth[1]<growth[2] && growth[1]-growth[0]>=.05-1e-12)
+      for(const row of mapped.scenarios) {
+        const chart=mapped.charts.valuation.scenarios[row.key].values
+        const value=Object.entries(chart).find(([rate])=>Number(rate)===.07)[1].quote
+        assert.equal(row.buyPrice,value)
+        const formatted=value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})
+        assert.ok(scenarios.includes(formatted)); assert.ok(charts.includes(formatted))
+        assert.ok(assumptions.includes((mapped.driverModel.scenarios[row.key].drivers.g1*100).toFixed(2)+'%'))
+      }
+      const prices=mapped.scenarios.map(row=>row.buyPrice)
+      assert.equal(new Set(prices).size,3)
+    }
+    else { assert.ok(!body.includes('xb-tech-range')); assert.ok(body.includes('现金与融资依据')) }
+    assert.equal(JSON.stringify(bundle),original)
+    const css=view.client.__test.CSS
+    assert.match(css,/\.xb-tech \.xb-table th, \.xb-tech \.xb-table td \{ font-size: 13px/)
+    fs.mkdirSync('.tmp',{recursive:true})
+    fs.writeFileSync(`.tmp/tech-panel-${code}.html`,`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${mapped.name} 科技面板静态验收快照</title><style>${css}
+html{height:auto;min-height:0}body{box-sizing:border-box;margin:24px auto;padding:0 24px;max-width:1200px;font:14px/1.6 system-ui,sans-serif;color:#1f2329;background:#fff}
+@media(max-width:480px){body{padding:0 12px;margin:12px auto}}@media print{body{margin:0;color:#111;background:white}}</style><body><p>${directory?'已保存的真实数据':'合成测试数据'}；报价 ${mapped.asOf}。静态只读快照，编辑与重算已禁用。</p>${body}</body></html>`,'utf8')
+  }
 })
 
 test('REIT overview keeps only structured projects and dates with complete source text collapsed', () => {
