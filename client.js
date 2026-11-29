@@ -2306,6 +2306,17 @@ window.__ModuleLoader__.load({
     const dividendLabel = summary => summary.fixedDividends ? '固定派息现值' : summary.finiteDistributions ? '有限期股息现值' : null
 
     function Verdict({ summary, t, language }) {
+      const reverse = summary.driverModel?.reverseDcf || {}
+      if (summary.driverModel?.profile === 'tech_cycle') {
+        const percent = value => Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : '—'
+        return h('section', { className: 'xb-verdict' },
+          h('p', { className: 'xb-reit-conclusion', role: 'status' },
+            `现价隐含增长 ${percent(reverse.implied_g1)}；你的假设 ${percent(reverse.assumed_g1)}`,
+            h('span', { className: 'xb-reit-growth-line' }, reverse.reason || '反向DCF暂不可计算'),
+            h('span', { className: 'xb-reit-growth-line' }, '仅反解首期g1，固定g2及其余参数，按7%折现；不替换主估值')),
+          h('div', { className: 'xb-verdict-price' }, h('span', null, t('buyPriceLabel')),
+            h('strong', null, price(summary.buyPrice, summary.priceCurrency))))
+      }
       const valuationUnavailable =
         summary.valuationBasis === 'unavailable' || summary.buyPrice == null
       const zone = summary.zone || 'unknown'
@@ -5726,6 +5737,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply,
       __test: {
+        Verdict,
         ReitPlot, CSS,
         ReitPanel,
         Page,

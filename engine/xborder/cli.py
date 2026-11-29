@@ -86,6 +86,7 @@ def _driver_payload(model: dict | None) -> dict:
         "reason": model.get("valuation_error") or model.get("reason"),
         "scenarios": model.get("scenarios") or {},
         "inputs": model.get("inputs") or {},
+        "reverse_dcf": model.get("reverse_dcf") or {},
         "warnings": model.get("warnings") or [],
         "projections": {
             key: {

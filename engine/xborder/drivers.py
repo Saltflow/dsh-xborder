@@ -1633,7 +1633,7 @@ def build_driver_model(
     requested_profile = panel["profile"]
     from . import tech_cycle
     if tech_cycle.applies(history.company, panel):
-        return tech_cycle.build(history, forecast_years, overrides)
+        return tech_cycle.build(history, tech_cycle.HORIZON, overrides)
     if requested_profile == "baijiu" and panel.get("tier2", {}).get("unit_sales_facts") and not panel.get("research_profile"):
         requested_profile = "unit_sales"
     if requested_profile == "insurance" and "insurance_disclosures" in panel.get("tier2", {}) and not panel.get("research_profile"):

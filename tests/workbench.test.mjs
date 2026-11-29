@@ -55,6 +55,21 @@ const text = n => (n?.children || []).map(c => typeof c === 'object' ? text(c) :
 const find = (tree, predicate) => nodes(tree).find(predicate)
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+test('technology conclusion uses REIT style and preserves reverse DCF status', () => {
+  for (const reverse of [
+    {status:'ok',assumed_g1:.2,implied_g1:.4,delta_pp:20,reason:'固定其余参数，仅作对照'},
+    {status:'no_root',assumed_g1:.2,implied_g1:null,reason:'搜索区间内无解'},
+  ]) {
+    const s=host.summarize({...payload,driver_model:{profile:'tech_cycle',reverse_dcf:reverse}})
+    assert.deepEqual(s.driverModel.reverseDcf,reverse)
+    const tree=harness().render('Verdict',{summary:s,t:key=>key,language:'zh'})
+    assert.ok(find(tree,n=>n.props.className==='xb-reit-conclusion' && n.props.role==='status'))
+    assert.ok(text(tree).includes('你的假设 20.00%'))
+    assert.ok(text(tree).includes(reverse.status==='ok'?'现价隐含增长 40.00%':'现价隐含增长 —'))
+    assert.ok(text(tree).includes(reverse.reason))
+  }
+})
+
 const reitFixture = spawnSync(python, ['-B', '-c', `import json
 from tests.test_reit_report import fixture
 from tests.test_reit_growth import quarters

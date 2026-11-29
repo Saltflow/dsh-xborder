@@ -526,6 +526,10 @@ def build_bundle(
         driver_model = dict(profile="bank", profile_label="银行", status="unavailable", scenarios={},
                             reason="银行模型入口停止：缺少净息差（NIM）年度序列，拨贷比等经营 KPI 亦未核验；未用工业财务代理替代")
     if (driver_model or {}).get("profile") == "tech_cycle":
+        from dataclasses import replace
+        from .tech_research import HORIZON
+        settings = replace(settings, forecast_years=HORIZON)
+        assumptions.fixed["forecast_years"] = HORIZON
         for scenario in ("low", "base", "high"):
             setattr(assumptions, scenario, dict(driver_model["scenarios"].get(scenario, {}).get("drivers", {})))
         assumptions.rationale = {"tech_cycle": driver_model.get("reason") or "有来源科技周期节点；不沿用历史同比混合锚"}

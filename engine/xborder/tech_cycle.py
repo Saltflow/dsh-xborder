@@ -5,13 +5,14 @@ from statistics import median
 
 from .cashflow import anniversary_period
 from .models import Projection, ProjectionYear
+from .tech_research import HORIZON, sector_policy, reverse_dcf
 
 TECH_TERMS = ("电子", "半导体", "集成电路", "通信设备", "通信传输设备",
               "光学元件", "光模块", "光器件", "软件", "计算机设备", "算力")
 KEYS = ("g1", "g2", "gN", "marginN", "cash_adjustment", "capex_ratio",
         "perpetual_growth", "available_cash", "funding_limit", "issue_price")
 REVIEWS = ("low_base", "acquisition", "ai_cycle", "cash_scope", "anchor_bridge", "steady_state")
-POLICY = dict(gN=.03, perpetual_growth=.02, g2_weight=.5, available_cash=0., funding_limit=0.)
+POLICY = dict(perpetual_growth=.02, g2_weight=.5, available_cash=0., funding_limit=0.)
 CALIBRATION_POLICY = dict(fabless_capex_cap=.05, outlier_multiple=3., outlier_floor=.01,
                           review_low=.2, review_high=3.)
 POLICY_NOTE = "研究假设（默认），非公司指引"
@@ -49,6 +50,7 @@ def defaults(history, calibration=None):
         return item(median(s["ratio"] for s in samples), "data", f"FY{periods} {key}/收入中位数",
                     samples=samples, basis="user_assumption")
     margin, cfo, capex = ratio("net_income"), ratio("cfo"), ratio("capex")
+    normal = sector_policy(history.company)
     from .tech_business import classify
     operating = history.company.identity_metadata.get("operating_model") or classify({})
     capex["historical_median"] = capex["value"]
@@ -79,11 +81,11 @@ def defaults(history, calibration=None):
                for k,v in POLICY.items() if k != "g2_weight"}
         raw.update(g1=item(g1,"data",f"基准median(最近两个年度同比,三年CAGR={cagr:.4%})；低/高为两次同比最小/最大值",
                            annual_growth=annual, three_year_cagr=cagr, candidates=[*yoy,cagr]),
-                   marginN=margin, cfo_ratio=cfo, capex_ratio=capex,
+                   gN=normal, marginN=margin, cfo_ratio=cfo, capex_ratio=capex,
                    cash_adjustment=item(0.,"default","直接使用CFO率，现金调节率不参与本路径"),
                    issue_price=item(history.current_price_fin,"data","当前财报币报价；默认融资额度为零"),
-                   debt_cash=item([0.]*8,"default",POLICY_NOTE+"；假设债务滚续净现金为零，未核实偿债表"))
-        raw["g2"] = item((1-POLICY["g2_weight"])*g1+POLICY["g2_weight"]*POLICY["gN"],
+                   debt_cash=item([0.]*(HORIZON+1),"default",POLICY_NOTE+"；假设债务滚续净现金为零，未核实偿债表"))
+        raw["g2"] = item((1-POLICY["g2_weight"])*g1+POLICY["g2_weight"]*normal["value"],
                          "default",POLICY_NOTE+"；g2为g1与gN的中点")
         raw["g1"]["samples"] = [dict(year=y.year, revenue=y.revenue,
                                         source=y.sources.get("revenue", "structured annual statements")) for y in four]
@@ -93,7 +95,7 @@ def defaults(history, calibration=None):
         raw.update({k: POLICY_NOTE for k in REVIEWS})
         raw.update(low_base="低基数未剔除；完整年度增长仅作为前两期研究锚，见极端护栏",
                    acquisition="未作并购有机增长调整；仍是报表口径代理",
-                   ai_cycle="未预测AI周期；g2过渡、3至7期衰减至政策gN",
+                   ai_cycle="未预测AI周期；g2过渡、3至10期衰减至子行业政策gN",
                    cash_scope="合并CFO/总capex作为股东现金代理，未完成少数股东/债务调节；非已核实归母现金",
                    anchor_bridge="完整年度共同锚至报价日不作增长回填，滞后基期条件模拟",
                    steady_state="三年中位数是用户授权研究代理，不代表已证实正常期；永续增长独立取政策值")
@@ -102,7 +104,7 @@ def defaults(history, calibration=None):
 
 
 def endpoints(g1, g2, gN):
-    values = [g1, g2, *[(1 - (t-2)/5)*g2 + (t-2)/5*gN for t in range(3, 8)]]
+    values = [g1, g2, *[(1 - (t-2)/(HORIZON-2))*g2 + (t-2)/(HORIZON-2)*gN for t in range(3, HORIZON+1)]]
     if any(not isfinite(v) or v <= -1 for v in values):
         raise ValueError("科技增长节点须有限且大于-100%")
     return values
@@ -131,11 +133,11 @@ def parameters(raw, quote):
         raise ValueError("永续增长须大于-100%")
     debt = raw.get("debt_cash") or {}
     flows = debt.get("value")
-    if not debt.get("source") or not isinstance(flows, list) or len(flows) != 8 or any(
+    if not debt.get("source") or not isinstance(flows, list) or len(flows) != HORIZON+1 or any(
             isinstance(v, bool) or not isinstance(v, (int,float)) or not isfinite(v) for v in flows):
-        raise ValueError("缺八期已证实净借款/偿债现金及来源；无借款亦须明确为零")
+        raise ValueError("缺十一期已证实净借款/偿债现金及来源；无借款亦须明确为零")
     if flows[-1] != 0:
-        raise ValueError("稳态不能依靠持续新增借款；第8期债务现金须为零")
+        raise ValueError("稳态不能依靠持续新增借款；第11期债务现金须为零")
     values["debt_cash"] = flows
     if "cfo_ratio" in raw:
         cfo = raw["cfo_ratio"]
@@ -159,9 +161,9 @@ def project(history, scenario, raw):
     margin0 = anchor.net_income / anchor.revenue
     revenue, equity, cash, raised = anchor.revenue, anchor.equity, p["available_cash"], 0.0
     rows, path = [], []
-    for t in range(1, 9):
-        g = growths[t-1] if t <= 7 else p["perpetual_growth"]
-        margin = margin0 + min(t/7, 1)*(p["marginN"] - margin0)
+    for t in range(1, HORIZON+2):
+        g = growths[t-1] if t <= HORIZON else p["perpetual_growth"]
+        margin = margin0 + min(t/HORIZON, 1)*(p["marginN"] - margin0)
         revenue *= 1 + g
         profit = revenue * margin
         cfo = revenue*p.get("cfo_ratio", margin+p["cash_adjustment"])
@@ -169,7 +171,7 @@ def project(history, scenario, raw):
         fcfe = cfo - capex + p["debt_cash"][t-1]  # No ROE deduction.
         opening_cash = cash
         deficit = max(-fcfe-cash, 0)
-        if t == 8 and (fcfe < 0 or margin <= 0):
+        if t == HORIZON+1 and (fcfe < 0 or margin <= 0):
             raise ValueError("默认端点下稳态利润率非正或现金消耗持续；需扭亏/现金消耗路径与融资发行价、额度依据")
         if raised + deficit > p["funding_limit"]:
             raise ValueError(f"第{t}期融资缺口 {deficit:g} 超过剩余额度；需现金消耗与融资锚")
@@ -183,7 +185,7 @@ def project(history, scenario, raw):
                    fcfe=fcfe, distribution=distribution, opening_cash=opening_cash,
                    debt_cash=p["debt_cash"][t-1],
                    closing_cash=cash, equity_raised=deficit, closing_shares=shares)
-        if t <= 7:
+        if t <= HORIZON:
             path.append(row)
             rows.append(ProjectionYear(row["year"], revenue, profit, profit/shares,
                                        distribution/shares, equity/shares, distribution, shares, equity))
@@ -201,7 +203,7 @@ def guard(projection, current):
     from .valuation import price_for_hurdle, perpetual_terminal_value
     price = price_for_hurdle(projection, .07)
     terminal = perpetual_terminal_value(projection, .07)
-    share = terminal / 1.07**7 / price if price and price > 0 and terminal is not None else None
+    share = terminal / 1.07**HORIZON / price if price and price > 0 and terminal is not None else None
     ratio = price / current if price is not None and current and current > 0 else None
     p = projection.assumptions
     message = f"7%终值现值占比：{share:.2%}" if share is not None else "7%终值现值占比不可计算"
@@ -218,7 +220,8 @@ def guard(projection, current):
 
 def build(history, years, overrides=None):
     model = dict(profile="tech_cycle", profile_label="科技周期财务代理", status="unavailable",
-                 scenarios={}, projections={}, warnings=[], reason=None)
+                 scenarios={}, projections={}, warnings=[], reason=None,
+                 reverse_dcf=dict(status="unavailable", assumed_g1=None, implied_g1=None, delta_pp=None, reason="主路径未成立，无法反向求解"))
     try:
         supplied = history.company.identity_metadata.get("tech_cycle") or {}
         raw = defaults(history, supplied.get("policy")) if not supplied or any(set(KEYS)-set(supplied.get(s,{})) for s in ("low","base","high")) else {}
@@ -230,10 +233,12 @@ def build(history, years, overrides=None):
                 raw[s]["g2"] = dict(value=(1-POLICY["g2_weight"])*raw[s]["g1"]["value"]+POLICY["g2_weight"]*raw[s]["gN"]["value"],
                                     origin="default", source=POLICY_NOTE+"；g1与gN中点")
         model["inputs"] = raw
+        model["reverse_dcf"]["assumed_g1"] = raw["base"]["g1"]["value"]
         model["scenarios"] = {s: dict(label=s, drivers={k:v["value"] for k,v in r.items() if isinstance(v,dict) and "value" in v}, calibration=[r]) for s,r in raw.items()}
-        if years != 7 or overrides:
-            raise ValueError("tech_cycle 使用七年路径；修改参数须通过带来源的 --tech-inputs")
+        if years != HORIZON or overrides:
+            raise ValueError("tech_cycle 使用十年路径；修改参数须通过带来源的 --tech-inputs")
         projections = {s: project(history, s, raw[s]) for s in ("low", "base", "high")}
+        model["reverse_dcf"] = reverse_dcf(history, raw["base"], projections["base"])
         guards = {s: guard(p, history.current_price_fin) for s, p in projections.items()}
         for s, p in projections.items():
             p.bridge["extrapolation_guard"] = guards[s]
@@ -243,11 +248,19 @@ def build(history, years, overrides=None):
                      warnings=[f"{s}：{g['message']}" for s,g in guards.items()])
     except (ValueError, KeyError, TypeError) as error:
         model["reason"] = str(error)
+        model["reverse_dcf"]["reason"] = "主路径不可用：" + str(error)
     return model
 
 
 def report(model):
     lines = ["### 科技周期财务代理", model.get("reason") or "年度现金桥与终值见下表。"]
+    reverse=model.get("reverse_dcf", {})
+    if reverse.get("status")=="ok":
+        lines.append(f"现价隐含增长 {reverse['implied_g1']:.2%}；你的假设 {reverse['assumed_g1']:.2%}；{reverse['reason']}")
+    else:
+        lines.append("反向DCF不可用："+str(reverse.get("reason", "缺资料")))
+    if reverse.get("fixed"):
+        lines.append(f"反解仅改变首期g1，按7%折现；固定{reverse['fixed']}；搜索范围[-99.9%, 10000%]，不是十年恒定增速。")
     for s, raw in model.get("inputs", {}).items():
         lines += [f"\n**{s} 参数来源**", "", "|参数|值|来源类别|依据|", "|---|---|---|---|"]
         for k,v in raw.items():

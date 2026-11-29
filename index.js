@@ -453,6 +453,7 @@ function summarize(bundle) {
     driverModel: bundle?.driver_model
       ? {
           profile: bundle.driver_model.profile,
+          reverseDcf: bundle.driver_model.reverse_dcf || {},
           profileLabel: bundle.driver_model.profile_label,
           status: bundle.driver_model.status,
           lookbackYears: bundle.driver_model.lookback_years,

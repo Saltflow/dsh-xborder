@@ -58,4 +58,4 @@ def test_policy_override_reaches_build_and_identity_json():
     h.company=replace(h.company,identity_metadata={"operating_model":mode,
                       "tech_cycle":{"policy":{"fabless_capex_cap":.02}}})
     assert identity_payload(h.company)["operating_model"] == mode
-    assert build(h,7)["inputs"]["base"]["capex_ratio"]["value"] == .02
+    assert build(h,10)["inputs"]["base"]["capex_ratio"]["value"] == .02

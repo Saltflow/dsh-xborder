@@ -6,7 +6,7 @@ from pathlib import Path
 STOCK_MODULES = """workbench model_specs valuation paths drivers cashflow models config
 business coal_business coal_reserves coal_succession nuclear nuclear_business
 oil_reserves mineral unit_sales funding insurance_parts insurance_data diagnostics
-events policy util fx roic investor_tax history_status tech_cycle tech_business""".split()
+events policy util fx roic investor_tax history_status tech_cycle tech_business tech_research""".split()
 REIT_MODULES = """reit_workbench reit_valuation reit_math reit_metrics reit_assumptions
 reit_adjustments reit_growth reit_residual reit_data config workbench""".split()
 
