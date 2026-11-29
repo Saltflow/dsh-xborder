@@ -239,13 +239,13 @@ test('REIT bilingual tables render actual prices, periods, appraisal and safe so
       const table = find(tree,n=>n.type==='table'&&n.props['aria-label']===t(key))
       const headings = nodes(table).filter(n=>n.type==='th'&&n.props.scope==='col').map(text)
       assert.equal(headings.length,9)
-      assert.deepEqual(headings.slice(3,6),[5,7,9].map(rate=>t('reitHurdle').replace('{rate}',rate)))
+      assert.deepEqual(headings.slice(3,6),[5,7,9].map(rate=>t('reitPriceShort').replace('{rate}',rate)))
       assert.ok(text(table).includes('2044-01-01'))
     }
     const terms=find(tree,n=>n.type==='table'&&n.props['aria-label']===t('reitTermTable'))
     assert.ok(text(terms).includes(t('reitBaseline')))
     assert.ok(!text(terms).includes(t('reitWeighted')))
-    assert.ok(text(terms).includes(reitPayload.lifecycle.hurdle_prices['0.07'].price.toFixed(4)))
+    assert.ok(text(terms).includes(reitPayload.lifecycle.hurdle_prices['0.07'].price.toFixed(2)))
     const quarters=find(tree,n=>n.type==='table'&&n.props['aria-label']===t('reitQuarters'))
     assert.ok(text(quarters).includes('0.2500')); assert.ok(text(quarters).includes('2026-09-30'))
     assert.ok(text(tree).includes('2025-12-31')); assert.ok(text(tree).includes('fixture://appraisal'))
@@ -293,7 +293,7 @@ test('REIT distribution dates stay distinct and quarterly rows exclude YTD and f
   for (const value of ['2026-10-01','2026-10-08','2026-10-09','2026-10-12','0.1234','scheduled, not account receipt']) assert.ok(text(distribution).includes(value))
   assert.ok(!text(distribution).includes('999'))
   const quarters=find(tree,n=>n.type==='table'&&n.props['aria-label']==='reitQuarters')
-  assert.equal(nodes(quarters).filter(n=>n.type==='tr').length,5)
+  assert.equal(nodes(quarters).filter(n=>n.type==='tr'&&n.props['data-reit-row']!==undefined).length,4)
   assert.ok(!text(quarters).includes('999.9900')); assert.ok(!text(quarters).includes('888.8800'))
 })
 
@@ -335,10 +335,10 @@ test('REIT empty charts, unavailable evidence and numeric tables remain readable
   assert.ok(!nodes(tree).filter(n=>n.type?.name==='Metric').some(n=>n.props.value==='—'))
   const wrappers=nodes(tree).filter(n=>n.props.className?.includes('xb-reit-table-scroll'))
   assert.ok(wrappers.length>=6); assert.ok(wrappers.every(n=>n.props.tabIndex===0&&n.props.role==='region'))
-  assert.match(view.client.__test.CSS, /@media \(max-width: 699px\)/)
+  assert.match(view.client.__test.CSS, /@media \(max-width: 900px\)/)
   assert.match(view.client.__test.CSS, /th:first-child \{ white-space: nowrap/)
   mapped.currentPrice=12345.6
-  assert.ok(text(view.render('ReitPanel',{summary:mapped,t:k=>k})).includes('12,345.6000'))
+  assert.ok(text(view.render('ReitPanel',{summary:mapped,t:k=>k})).includes('12,345.60'))
 })
 
 test('REIT chart missing values are not zeros and custom hurdle labels follow the result', () => {
@@ -361,14 +361,106 @@ test('REIT chart missing values are not zeros and custom hurdle labels follow th
   assert.ok(text(find(panel,n=>n.props['data-reit-chart']==='residual-price')).includes('8.00%'))
 })
 
+test('REIT presentation uses price/amount precision, short quarter labels and screen/print fills', () => {
+  const view=harness(), mapped=host.summarize(structuredClone(reitPayload))
+  const tree=view.render('ReitPanel',{summary:mapped,t:k=>view.client.__test.translate('zh',k)})
+  const metrics=nodes(tree).filter(n=>n.type?.name==='Metric')
+  assert.equal(metrics.find(n=>n.props.key==='reitCurrent').props.value,Number(mapped.currentPrice).toFixed(2))
+  assert.equal(metrics.find(n=>n.props.key==='reitHurdle').props.value,Number(mapped.buyPrice).toFixed(2))
+  const quarter=find(tree,n=>n.props['data-reit-chart']==='quarters')
+  const ticks=nodes(quarter).filter(n=>n.type==='text').map(text)
+  for(const row of mapped.reit.periods.slice(-4)) {
+    assert.ok(ticks.includes(row.end.slice(2,4)+'Q'+Math.ceil(Number(row.end.slice(5,7))/3)))
+    assert.ok(!ticks.includes(`${row.start} → ${row.end}`))
+    assert.ok(text(quarter).includes(`${row.start} → ${row.end}`))
+  }
+  const axis=nodes(quarter).filter(n=>String(n.props.key).startsWith('tick-')).map(text)
+  assert.ok(axis.every(label=>/^[-\d,]+\.\d{2}$/.test(label)))
+  const marks=nodes(quarter).filter(n=>n.props.className==='xb-reit-fill')
+  assert.ok(marks.length>0)
+  for(const mark of marks) {
+    assert.match(mark.props.fill,/^#/); assert.equal(mark.props.fillOpacity,.25)
+    assert.match(mark.props.style['--reit-print-fill'],/^url\(#xb-reit-/)
+  }
+  assert.match(view.client.__test.CSS,/\.xb-reit \.xb-metrics \{ grid-template-columns: repeat\(4/)
+  assert.match(view.client.__test.CSS,/\.xb-reit \.xb-table th, \.xb-reit \.xb-table td \{ font-size: 13px/)
+  assert.match(view.client.__test.CSS,/@media print \{\s*\.xb-reit-fill \{ fill: var\(--reit-print-fill\)/)
+})
+
 // Serialize the same test DOM, including function components, without a browser or React dependency.
+// The language/table/state matrix protects dates and row-specific evidence during responsive relocation.
+for(const language of ['zh','en']) for(const key of ['reitTermTable','reitResidualTable','reitHurdleTable','reitQuarters']) {
+  for(const state of ['conditional','long-evidence','unavailable']) {
+    test(`REIT responsive evidence: ${language} / ${key} / ${state}`, () => {
+      const view=harness(), t=k=>view.client.__test.translate(language,k)
+      const mapped=host.summarize(structuredClone(state==='unavailable'?reitUnavailable:reitPayload))
+      const full='contract_weighted: source explanation with complete dates 2052-09-16. '.repeat(20)
+      if(state==='long-evidence') {
+        const visit=value=>{if(!value||typeof value!=='object')return
+          if(Object.hasOwn(value,'hurdle_prices')) {value.basis=full;value.reason=full}
+          Object.values(value).forEach(visit)
+        }; visit(mapped.reit)
+        mapped.reit.periods.forEach(row=>{row.gaps=[full]})
+      }
+      const tree=view.render('ReitPanel',{summary:mapped,t})
+      const table=find(tree,n=>n.type==='table'&&n.props['aria-label']===t(key))
+      assert.ok(table.props.className.includes('xb-reit-with-basis'))
+      const columns=nodes(table).filter(n=>n.type==='col')
+      assert.equal(columns.at(-1).props.className,'xb-reit-basis-col')
+      assert.equal(columns.at(-1).props.style.width,'25%')
+      const rows=nodes(table).filter(n=>n.props['data-reit-row']!==undefined)
+      const notes=nodes(table).filter(n=>n.props['data-reit-note-for']!==undefined)
+      assert.equal(rows.length,notes.length)
+      for(const row of rows) {
+        const original=find(row,n=>n.props.className==='xb-reit-basis-text')
+        assert.equal(original.props.title,text(original))
+        const below=notes.find(n=>n.props['data-reit-note-for']===row.props['data-reit-row'])
+        const details=find(below,n=>n.type==='details')
+        assert.equal(details.props.open,undefined)
+        assert.equal(text(find(details,n=>n.type==='p')),text(original))
+        assert.equal(text(find(details,n=>n.type==='summary')),t('reitBasis'))
+        assert.equal(find(below,n=>n.type==='td').props.colSpan,columns.length-1)
+        if(state==='long-evidence') assert.ok(text(original).includes(full))
+        for(const cell of row.children.filter(n=>n&&/^\d{4}-\d{2}-\d{2}/.test(text(n)))) {
+          assert.equal(cell.props.className,'xb-reit-date')
+          assert.ok(!find(cell,n=>n.type==='br'))
+        }
+      }
+      if(key!=='reitQuarters') {
+        const headers=nodes(table).filter(n=>n.type==='th'&&n.props.scope==='col')
+        for(const [i,rate] of [5,7,9].entries()) {
+          assert.equal(text(headers[i+3]),t('reitPriceShort').replace('{rate}',rate))
+          assert.equal(headers[i+3].props.title,t('reitHurdle').replace('{rate}',rate))
+        }
+      } else if(state==='unavailable') {
+        assert.equal(rows.length,0); assert.ok(text(table).includes(t('reitNoData')))
+      }
+    })
+  }
+}
+
+test('REIT responsive rules preserve font sizes and balance seven KPI cards', () => {
+  const view=harness(), tree=view.render('ReitPanel',{summary:host.summarize(reitPayload),t:k=>k})
+  assert.equal(find(tree,n=>n.props.className==='xb-metrics').props['data-count'],7)
+  const css=view.client.__test.CSS
+  assert.match(css,/\.xb-reit \.xb-table \.xb-reit-date \{ white-space: nowrap; overflow-wrap: normal; word-break: normal/)
+  assert.match(css,/@media \(max-width: 900px\) \{\s*\.xb-reit \.xb-reit-table-scroll table \{ min-width: 900px/)
+  assert.match(css,/\.xb-reit \.xb-reit-basis-col \{ display: none/)
+  assert.match(css,/\.xb-reit \.xb-reit-row-note \{ display: table-row/)
+  assert.match(css,/text-overflow: ellipsis; white-space: nowrap/)
+  assert.match(css,/@media \(min-width: 901px\) and \(max-width: 1199px\)/)
+  assert.match(css,/\[data-count="7"\] > \.xb-metric:nth-child\(n\+4\) \{ grid-column: span 3/)
+  assert.match(css,/\[data-count="7"\] > \.xb-metric:last-child \{ grid-column: 1 \/ -1/)
+  assert.match(css,/\.xb-reit \.xb-table th, \.xb-reit \.xb-table td \{ font-size: 13px; line-height: 1.65/)
+})
+
 function staticHtml(node) {
   const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
   if(node==null||typeof node==='boolean') return ''
   if(Array.isArray(node)) return node.map(staticHtml).join('')
   if(typeof node!=='object') return escape(node)
   if(typeof node.type==='function') return staticHtml(node.type({...node.props,children:node.children}))
-  const svgAttributes={textAnchor:'text-anchor',fontSize:'font-size',strokeWidth:'stroke-width',strokeDasharray:'stroke-dasharray'}
+  const svgAttributes={textAnchor:'text-anchor',fontSize:'font-size',strokeWidth:'stroke-width',strokeDasharray:'stroke-dasharray',fillOpacity:'fill-opacity'}
   const props={...node.props}
   if(['button','input','select'].includes(node.type)) props.disabled=true
   const attrs=Object.entries(props).filter(([k,v])=>!['key','ref','children'].includes(k)&&!k.startsWith('on')&&v!=null&&v!==false)
@@ -376,7 +468,7 @@ function staticHtml(node) {
       if(k==='style') v=Object.entries(v).map(([s,val])=>`${s.replace(/[A-Z]/g,c=>'-'+c.toLowerCase())}:${val}`).join(';')
       return ` ${k==='className'?'class':k==='tabIndex'?'tabindex':svgAttributes[k]||k}="${escape(v)}"`
     }).join('')
-  return `<${node.type}${attrs}>`+(['input','br','hr','img','meta','link'].includes(node.type)?'':staticHtml(node.children)+`</${node.type}>`)
+  return `<${node.type}${attrs}>`+(['input','br','hr','img','meta','link','col'].includes(node.type)?'':staticHtml(node.children)+`</${node.type}>`)
 }
 
 test('REIT static DOM snapshot contains charts, values and readable evidence without scripts', () => {
@@ -398,7 +490,7 @@ test('REIT static DOM snapshot contains charts, values and readable evidence wit
   fs.mkdirSync('.tmp',{recursive:true})
   const name=file?'508091':'fixture'
   fs.writeFileSync(`.tmp/reit-panel-${name}.html`,`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>REIT ${name} 静态验收快照</title><style>${css}
-body{margin:20px auto;padding:0 16px;max-width:1100px;font:14px system-ui,sans-serif;color:#1f2329;background:#fff}
+html{height:auto;min-height:0}body{height:auto;min-height:0;margin:24px auto;padding:0 24px;max-width:1200px;font:14px/1.6 system-ui,sans-serif;color:#1f2329;background:#fff}
 @media(prefers-color-scheme:dark){body{background:#161b22;color:#e3e8ef;--dsw-alias-label-primary:#e3e8ef;--dsw-alias-label-secondary:#aab6c5;--dsw-alias-border-l1:#48505c}}
 @media print{body{margin:0;color:#111;background:white}}</style><body><p>${file?'已保存的真实数据，数据时点 '+bundle.as_of+'；非本轮联网取数。':'合成测试数据；不代表 508091 的真实估值。'} 静态只读快照，编辑与重算已禁用。</p>${body}</body></html>`,'utf8')
 })
@@ -434,7 +526,7 @@ test('REIT KPI hints are concise while full explanations remain accessible and u
     for(const metric of metrics) {assert.ok(!metric.props.hint.includes(raw)); assert.ok(metric.props.hint.length<105)}
     const details=find(tree,n=>n.props['data-reit-metric-notes'])
     assert.equal(details.props.open,undefined); assert.ok(text(details).includes(raw))
-    assert.equal(nodes(find(details,n=>n.type==='tbody')).filter(n=>n.type==='tr').length,6)
+    assert.equal(nodes(find(details,n=>n.type==='tbody')).filter(n=>n.type==='tr'&&n.props['data-reit-row']!==undefined).length,6)
     assert.ok(metrics.find(n=>n.props.key==='reitPaid').props.hint.includes(mapped.reit.income.historical_paid.period_start))
   }
   assert.equal(JSON.stringify(mapped),before)

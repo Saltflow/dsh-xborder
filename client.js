@@ -37,6 +37,7 @@ window.__ModuleLoader__.load({
         reitNotMeets: '当前不满足价格门槛', reitNoValuation: '不可估值', reitObtained: '已取得资料',
         reitPeriodCount: '财务期间', reitDistributionCount: '分派记录', reitSourceCount: '来源链接',
         reitContractText: '基金合同条款（原文）', reitTermDates: '已披露期限', reitMetricNotes: '指标口径与完整说明',
+        reitPriceShort: '{rate}% 价', reitDistributionShort: '分派（元/份）', reitExitShort: '退出（元/份）',
         reitVendorText: '以下为来源收录文本；不代表原始合同已核实。', reitPaidBasis: '按披露实派，不倍乘',
         reitAvailableBasis: '可供分配金额口径', reitForwardBasis: '未来现金流预测', reitDcfBasis: '现金流折现',
         reitExchange: '交易所', reitFounded: '成立日', reitContractTerm: '存续期', reitShares: '份额 / 时点',
@@ -317,6 +318,7 @@ window.__ModuleLoader__.load({
         reitNotMeets: 'Does not meet price hurdle', reitNoValuation: 'Valuation unavailable', reitObtained: 'Evidence obtained',
         reitPeriodCount: 'Financial periods', reitDistributionCount: 'Distribution records', reitSourceCount: 'Source links',
         reitContractText: 'Fund contract clauses (source text)', reitTermDates: 'Disclosed expiry dates', reitMetricNotes: 'Metric basis and full notes',
+        reitPriceShort: '{rate}% price', reitDistributionShort: 'Distributions (CNY/unit)', reitExitShort: 'Exit (CNY/unit)',
         reitVendorText: 'Text as collected by the source; original contract verification is not implied.', reitPaidBasis: 'Reported payments, no annualization',
         reitAvailableBasis: 'Distributable amount basis', reitForwardBasis: 'Forecast cash distributions', reitDcfBasis: 'Discounted cash flows',
         reitExchange: 'Exchange', reitFounded: 'Founded', reitContractTerm: 'Contract term', reitShares: 'Units / As of',
@@ -4327,8 +4329,9 @@ window.__ModuleLoader__.load({
 
     // Display-only geometry: missing observations stay missing, including gaps in lines.
     function ReitPlot({ id, title, unit, groups, series, t, line = false, stacked = false, current = null }) {
-      const format = value => finite(value) === null ? '—' : Number(value).toLocaleString('en-US',
-        {minimumFractionDigits: unit === '%' ? 2 : 4, maximumFractionDigits: unit === '%' ? 2 : 4}) + (unit === '%' ? '%' : '')
+      const digits = unit === '%' || ['terms', 'residual-price'].includes(id) ? 2 : 4
+      const format = (value, precision = digits) => finite(value) === null ? '—' : Number(value).toLocaleString('en-US',
+        {minimumFractionDigits: precision, maximumFractionDigits: precision}) + (unit === '%' ? '%' : '')
       const values = groups.flatMap(row => row.values.map(finite)).filter(value => value !== null)
       const colors = [SCENARIO_COLORS.base, SCENARIO_COLORS.high, SCENARIO_COLORS.low]
       const width = Math.max(680, groups.length * 54 + 90), height = 300
@@ -4342,7 +4345,8 @@ window.__ModuleLoader__.load({
       const band = (right - left) / Math.max(1, groups.length), x = i => left + band * (i + .5)
       const pattern = j => `xb-reit-${id}-${j}`
       const fill = j => `url(#${pattern(j)})`
-      const pointTitle = (row, j, value) => `${row.label} · ${series[j]}: ${format(value)} ${unit === '%' ? '' : unit}${row.note ? ' · ' + row.note : ''}`
+      const screenFill = j => ({className: 'xb-reit-fill', fill: colors[j % 3], fillOpacity: .25, style: {'--reit-print-fill': fill(j)}})
+      const pointTitle = (row, j, value) => `${row.detail || row.label} · ${series[j]}: ${format(value)} ${unit === '%' ? '' : unit}${row.note ? ' · ' + row.note : ''}`
       return h('figure', {className: 'xb-chart xb-reit-plot', 'data-reit-chart': id},
         h('figcaption', {className: 'xb-chart-head'}, h('h4', {className: 'xb-chart-title'}, title),
           h('p', {className: 'xb-chart-note'}, unit)),
@@ -4358,7 +4362,7 @@ window.__ModuleLoader__.load({
             const value = lo + span * i / 4
             return h('g', {key: `tick-${i}`},
               h('line', {x1: left, x2: right, y1: y(value), y2: y(value), stroke: 'currentColor', opacity: .15}),
-              h('text', {x: left - 8, y: y(value) + 4, textAnchor: 'end', fontSize: 11, fill: 'currentColor'}, format(value)))
+              h('text', {x: left - 8, y: y(value) + 4, textAnchor: 'end', fontSize: 12, fill: 'currentColor'}, format(value, 2)))
           }),
           ...groups.map((row, i) => {
             let positive = 0, negative = 0
@@ -4370,23 +4374,23 @@ window.__ModuleLoader__.load({
                 i > 0 && finite(groups[i - 1].values[j]) !== null ? h('line', {x1: x(i - 1), y1: y(Number(groups[i - 1].values[j])),
                   x2: center, y2: y(value), stroke: colors[j % 3], strokeWidth: 2}) : null,
                 h('circle', {cx: center, cy: y(value), r: 4, fill: 'currentColor', 'data-value': value}, h('title', null, pointTitle(row, j, value))),
-                h('text', {x: center, y: y(value) - 9, textAnchor: 'middle', fill: 'currentColor', fontSize: 11}, format(value)))
+                h('text', {x: center, y: y(value) - 9, textAnchor: 'middle', fill: 'currentColor', fontSize: 12}, format(value)))
               const start = stacked ? value < 0 ? negative : positive : 0
               if (stacked) { if (value < 0) negative += value; else positive += value }
               const w = Math.min(40, band * .7 / (stacked ? 1 : series.length))
               const bx = center - (stacked ? w / 2 : w * series.length / 2 - j * w)
               return h('rect', {key: j, x: bx, y: Math.min(y(start), y(start + value)), width: w - 2,
-                height: Math.max(.8, Math.abs(y(start + value) - y(start))), fill: fill(j), stroke: 'currentColor', strokeWidth: .7,
+                height: Math.max(.8, Math.abs(y(start + value) - y(start))), ...screenFill(j), stroke: 'currentColor', strokeWidth: .7,
                 'data-value': value}, h('title', null, pointTitle(row, j, value)))
             }), h('text', {x: x(i), y: bottom + 22, textAnchor: 'middle', fontSize: 12, fill: 'currentColor'}, row.label),
-              row.note ? h('text', {x: x(i), y: bottom + 40, textAnchor: 'middle', fontSize: 10, fill: 'currentColor'}, row.note) : null)
+              row.note ? h('text', {x: x(i), y: bottom + 40, textAnchor: 'middle', fontSize: 12, fill: 'currentColor'}, row.note) : null)
           }),
           finite(current) !== null ? h('g', {'data-current-price': current},
             h('line', {x1: left, x2: right, y1: y(current), y2: y(current), stroke: 'currentColor', strokeWidth: 2, strokeDasharray: '7 4'}),
             h('text', {x: right, y: y(current) - 7, textAnchor: 'end', fontSize: 12, fill: 'currentColor'}, `${t('reitCurrent')} ${format(current)}`)) : null,
           ...series.map((name, j) => h('g', {key: name, transform: `translate(${left + j * (right - left) / series.length},280)`},
-            h('rect', {width: 13, height: 10, fill: fill(j), stroke: 'currentColor'}),
-            h('text', {x: 19, y: 9, fontSize: 11, fill: 'currentColor'}, name))),
+            h('rect', {width: 13, height: 10, ...screenFill(j), stroke: 'currentColor'}),
+            h('text', {x: 19, y: 9, fontSize: 12, fill: 'currentColor'}, name))),
         )) : h('p', {className: 'xb-chart-note', role: 'status'}, t('reitNoData')))
     }
 
@@ -4408,18 +4412,38 @@ window.__ModuleLoader__.load({
           typeof reit.status !== 'string' || !Number.isFinite(summary?.hurdles?.buy)) {
         return h('section', {className: 'xb-result', role: 'alert'}, t('reitVersionMismatch'))
       }
-      const fmt = (v, percent = false) => v == null || v === '' || !Number.isFinite(Number(v)) ? '—'
-        : percent ? `${(v * 100).toFixed(2)}%` : Number(v).toLocaleString('en-US', {minimumFractionDigits: 4, maximumFractionDigits: 4})
+      const fmt = (v, percent = false, digits = 4) => v == null || v === '' || !Number.isFinite(Number(v)) ? '—'
+        : percent ? `${(v * 100).toFixed(2)}%` : Number(v).toLocaleString('en-US', {minimumFractionDigits: digits, maximumFractionDigits: digits})
+      const fmtPrice = v => fmt(v, false, 2)
       const period = row => `${row?.period_start || row?.first_date || '—'} → ${row?.period_end || row?.last_date || '—'}`
       const note = (...items) => items.filter(Boolean).join(' · ')
-      const section = (key, ...children) => h('section', {className: 'xb-reit-section', 'aria-label': t(key)}, h('h3', null, t(key)), ...children)
-      const table = (key, headers, rows) => h('div', {className: 'xb-table-wrap xb-reit-table-scroll', tabIndex: 0, role: 'region', 'aria-label': t(key)},
-        h('table', {className: 'xb-table xb-table-compact', 'aria-label': t(key)},
-          h('thead', null, h('tr', null, ...headers.map((title, i) => h('th', {key: i, scope: 'col'}, title)))),
-          h('tbody', null, ...(rows.length ? rows.map((cells, i) => h('tr', {key: i}, ...cells.map((value, j) =>
-            h(j === 0 ? 'th' : 'td', {key: j, scope: j === 0 ? 'row' : undefined,
-              className: /^[−-]?[\d,]+(?:\.\d+)?%?$/.test(String(value)) ? 'xb-reit-number' : undefined}, value ?? '—'))))
-            : [h('tr', {key: 'empty'}, h('td', {colSpan: headers.length}, t('reitNoData')))]))))
+      const section = (key, ...children) => h('section', {className: `xb-reit-section${key === 'reitEvidence' ? ' xb-reit-secondary' : ''}`, 'aria-label': t(key)}, h('h3', null, t(key)), ...children)
+      const table = (key, headers, rows) => {
+        const headings = headers.map(value => typeof value === 'string' ? {label: value, title: value} : value)
+        const basis = headings.findIndex(value => value.title === t('reitBasis'))
+        const dateValue = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}(?:$|\s|T)/.test(value)
+        const dateHeaders = ['reitPeriod', 'reitHorizon', 'reitAnnounced', 'reitRecord', 'reitExDate', 'reitPaidDate', 'reitDisclosed'].map(t)
+        const dateColumns = headings.map((heading, i) => dateHeaders.includes(heading.title) || rows.some(cells => dateValue(cells[i])))
+        return h('div', {className: 'xb-table-wrap xb-reit-table-scroll', tabIndex: 0, role: 'region', 'aria-label': t(key)},
+          h('table', {className: `xb-table xb-table-compact${basis >= 0 ? ' xb-reit-with-basis' : ''}`, 'aria-label': t(key)},
+            h('colgroup', null, ...headings.map((heading, i) => h('col', {key: i,
+              className: i === basis ? 'xb-reit-basis-col' : undefined,
+              style: i === basis ? {width: '25%'} : dateColumns[i] ? {width: heading.title === t('reitPeriod') ? '240px' : '116px'}
+                : i === 0 && headings.length > 4 ? {width: '180px'} : undefined}))),
+            h('thead', null, h('tr', null, ...headings.map((heading, i) => h('th', {key: i, scope: 'col', title: heading.title,
+              className: i === basis ? 'xb-reit-basis-col' : undefined}, heading.label)))),
+            h('tbody', null, ...(rows.length ? rows.flatMap((cells, i) => [
+              h('tr', {key: `data-${i}`, 'data-reit-row': i}, ...cells.map((value, j) => h(j === 0 ? 'th' : 'td', {
+                key: j, scope: j === 0 ? 'row' : undefined,
+                className: j === basis ? 'xb-reit-basis-col' : dateColumns[j] ? 'xb-reit-date'
+                  : /^[−-]?[\d,]+(?:\.\d+)?%?$/.test(String(value)) ? 'xb-reit-number' : undefined,
+              }, j === basis ? h('span', {className: 'xb-reit-basis-text', title: String(value ?? '—')}, value ?? '—') : value ?? '—'))),
+              basis >= 0 ? h('tr', {key: `note-${i}`, className: 'xb-reit-row-note', 'data-reit-note-for': i},
+                h('td', {colSpan: headings.length - 1}, h('details', null,
+                  h('summary', {'aria-label': `${cells[0]} · ${t('reitBasis')}`}, t('reitBasis')),
+                  h('p', null, cells[basis] ?? '—')))) : null,
+            ]) : [h('tr', {key: 'empty'}, h('td', {colSpan: headings.length}, t('reitNoData')))]))))
+      }
       const facts = rows => h('dl', {className: 'xb-reit-facts'}, ...rows.map(([label, value]) =>
         h('div', {key: label}, h('dt', null, t(label)), h('dd', null, value ?? '—'))))
       const save = (content, extension) => {
@@ -4468,10 +4492,12 @@ window.__ModuleLoader__.load({
       const rules = reit.assumptions?._disclosure || {}
       const residual = reit.residualSensitivity || {}, appraisal = residual.official_appraisal || {}
       const rates = [...new Set(['buy', 'sell', 'sensitivity'].map(role => summary.hurdles[role]))].sort((a, b) => a - b)
-      const priceHeaders = rates.map(rate => t('reitHurdle').replace('{rate}', String(Number((rate * 100).toFixed(8)))))
-      const pathHeaders = [t('reitPath'), t('reitHorizon'), 'IRR', ...priceHeaders, t('reitDistributionTotal'), t('reitExitTotal'), t('reitBasis')]
+      const priceHeaders = rates.map(rate => ({label: t('reitPriceShort').replace('{rate}', String(Number((rate * 100).toFixed(8)))),
+        title: t('reitHurdle').replace('{rate}', String(Number((rate * 100).toFixed(8))))}))
+      const pathHeaders = [t('reitPath'), t('reitHorizon'), 'IRR', ...priceHeaders,
+        {label: t('reitDistributionShort'), title: t('reitDistributionTotal')}, {label: t('reitExitShort'), title: t('reitExitTotal')}, t('reitBasis')]
       const pathRow = (label, path, reason) => [label, path?.horizon, fmt(path?.irr, true),
-        ...rates.map(rate => fmt(path?.hurdle_prices?.[String(rate)]?.price)),
+        ...rates.map(rate => fmtPrice(path?.hurdle_prices?.[String(rate)]?.price)),
         fmt(path?.cash_summary?.distributions_per_unit), fmt(path?.cash_summary?.exit_per_unit),
         note(reason, path?.reason, path?.basis, path?.solver_status, path?.status) || t('reitNoData')]
       const paths = [[t('reitLife'), reit.lifecycle], [t('reitFive'), reit.fiveYear]]
@@ -4490,6 +4516,7 @@ window.__ModuleLoader__.load({
       const disclosedDates = [...new Set([...(rules.term_rule?.asset_dates || []),
         ...(rules.term_rule?.known_rights || []).map(row => row.rights_end)])]
         .filter(value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)).sort()
+      const visibleMetrics = metrics.filter(([, amount]) => reit.status !== 'unavailable' || finite(amount) !== null)
       const latest = [...(reit.distributions || [])].filter(row => row.announced && row.announced <= summary.asOf)
         .sort((a, b) => b.announced.localeCompare(a.announced))[0]
       const quarters = [...(reit.periods || [])].filter(row => row.complete_quarter && row.basis === 'single_quarter' &&
@@ -4517,7 +4544,7 @@ window.__ModuleLoader__.load({
       const canCompare = finite(summary.currentPrice) !== null && finite(summary.buyPrice) !== null && reit.status !== 'unavailable'
       return h('section', {className: 'xb-result xb-print-area xb-reit', 'data-instrument-type': 'reit'},
         h('p', {className: 'xb-reit-conclusion', role: 'status'},
-          `${t('reitCurrent')} ${fmt(summary.currentPrice)} · ${hurdleLabel} ${fmt(summary.buyPrice)} · `,
+          `${t('reitCurrent')} ${fmtPrice(summary.currentPrice)} · ${hurdleLabel} ${fmtPrice(summary.buyPrice)} · `,
           canCompare ? t(Number(summary.currentPrice) <= Number(summary.buyPrice) ? 'reitMeets' : 'reitNotMeets') : t('reitNoValuation'),
           reit.status === 'unavailable' ? `：${note(reit.errorCode || reit.code, reit.refusal, reit.message) || t('reitNoData')}` : null),
         reit.status === 'unavailable' ? h('div', {className: 'xb-reit-obtained'},
@@ -4527,14 +4554,14 @@ window.__ModuleLoader__.load({
           h('p', null, t(reit.status === 'conditional' ? 'reitConditional' : reit.status === 'unavailable' ? 'reitUnavailable' : 'reitStatus'),
             ` · ${reit.status} · ${summary.asOf}`),
           facts([['reitExchange', summary.market], ['reitFounded', reit.fund.founded], ['reitContractTerm', reit.fund.contract_term],
-            ['reitShares', `${finite(reit.fund.shares)?.toLocaleString('en-US') ?? '—'} / ${reit.fund.shares_as_of || '—'}`], ['reitCurrent', fmt(summary.currentPrice)],
+            ['reitShares', `${finite(reit.fund.shares)?.toLocaleString('en-US') ?? '—'} / ${reit.fund.shares_as_of || '—'}`], ['reitCurrent', fmtPrice(summary.currentPrice)],
             ['reitProjects', (reit.rights?.projects || []).join(' / ') || '—'], ['reitTermDates', disclosedDates.join(' / ') || '—']]),
           h('details', {className: 'xb-research-details', 'data-reit-contract-text': true}, h('summary', null, t('reitContractText')),
             h('p', {className: 'xb-source'}, note(t('reitVendorText'), reit.rights?.source_kind)),
             ...(reit.rights?.terms?.length ? reit.rights.terms.map((term, i) => h('p', {key: i}, term)) : [h('p', {key: 'empty'}, t('reitNoData'))])),
           reit.refusal || reit.message ? h('p', {role: 'status'}, note(reit.errorCode || reit.code, reit.refusal, reit.message !== reit.refusal && reit.message)) : null),
-        section('reitMetrics', h('div', {className: 'xb-metrics'}, ...metrics.filter(([, amount]) => reit.status !== 'unavailable' || finite(amount) !== null).map(([label, amount, percent, hint]) =>
-          h(Metric, {key: label, label: label === 'reitHurdle' ? t(label).replace('{rate}', String(Number((summary.hurdles.buy * 100).toFixed(8)))) : t(label), value: fmt(amount, percent), hint}))),
+        section('reitMetrics', h('div', {className: 'xb-metrics', 'data-count': visibleMetrics.length}, ...visibleMetrics.map(([label, amount, percent, hint]) =>
+          h(Metric, {key: label, label: label === 'reitHurdle' ? t(label).replace('{rate}', String(Number((summary.hurdles.buy * 100).toFixed(8)))) : t(label), value: percent ? fmt(amount, true) : fmtPrice(amount), hint}))),
           h('details', {className: 'xb-research-details', 'data-reit-metric-notes': true}, h('summary', null, t('reitMetricNotes')),
             table('reitMetricNotes', [t('reitPath'), t('reitPeriod'), t('reitBasis')], [
               [hurdleLabel, summary.asOf, summary.hurdleNote],
@@ -4555,7 +4582,7 @@ window.__ModuleLoader__.load({
             plot('residual-price', `${t('reitResidualChart')} · ${hurdleLabel}`, residualPaths.map(([label, path]) =>
               ({label, values: [path?.hurdle_prices?.[String(summary.hurdles.buy)]?.price]})), [hurdleLabel])),
           facts([['reitReference', fmt(residual.reference_per_unit)], ['reitStatus', residual.origin],
-            ['reitAppraisal', fmt(appraisal.per_unit)], ['reitObservedDate', appraisal.observed], ['reitAssetValue', fmt(appraisal.asset_value)],
+            ['reitAppraisal', fmt(appraisal.per_unit)], ['reitObservedDate', appraisal.observed], ['reitAssetValue', fmtPrice(appraisal.asset_value)],
             ['reitSource', appraisal.source_url ? sourceLink(appraisal.source_url, note(appraisal.source_url, appraisal.page)) : '—']]),
           table('reitResidualTable', pathHeaders, ['100', '50', '0'].map(key => {
             const row = residual.scenarios?.[key]
@@ -4565,7 +4592,7 @@ window.__ModuleLoader__.load({
         section('reitCash', h('h4', null, t('reitLatest')),
           table('reitLatest', ['reitAnnounced', 'reitRecord', 'reitExDate', 'reitPaidDate', 'reitPerUnit', 'reitStatus'].map(t), latest ? [[
             latest.announced, latest.record_date, latest.ex_date_exchange, latest.paid_date_exchange, fmt(latest.per_unit), note(latest.status, latest.status_basis)]] : []),
-          plot('quarters', t('reitQuarters'), quarters.map(row => ({label: `${row.start} → ${row.end}`,
+          plot('quarters', t('reitQuarters'), quarters.map(row => ({label: `${row.end.slice(2, 4)}Q${Math.ceil(Number(row.end.slice(5, 7)) / 3)}`, detail: `${row.start} → ${row.end}`,
             note: `${t('reitDisclosed')} ${row.disclosed}`, values: [quarterDpu(row)]})), [t('reitDpu')]),
           h('h4', null, t('reitQuarters')), table('reitQuarters', ['reitPeriod', 'reitDpu', 'reitDisclosed', 'reitBasis'].map(t),
             quarters.map(row => [`${row.start} → ${row.end}`, fmt(quarterDpu(row)), row.disclosed, note(row.derivation, row.asset_scope, ...(row.gaps || []))])),
@@ -5213,9 +5240,18 @@ window.__ModuleLoader__.load({
 .xb-business-values button strong { font-size: clamp(15px, 2vw, 21px); }
 .xb-business-values button span { font-size: 11px; }
 .xb-assumptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); gap: 12px; }
-.xb-reit-section { padding: 16px 0; border-bottom: 1px solid var(--border-color, #dce1e8); min-width: 0; }
+.xb-reit-section { padding: 24px 0; border-bottom: 1px solid var(--dsw-alias-border-l1, #dce1e8); min-width: 0; }
 .xb-reit-section h3 { margin: 0 0 12px; font-size: 16px; }
-.xb-reit-section h4 { margin: 16px 0 8px; font-size: 13px; }
+.xb-reit-section h4 { margin: 20px 0 12px; font-size: 14px; }
+.xb-reit .xb-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.xb-reit .xb-metric { padding: 16px; min-width: 0; gap: 8px; }
+.xb-reit .xb-metric-label { font-size: 13px; line-height: 1.5; }
+.xb-reit .xb-metric-hint { font-size: 12px; line-height: 1.6; }
+.xb-reit .xb-table th, .xb-reit .xb-table td { font-size: 13px; line-height: 1.65; padding: 10px 12px; white-space: normal; }
+.xb-reit .xb-table th { font-weight: 650; }
+.xb-reit .xb-research-details > summary { font-size: 14px; padding: 12px 0; }
+.xb-reit-secondary { font-size: 12px; color: var(--dsw-alias-label-secondary, #647184); padding: 16px 0; }
+.xb-reit-secondary h3, .xb-reit-secondary .xb-research-details > summary { font-size: 14px; }
 .xb-reit-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
 .xb-reit-facts dt { font-size: 12px; color: var(--dsw-alias-label-secondary, #647184); }
 .xb-reit-facts dd { margin: 4px 0 0; overflow-wrap: anywhere; }
@@ -5226,13 +5262,33 @@ window.__ModuleLoader__.load({
 .xb-reit-table-scroll, .xb-reit-chart-scroll { max-width: 100%; overflow-x: auto; }
 .xb-reit-table-scroll:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe); }
 .xb-reit-table-scroll th:first-child { white-space: nowrap; }
+.xb-reit .xb-table .xb-reit-date { white-space: nowrap; overflow-wrap: normal; word-break: normal; }
+.xb-reit .xb-table th { word-break: normal; overflow-wrap: normal; }
+.xb-reit .xb-reit-with-basis { table-layout: fixed; min-width: 1100px; }
+.xb-reit-basis-text { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.xb-reit .xb-reit-row-note { display: none; }
+.xb-reit .xb-reit-row-note p { white-space: normal; overflow-wrap: break-word; word-break: normal; margin: 12px 0; }
+.xb-reit-row-note summary { cursor: pointer; font-weight: 600; }
 .xb-reit td.xb-reit-number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .xb-reit-plot { margin: 16px 0; min-width: 0; break-inside: avoid; }
 .xb-reit-plot .xb-chart-head { padding: 12px 14px 0; }
 .xb-reit-plot h4 { margin: 0; }
 .xb-reit-chart-scroll { padding: 6px 8px; }
-@media (max-width: 699px) { .xb-reit-table-scroll table { min-width: 680px; } }
+@media (min-width: 901px) and (max-width: 1199px) {
+  .xb-reit .xb-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .xb-reit .xb-metrics > .xb-metric { grid-column: span 2; }
+  .xb-reit .xb-metrics[data-count="7"] > .xb-metric:nth-child(n+4) { grid-column: span 3; }
+}
+@media (max-width: 900px) {
+  .xb-reit .xb-reit-table-scroll table { min-width: 900px; }
+  .xb-reit .xb-reit-basis-col { display: none; }
+  .xb-reit .xb-reit-row-note { display: table-row; }
+  .xb-reit .xb-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .xb-reit .xb-metrics[data-count="7"] > .xb-metric:last-child { grid-column: 1 / -1; }
+}
+.xb-reit .xb-metrics[data-count="1"] > .xb-metric { grid-column: 1 / -1; }
 @media print {
+  .xb-reit-fill { fill: var(--reit-print-fill); fill-opacity: 1; }
   .xb-reit-chart-scroll, .xb-reit-table-scroll { overflow: visible; }
   .xb-reit-chart-scroll .xb-svg { min-width: 0 !important; width: 100%; color: #111; }
   .xb-reit-plot { border: 1px solid #777; background: white; color: #111; }
