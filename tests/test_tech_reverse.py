@@ -3,7 +3,7 @@ from dataclasses import replace
 
 import pytest
 from tests.test_tech_cycle import fixture
-from xborder.tech_research import sector_policy, reverse_dcf, solve_increasing
+from xborder.tech_research import sector_policy, reverse_dcf, solve_increasing, scaled_path
 from xborder.tech_cycle import project, build
 from xborder.valuation import price_for_hurdle
 
@@ -30,13 +30,14 @@ def test_ten_year_path_and_reverse_do_not_modify_primary_inputs():
     assert p.bridge["annual_path"][2]["revenue_growth"] == pytest.approx(.18)
     assert p.bridge["annual_path"][-1]["revenue_growth"] == .04
     assert p.bridge["terminal_year"]["discount_years"] == 11
-    h.current_price_fin=price_for_hurdle(p,.07)
+    h.current_price_fin=price_for_hurdle(project(h,"base",scaled_path(raw,.3)),.07)
     result=reverse_dcf(h,raw,p)
     assert result["status"] == "ok" and result["implied_g1"] == pytest.approx(.3)
     assert result["delta_pp"] == pytest.approx(0,abs=1e-7)
-    h.current_price_fin *= 1.5
+    h.current_price_fin=price_for_hurdle(project(h,"base",scaled_path(raw,.95)),.07)
     result=reverse_dcf(h,raw,p)
-    assert result["implied_g1"] == pytest.approx(.95)  # g2 remains .2, not recomputed.
+    assert result["implied_theta"] == pytest.approx(.95)
+    assert result["implied_g2"] == pytest.approx((.95+.04)/2)
     assert raw==original
     assert build(h,10)["projections"]["base"].years==p.years
 

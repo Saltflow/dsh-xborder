@@ -2427,7 +2427,7 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append(md_table(["项目", "数值"], rows))
     lines.append("")
     if model == "tech_cycle":
-        lines.append("隐含g1只代表首期；区间只扰动g1，固定g2及其余参数，不是统计置信区间。单点值仅作参考。")
+        lines.append("隐含θ只代表首期，反解时g2联动；±20%区间仍只扰动g1、固定g2及其余参数，不是统计置信区间。单点值仅作参考。")
     elif unavailable:
         lines.append(
             "**价格纪律的解释**：行业模型不可用时本报告停止估值："
@@ -2925,7 +2925,7 @@ def render_report(bundle: ReportBundle) -> str:
     if bundle.driver_model.get("profile") == "tech_cycle":
         implied = bundle.driver_model["tech_implied_growth"]
         lines.extend([implied["conclusion"], "", implied["judgment"], "",
-                      "仅反解首期g1，固定g2及其余参数；单点值仅作参考。", ""])
+                      "反解首期θ，g2联动；单点值仅作参考。", ""])
     elif unavailable:
         lines.append(
             f"**未估值。** 当前价 {_price(current, company.price_currency)} 仅作行情参考；"

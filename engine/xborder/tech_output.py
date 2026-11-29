@@ -3,8 +3,9 @@ from copy import deepcopy
 from math import isfinite
 
 from .util import fmt_price
+from .tech_research import THETA_BOUNDS
 
-GROWTH_LIMITS = dict(assumed_max=1., implied_min=0., implied_max=5.)
+GROWTH_LIMITS = dict(implied_min=THETA_BOUNDS[0], implied_max=THETA_BOUNDS[1])
 GROWTH_MESSAGE = "模型无法为该增速提供可解释价格"
 REQUIRED_DATA = ["出货量与ASP", "产能与客户结构", "或行业可比正常期资料"]
 
@@ -13,12 +14,10 @@ def apply_growth_guard(model):
     if model.get("profile") != "tech_cycle":
         return
     reverse = model.get("reverse_dcf") or {}
-    assumed, implied = reverse.get("assumed_g1"), reverse.get("implied_g1")
+    implied = reverse.get("implied_g1")
     triggers = []
-    if assumed is not None and assumed > GROWTH_LIMITS["assumed_max"]:
-        triggers.append("假设g1 > 100%")
-    if implied is not None and (implied < GROWTH_LIMITS["implied_min"] or implied > GROWTH_LIMITS["implied_max"]):
-        triggers.append("隐含g1 < 0 或 > 500%")
+    if reverse.get("outside_reasonable_range") or (implied is not None and not GROWTH_LIMITS["implied_min"] <= implied <= GROWTH_LIMITS["implied_max"]):
+        triggers.append("隐含θ超出[-20%,150%]（g2联动）")
     if triggers:
         model["growth_guard"] = dict(triggers=triggers, limits=GROWTH_LIMITS.copy(),
                                     required_data=REQUIRED_DATA, calculation_reason=model.get("reason"))
@@ -34,7 +33,7 @@ def outputs(history, model):
         def pct(value):
             return f"{value:.2%}" if value is not None else "未求得"
         implied.update(judgment=GROWTH_MESSAGE, required_data=REQUIRED_DATA,
-                       conclusion=f"现价隐含 g1 = {pct(implied.get('implied_g1'))}（模型假设 {pct(implied.get('assumed_g1'))}）；{GROWTH_MESSAGE}")
+                       conclusion=f"现价隐含 g1 = {pct(implied.get('implied_g1'))}（θ，g2联动；模型假设 {pct(implied.get('assumed_g1'))}）；{GROWTH_MESSAGE}")
         return dict(tech_implied_growth=implied, price_range=dict(status="growth_unmodelled", reason=GROWTH_MESSAGE))
     delta = implied.get("delta_pp")
     implied["judgment"] = ("市场预期与你的假设基本一致" if abs(delta) < 5 else
@@ -73,7 +72,7 @@ def outputs(history, model):
     def pct(value):
         return f"{value:.2%}" if value is not None else "—"
     band["display"] = f"{fmt_price(band['low'], currency)}–{fmt_price(band['high'], currency)}" if band["status"] == "ok" else "—（区间不可用）"
-    implied["conclusion"] = (f"现价隐含 g1 = {pct(implied.get('implied_g1'))}（模型假设 {pct(implied.get('assumed_g1'))}）；"
+    implied["conclusion"] = (f"现价隐含 g1 = {pct(implied.get('implied_g1'))}（θ，g2联动；模型假设 {pct(implied.get('assumed_g1'))}）；"
                              f"7% 要求下对应价区间 {band['display']}（假设 ±20%）")
     return dict(tech_implied_growth=implied, price_range=band)
 
@@ -96,7 +95,7 @@ def unmodelled_report(bundle):
              f"当前行情：{fmt_price(target.current_price, target.company.price_currency)}（{target.current_price_date}）；仅作市场参考。", "",
              "触发条件：" + "；".join(guard["triggers"]), "",
              "需要补充：" + "、".join(guard["required_data"]) + "。", "",
-             "隐含g1仅为原模型固定g2及其余参数的首期反解，作为诊断保留，不构成可定价结论。"]
+             "隐含θ是g2联动的首期反解，作为诊断保留，不构成可定价结论。"]
     if guard.get("calculation_reason"):
         lines += ["", "原计算缺口：" + guard["calculation_reason"]]
     lines += ["", "## 参数来源", ""]

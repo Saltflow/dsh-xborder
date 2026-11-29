@@ -140,10 +140,12 @@ def test_partial_user_override_keeps_provenance_and_recomputes_g2():
 
 def test_default_path_keeps_extreme_guard_and_rejects_future_filing():
     from datetime import date
+    from xborder.tech_cycle import defaults
     h,_=fixture(); h.company=replace(h.company,identity_metadata={})
     h.current_price_fin=.01
     m=build(h,10)
-    assert m["projections"]["base"].bridge["extrapolation_guard"]["extreme"]
-    assert "极端外推" in m["warnings"][1]
+    diagnostic = guard(project(h,"base",defaults(h)["base"]),h.current_price_fin)
+    assert diagnostic["extreme"] and "极端外推" in diagnostic["message"]
+    assert m["status"] == "growth_unmodelled" and not m["projections"]
     h.latest.filing_date=date(2030,1,1)
     assert "披露晚于报价日" in build(h,10)["reason"]

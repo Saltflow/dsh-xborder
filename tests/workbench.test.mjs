@@ -59,7 +59,7 @@ test('growth_unmodelled has its own page and no blank price components', async (
   const implied={assumed_g1:1.79,implied_g1:-.7867,conclusion:'现价隐含 g1 = -78.67%（模型假设 179%）；模型无法为该增速提供可解释价格'}
   const mapped=host.summarize({...payload,valuations:{},valuation_basis:'growth_unmodelled',
     tech_implied_growth:implied,price_range:{status:'growth_unmodelled'},
-    driver_model:{profile:'tech_cycle',status:'growth_unmodelled',growth_guard:{triggers:['假设g1 > 100%'],required_data:['出货量与ASP','产能与客户结构']}}})
+    driver_model:{profile:'tech_cycle',status:'growth_unmodelled',growth_guard:{triggers:['隐含θ超出[-20%,150%]（g2联动）'],required_data:['出货量与ASP','产能与客户结构']}}})
   const app=harness(async url=>({ok:true,json:async()=>url.includes('/cached')?{ok:true,entries:[]}:{ok:true,summary:mapped,report:'参数来源'}}))
   find(app.render('Page',{locale:'zh-CN'}),n=>n.type==='form').props.onSubmit({preventDefault(){}})
   await tick()

@@ -69,17 +69,16 @@ def defaults(history, calibration=None):
         raise ValueError("三年收入CAGR需要四期连续、正收入且已披露年度资料")
     cagr = (four[-1].revenue/four[0].revenue)**(1/3)-1
     yoy = [years[i].revenue/years[i-1].revenue-1 for i in (1,2)]
-    recent = median([*yoy,cagr])
     annual = [dict(year=four[i].year, growth=four[i].revenue/four[i-1].revenue-1) for i in (1,2,3)]
     center = median(r["growth"] for r in annual)
     for r in annual:
         r["deviation_multiple"] = abs(r["growth"]-center)/max(abs(center),calibration["outlier_floor"])
         r["outlier"] = r["deviation_multiple"] > calibration["outlier_multiple"]
     results = {}
-    for s,g1 in dict(low=min(yoy), base=recent, high=max(yoy)).items():
+    for s,g1 in dict(low=min(*yoy,cagr), base=cagr, high=max(*yoy,cagr)).items():
         raw = {k: item(v, "default", POLICY_NOTE, basis="user_assumption")
                for k,v in POLICY.items() if k != "g2_weight"}
-        raw.update(g1=item(g1,"data",f"基准median(最近两个年度同比,三年CAGR={cagr:.4%})；低/高为两次同比最小/最大值",
+        raw.update(g1=item(g1,"data",f"基准取三年CAGR；候选FY{periods[1]}同比={yoy[0]:.4%}、FY{periods[2]}同比={yoy[1]:.4%}、三年CAGR={cagr:.4%}；低/高取三个候选最小/最大值",
                            annual_growth=annual, three_year_cagr=cagr, candidates=[*yoy,cagr]),
                    gN=normal, marginN=margin, cfo_ratio=cfo, capex_ratio=capex,
                    cash_adjustment=item(0.,"default","直接使用CFO率，现金调节率不参与本路径"),
@@ -221,7 +220,7 @@ def guard(projection, current):
 def build(history, years, overrides=None):
     model = dict(profile="tech_cycle", profile_label="科技周期财务代理", status="unavailable",
                  scenarios={}, projections={}, warnings=[], reason=None,
-                 reverse_dcf=dict(status="unavailable", assumed_g1=None, implied_g1=None, delta_pp=None, reason="主路径未成立，无法反向求解"))
+                 reverse_dcf=dict(status="unavailable", assumed_g1=None, implied_g1=None, implied_theta=None, delta_pp=None, reason="主路径未成立，无法反向求解"))
     try:
         supplied = history.company.identity_metadata.get("tech_cycle") or {}
         raw = defaults(history, supplied.get("policy")) if not supplied or any(set(KEYS)-set(supplied.get(s,{})) for s in ("low","base","high")) else {}
@@ -261,7 +260,7 @@ def report(model):
     implied = model.get("tech_implied_growth", {})
     lines.extend([implied.get("conclusion", ""), implied.get("judgment", "")])
     if reverse.get("fixed"):
-        lines.append(f"反解仅改变首期g1，按7%折现；固定{reverse['fixed']}；搜索范围[-99.9%, 10000%]，不是十年恒定增速。")
+        lines.append(f"现价隐含的首期增速θ（g2联动）：g1=θ、g2=(θ+gN)/2，沿同一十年衰减路径至gN；按7%折现；固定{reverse['fixed']}；合理区间[-20%,150%]，不是十年恒定增速。")
     for s, raw in model.get("inputs", {}).items():
         lines += [f"\n**{s} 参数来源**", "", "|参数|值|来源类别|依据|", "|---|---|---|---|"]
         for k,v in raw.items():

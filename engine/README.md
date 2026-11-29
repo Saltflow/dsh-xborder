@@ -214,3 +214,8 @@ gN是第10期增长；永续增长独立保持2%。第11期沿用同一现金桥
 第7轮护栏：仅科技，假设g1>100%或已求得隐含g1<0、>500%时为 `growth_unmodelled`，不输出估值与区间；等于边界不触发。
 保留g1诊断与原计算缺口，需出货量/ASP、产能与客户结构或行业可比正常期资料。报告和面板采用独立状态，不显示空价格行。
 阈值集中于 `tech_output.py::GROWTH_LIMITS`；验收见 `docs/llm/tech_growth_guard_acceptance_20261129.md`。
+
+第8轮覆盖上述旧增长选取/反解/护栏：base g1取三年CAGR，low/high取两次年度同比与CAGR三项候选的最小/最大；候选值与年份保留。
+反解首期θ时联动 `g2=(θ+gN)/2`，其后同路径衰减到gN；`implied_theta`与兼容字段`implied_g1`均表示该θ。
+`tech_research.py::THETA_BOUNDS=[-0.2,1.5]`为可出价边界（包含端点），不再用假设g1>100%拦截；宽数值搜索仅用于诊断，合理区间外继续growth_unmodelled。
+前轮±20%区间仍为固定g2的单参数敏感性，区别于联动反解。对账与资料年份差异见 `docs/llm/tech_linked_growth_acceptance_20261129.md`。

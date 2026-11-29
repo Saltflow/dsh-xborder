@@ -2314,7 +2314,7 @@ window.__ModuleLoader__.load({
         h('p', null, `触发条件：${(guard.triggers || []).join('；')}`),
         h('p', null, `需要补充：${(guard.required_data || []).join('、')}`),
         guard.calculation_reason ? h('p', null, `原计算缺口：${guard.calculation_reason}`) : null,
-        h('p', null, '隐含g1仅为原模型首期反解，作为诊断保留，不构成可定价结论。'),
+        h('p', null, '隐含θ是g2联动的首期反解，作为诊断保留，不构成可定价结论。'),
         result?.report ? h('details', null, h('summary', null, '参数来源与报告'), ...renderMarkdown(result.report)) : null)
     }
 
@@ -2324,7 +2324,7 @@ window.__ModuleLoader__.load({
       const percent = value => Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : '—'
       return h('div', { style: { display: 'contents' } },
         h(Metric, { label: '现价隐含增长', value: percent(implied.implied_g1),
-          hint: `你的假设 ${percent(implied.assumed_g1)}；首期g1` }),
+          hint: `你的假设 ${percent(implied.assumed_g1)}；隐含首期θ（g2联动）` }),
         h(Metric, { label: '7%对应价区间', value: band.display || '—（区间不可用）',
           hint: `g1假设±20%；单点值仅作参考：${price(band.base, summary.priceCurrency)}` }))
     }
@@ -2336,7 +2336,7 @@ window.__ModuleLoader__.load({
           h('p', { className: 'xb-reit-conclusion', role: 'status' },
             implied.conclusion || '科技结果缺少区间，请重新生成报告',
             h('span', { className: 'xb-reit-growth-line' }, implied.judgment || '隐含增长不可用'),
-            h('span', { className: 'xb-reit-growth-line' }, '仅反解首期g1，固定g2及其余参数；区间不是统计置信区间')))
+            h('span', { className: 'xb-reit-growth-line' }, '反解首期θ时g2联动；±20%价格区间仍固定g2，不是统计置信区间')))
       }
       const valuationUnavailable =
         summary.valuationBasis === 'unavailable' || summary.buyPrice == null
