@@ -314,6 +314,7 @@ function summarize(bundle) {
         lifecycle: compactReit(bundle.lifecycle), fiveYear: compactReit(bundle.five_year),
         termScenarios: compactReit(bundle.term_scenarios), residualSensitivity: compactReit(bundle.residual_sensitivity),
         residual: bundle.residual, growthEstimate: compactReit(bundle.growth_estimate),
+        growthSource: bundle.growth_source, growthSampleSize: bundle.growth_sample_size,
         assumptions: bundle.assumptions, gaps: bundle.gaps || [], cashBasis: bundle.cash_basis,
         sensitivity: compactReit(bundle.sensitivity), hurdleNote: bundle.hurdle_note,
         distributions: bundle.distributions ?? frozen.distributions ?? [], periods: frozen.periods || [],

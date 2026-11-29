@@ -57,15 +57,17 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 
 const reitFixture = spawnSync(python, ['-B', '-c', `import json
 from tests.test_reit_report import fixture
+from tests.test_reit_growth import quarters
 from xborder.reit_workbench import build
 data, evidence = fixture()
 conditional = build(data, evidence)
 data.periods = []
-print(json.dumps({'conditional':conditional, 'unavailable':build(data, evidence)}))`], {
+trend_data, trend_evidence = quarters([1, 1.02, 1.04, 1.06])
+print(json.dumps({'conditional':conditional, 'unavailable':build(data, evidence), 'trend':build(trend_data, trend_evidence)}))`], {
   encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
 })
 assert.equal(reitFixture.status, 0, reitFixture.stderr)
-const {conditional: reitPayload, unavailable: reitUnavailable} = JSON.parse(reitFixture.stdout)
+const {conditional: reitPayload, unavailable: reitUnavailable, trend: reitTrendPayload} = JSON.parse(reitFixture.stdout)
 
 test('Host returns structured errors for unknown or incomplete engine output', () => {
   for (const broken of [null, {}, [], {instrument_type:'alien'},
@@ -141,7 +143,7 @@ test('REIT Host mapping and bilingual component show fund yields and both IRRs',
     assert.ok(text(tree).includes('REIT'))
     assert.ok(text(tree).includes('conditional'))
     const metrics = nodes(tree).filter(n => typeof n.type === 'function' && n.type.name === 'Metric')
-    assert.equal(metrics.length, 7)
+    assert.equal(metrics.length, 8)
     for (const [key, label] of [['historical_paid','reitPaid'], ['annual_available','reitAvailable'], ['forward_12m','reitForward']]) {
       const metric = metrics.find(n => n.props.label === t(label))
       assert.equal(metric.props.value, `${(reitPayload.income[key].rate * 100).toFixed(2)}%`)
@@ -175,12 +177,49 @@ test('REIT unavailable retains every section and explains missing valuation with
       assert.ok(find(tree,n=>n.type==='section'&&n.props['aria-label']===t(key)),key)
     }
     const metrics = nodes(tree).filter(n=>n.type?.name==='Metric')
-    assert.equal(metrics.length,1)
+    assert.equal(metrics.length,2)
     for (const label of ['reitLife','reitFive','reitPaid','reitAvailable','reitForward']) {
       assert.equal(metrics.find(n=>n.props.label===t(label)),undefined)
     }
     assert.equal(find(tree,n=>n.type==='textarea'),undefined)
   }
+})
+
+test('REIT manual trend selection stages an experiment and clears provenance after a typed override', async () => {
+  const calls=[], view=harness(async(url,options)=>{calls.push(JSON.parse(options.body));return {ok:false,json:async()=>({message:'fixture: staged'})}})
+  const mapped=host.summarize(reitTrendPayload), t=k=>view.client.__test.translate('zh',k)
+  const props={summary:mapped,result:{workbench:reitTrendPayload.workbench},t}
+  const render=()=>view.render('ReitPanel',props)
+  const rate=mapped.reit.growthEstimate.growth_value
+  assert.equal(mapped.reit.growthEstimate.sample_size,3)
+  assert.equal(mapped.reit.growthEstimate.usable_for_baseline,false)
+  assert.ok(text(render()).includes('样本 3 < 4'))
+  const button=find(render(),n=>n.props['data-reit-adopt-trend'])
+  assert.equal(button.props.disabled,false); button.props.onClick()
+  let tree=render()
+  assert.equal(Number(find(tree,n=>n.type==='input'&&n.props.name==='growth').props.value),rate*100)
+  assert.ok(text(tree).includes(t('reitPending')))
+  assert.equal(nodes(tree).find(n=>n.type?.name==='Metric'&&n.props.key==='reitGrowthMetric').props.value,'0.00%')
+  await find(tree,n=>n.type==='button'&&text(n)===t('reitRecalculate')).props.onClick()
+  assert.ok(Math.abs(calls[0].assumptions.growth-rate)<1e-12)
+  assert.equal(calls[0].growth_source,'quarterly_trend_manual'); assert.equal(calls[0].growth_sample_size,3)
+  assert.equal(calls[0].assumptions.growth_from_quarters,undefined)
+  find(render(),n=>n.type==='input'&&n.props.name==='growth').props.onChange({target:{value:'2'}})
+  await find(render(),n=>n.type==='button'&&text(n)===t('reitRecalculate')).props.onClick()
+  assert.equal(calls[1].assumptions.growth,.02); assert.equal(calls[1].growth_source,undefined)
+  find(render(),n=>n.props['data-reit-adopt-trend']).props.onClick()
+  find(render(),n=>n.type==='button'&&text(n)===t('reitReset')).props.onClick()
+  assert.equal(find(render(),n=>n.type==='input'&&n.props.name==='growth').props.value,0)
+})
+
+test('REIT trend adoption is disabled without a trend or while a different snapshot is imported', async () => {
+  const view=harness(), props={summary:host.summarize(reitTrendPayload),result:{workbench:reitTrendPayload.workbench},t:k=>k}
+  const render=()=>view.render('ReitPanel',props)
+  await find(render(),n=>n.type==='input'&&n.props.type==='file').props.onChange({target:{files:[{text:async()=>JSON.stringify(reitPayload.workbench.recipe)}]}})
+  assert.equal(find(render(),n=>n.props['data-reit-adopt-trend']).props.disabled,true)
+  const empty=host.summarize(structuredClone(reitUnavailable))
+  empty.reit.growthEstimate={growth_value:null}
+  assert.equal(find(harness().render('ReitPanel',{summary:empty,t:k=>k}),n=>n.props['data-reit-adopt-trend']).props.disabled,true)
 })
 
 test('REIT numeric editor recalculates through the existing route and preserves result on error', async () => {
@@ -439,9 +478,9 @@ for(const language of ['zh','en']) for(const key of ['reitTermTable','reitResidu
   }
 }
 
-test('REIT responsive rules preserve font sizes and balance seven KPI cards', () => {
+test('REIT responsive rules preserve font sizes and balance eight KPI cards', () => {
   const view=harness(), tree=view.render('ReitPanel',{summary:host.summarize(reitPayload),t:k=>k})
-  assert.equal(find(tree,n=>n.props.className==='xb-metrics').props['data-count'],7)
+  assert.equal(find(tree,n=>n.props.className==='xb-metrics').props['data-count'],8)
   const css=view.client.__test.CSS
   assert.match(css,/\.xb-reit \.xb-table \.xb-reit-date \{ white-space: nowrap; overflow-wrap: normal; word-break: normal/)
   assert.match(css,/@media \(max-width: 900px\) \{\s*\.xb-reit \.xb-reit-table-scroll table \{ min-width: 900px/)
@@ -451,6 +490,7 @@ test('REIT responsive rules preserve font sizes and balance seven KPI cards', ()
   assert.match(css,/@media \(min-width: 901px\) and \(max-width: 1199px\)/)
   assert.match(css,/\[data-count="7"\] > \.xb-metric:nth-child\(n\+4\) \{ grid-column: span 3/)
   assert.match(css,/\[data-count="7"\] > \.xb-metric:last-child \{ grid-column: 1 \/ -1/)
+  assert.match(css,/\[data-count="8"\] > \.xb-metric:nth-child\(n\+7\) \{ grid-column: span 3/)
   assert.match(css,/\.xb-reit \.xb-table th, \.xb-reit \.xb-table td \{ font-size: 13px; line-height: 1.65/)
 })
 
@@ -931,6 +971,23 @@ test('Host -> Python -> report/summary replay uses the same fixed snapshot', asy
     assert.ok(recalculated[0].summary.buyPrice > reitResult.summary.buyPrice)
     assert.equal(recalculated[0].summary.reit.assumptions._disclosure.growth.origin,'user_override')
     assert.equal(recalculated[0].summary.reit.assumptions._disclosure.payout.origin,'default')
+    const trendResults=[], trendEditor=harness((url,options)=>fetch(`http://127.0.0.1:${server.address().port}${url}`,options))
+    const trendProps={summary:host.summarize(reitTrendPayload),result:{workbench:reitTrendPayload.workbench},t:k=>k,onResult:r=>trendResults.push(r)}
+    const trendTree=()=>trendEditor.render('ReitPanel',trendProps)
+    find(trendTree(),n=>n.props['data-reit-adopt-trend']).props.onClick()
+    await find(trendTree(),n=>n.type==='button'&&text(n)==='reitRecalculate').props.onClick()
+    assert.equal(trendResults.length,1)
+    const applied=trendResults[0]
+    assert.equal(applied.summary.reit.growthSource,'quarterly_trend_manual')
+    assert.equal(applied.summary.reit.growthSampleSize,3)
+    assert.equal(applied.workbench.recipe.growth_source,'quarterly_trend_manual')
+    assert.equal(applied.summary.reit.growthEstimate.usable_for_baseline,false)
+    assert.ok(applied.summary.buyPrice>trendProps.summary.buyPrice)
+    assert.ok(applied.report.includes('季报趋势（用户手动采用，3 个环比）'))
+    assert.ok(applied.report.includes('仅作实验假设'))
+    const appliedTree=trendEditor.render('ReitPanel',{...trendProps,summary:applied.summary,result:applied})
+    assert.ok(text(appliedTree).includes('reitTrendManual'))
+    assert.ok(nodes(appliedTree).find(n=>n.type?.name==='Metric'&&n.props.key==='reitGrowthMetric').props.hint.includes('reitTrendApplied'))
     const customRecipe = structuredClone(reitPayload.workbench.recipe)
     Object.assign(customRecipe.assumptions, {buy_hurdle: .08, sell_hurdle: .06, sensitivity_hurdle: .1})
     const customResponse = await fetch(`http://127.0.0.1:${server.address().port}/xborder/recalculate`, {

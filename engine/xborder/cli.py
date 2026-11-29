@@ -419,7 +419,8 @@ def cmd_recalculate(args):
     request = json.loads(raw)
     result = calculate(request)
     if isinstance(result, dict) and result.get("instrument_type") == "reit":
-        from .reit_report import render_reit_report
+        from .reit_report import render_reit_report, attach_growth_provenance
+        result = attach_growth_provenance(result, request)
         payload, markdown = result, render_reit_report(result)
     elif isinstance(result, dict):
         payload, markdown = {"defaults": result}, ""

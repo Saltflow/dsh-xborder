@@ -38,6 +38,12 @@ window.__ModuleLoader__.load({
         reitPeriodCount: '财务期间', reitDistributionCount: '分派记录', reitSourceCount: '来源链接',
         reitContractText: '基金合同条款（原文）', reitTermDates: '已披露期限', reitMetricNotes: '指标口径与完整说明',
         reitPriceShort: '{rate}% 价', reitDistributionShort: '分派（元/份）', reitExitShort: '退出（元/份）',
+        reitGrowthMetric: '现金增长率', reitBaselineGrowth: '基准现金增长率', reitQuarterTrend: '季报趋势',
+        reitAdoptTrend: '采用季报趋势（{rate}）', reitTrendSample: '{n} 个环比，{confidence}',
+        reitTrendWarning: '样本 {n} < 4，仅作实验假设，不建议作为基准；自动采用门槛不变。',
+        reitTrendApplied: '已采用', reitTrendNotApplied: '未采用', reitTrendInsufficient: '样本不足',
+        reitTrendManual: '季报趋势（用户手动采用）', reitGrowthDefault: '默认', reitGrowthUser: '用户',
+        reitTrendImport: '已导入其他快照，请先重算后再采用该快照的季报趋势。',
         reitVendorText: '以下为来源收录文本；不代表原始合同已核实。', reitPaidBasis: '按披露实派，不倍乘',
         reitAvailableBasis: '可供分配金额口径', reitForwardBasis: '未来现金流预测', reitDcfBasis: '现金流折现',
         reitExchange: '交易所', reitFounded: '成立日', reitContractTerm: '存续期', reitShares: '份额 / 时点',
@@ -319,6 +325,12 @@ window.__ModuleLoader__.load({
         reitPeriodCount: 'Financial periods', reitDistributionCount: 'Distribution records', reitSourceCount: 'Source links',
         reitContractText: 'Fund contract clauses (source text)', reitTermDates: 'Disclosed expiry dates', reitMetricNotes: 'Metric basis and full notes',
         reitPriceShort: '{rate}% price', reitDistributionShort: 'Distributions (CNY/unit)', reitExitShort: 'Exit (CNY/unit)',
+        reitGrowthMetric: 'Cash growth rate', reitBaselineGrowth: 'Baseline cash growth', reitQuarterTrend: 'Quarterly trend',
+        reitAdoptTrend: 'Use quarterly trend ({rate})', reitTrendSample: '{n} ratios, {confidence}',
+        reitTrendWarning: 'Sample {n} < 4: experimental assumption only, not recommended as baseline; automatic threshold unchanged.',
+        reitTrendApplied: 'Applied', reitTrendNotApplied: 'Not applied', reitTrendInsufficient: 'Insufficient sample',
+        reitTrendManual: 'Quarterly trend (manually selected)', reitGrowthDefault: 'Default', reitGrowthUser: 'User',
+        reitTrendImport: 'Recalculate the imported snapshot before selecting its quarterly trend.',
         reitVendorText: 'Text as collected by the source; original contract verification is not implied.', reitPaidBasis: 'Reported payments, no annualization',
         reitAvailableBasis: 'Distributable amount basis', reitForwardBasis: 'Forecast cash distributions', reitDcfBasis: 'Discounted cash flows',
         reitExchange: 'Exchange', reitFounded: 'Founded', reitContractTerm: 'Contract term', reitShares: 'Units / As of',
@@ -4398,6 +4410,7 @@ window.__ModuleLoader__.load({
       result = result || {}
       const [recipe, setRecipe] = useState(() => result.workbench?.recipe)
       const [edits, setEdits] = useState({})
+      const [selectedTrend, setSelectedTrend] = useState(null)
       const [working, setWorking] = useState(false)
       const [error, setError] = useState('')
       const controller = useRef(null)
@@ -4405,7 +4418,7 @@ window.__ModuleLoader__.load({
       useEffect(() => () => controller.current?.abort(), [])
       useEffect(() => {
         controller.current?.abort(); setWorking(false); setError('')
-        setRecipe(result.workbench?.recipe); setEdits({})
+        setRecipe(result.workbench?.recipe); setEdits({}); setSelectedTrend(null)
       }, [result.workbench])
       const reit = summary?.reit
       if (!reit || !reit.fund || !reit.income || !reit.lifecycle || !reit.fiveYear ||
@@ -4471,7 +4484,12 @@ window.__ModuleLoader__.load({
           assumptions[key] = percent ? value / 100 : value
           if (key === 'growth') delete assumptions.growth_from_quarters
         }
-        return {...recipe, assumptions}
+        const next = {...recipe, assumptions}
+        if (Object.hasOwn(edits, 'growth')) {
+          delete next.growth_source; delete next.growth_sample_size
+          if (selectedTrend) Object.assign(next, {growth_source: 'quarterly_trend_manual', growth_sample_size: selectedTrend.sample})
+        }
+        return next
       }
       const recalculate = async () => {
         setError(''); setWorking(true)
@@ -4490,6 +4508,14 @@ window.__ModuleLoader__.load({
       const imported = recipe !== result.workbench?.recipe
       const pending = imported || Object.keys(edits).length > 0
       const rules = reit.assumptions?._disclosure || {}
+      const growth = reit.growthEstimate || {}
+      const trendValue = finite(growth.growth_value)
+      const trendRate = trendValue === null ? '—' : `${trendValue > 0 ? '+' : ''}${fmt(trendValue, true)}`
+      const trendApplied = reit.growthSource === 'quarterly_trend_manual' || rules.growth?.origin === 'quarterly_trend'
+      const growthOrigin = t(reit.growthSource === 'quarterly_trend_manual' ? 'reitTrendManual' :
+        rules.growth?.origin === 'quarterly_trend' ? 'reitQuarterTrend' : rules.growth?.origin === 'user_override' ? 'reitGrowthUser' : 'reitGrowthDefault')
+      const trendSummary = `${t('reitQuarterTrend')} ${trendRate} (${t('reitTrendSample').replace('{n}', growth.sample_size ?? '—').replace('{confidence}', growth.confidence || '—')})`
+      const trendWarning = finite(growth.sample_size) !== null && growth.sample_size < 4 ? t('reitTrendWarning').replace('{n}', growth.sample_size) : growth.baseline_block_reason
       const residual = reit.residualSensitivity || {}, appraisal = residual.official_appraisal || {}
       const rates = [...new Set(['buy', 'sell', 'sensitivity'].map(role => summary.hurdles[role]))].sort((a, b) => a - b)
       const priceHeaders = rates.map(rate => ({label: t('reitPriceShort').replace('{rate}', String(Number((rate * 100).toFixed(8)))),
@@ -4505,6 +4531,8 @@ window.__ModuleLoader__.load({
       const metrics = [
         ['reitCurrent', summary.currentPrice, false, note(reit.fund.quote?.timestamp || summary.asOf, t('reitObserved'))],
         ['reitHurdle', summary.buyPrice, false, note(summary.asOf, t('reitEstimated'), t('reitDcfBasis'))],
+        ['reitGrowthMetric', reit.assumptions?.growth, true, note(`${t('reitQuarterTrend')} ${trendRate}`,
+          growth.sample_size < 4 && t('reitTrendInsufficient'), t(trendApplied ? 'reitTrendApplied' : 'reitTrendNotApplied'), growthOrigin)],
         ...incomeLabels.map(([key, label, basis]) => {
           const row = reit.income[key] || {}
           return [label, row.rate, true, note(period(row), t(row.estimated ? 'reitEstimated' : 'reitObserved'),
@@ -4521,7 +4549,7 @@ window.__ModuleLoader__.load({
         .sort((a, b) => b.announced.localeCompare(a.announced))[0]
       const quarters = [...(reit.periods || [])].filter(row => row.complete_quarter && row.basis === 'single_quarter' &&
         row.end <= summary.asOf && row.disclosed && row.disclosed <= summary.asOf).sort((a, b) => b.end.localeCompare(a.end)).slice(0, 4).reverse()
-      const cash = reit.cashBasis || {}, growth = reit.growthEstimate || {}
+      const cash = reit.cashBasis || {}
       const sources = new Map()
       const collectSources = value => {
         if (!value || typeof value !== 'object') return
@@ -4546,7 +4574,8 @@ window.__ModuleLoader__.load({
         h('p', {className: 'xb-reit-conclusion', role: 'status'},
           `${t('reitCurrent')} ${fmtPrice(summary.currentPrice)} · ${hurdleLabel} ${fmtPrice(summary.buyPrice)} · `,
           canCompare ? t(Number(summary.currentPrice) <= Number(summary.buyPrice) ? 'reitMeets' : 'reitNotMeets') : t('reitNoValuation'),
-          reit.status === 'unavailable' ? `：${note(reit.errorCode || reit.code, reit.refusal, reit.message) || t('reitNoData')}` : null),
+          reit.status === 'unavailable' ? `：${note(reit.errorCode || reit.code, reit.refusal, reit.message) || t('reitNoData')}` : null,
+          h('span', {className: 'xb-reit-growth-line'}, `${t('reitBaselineGrowth')} ${fmt(reit.assumptions?.growth, true)} · ${growthOrigin} ｜ ${trendSummary}`)),
         reit.status === 'unavailable' ? h('div', {className: 'xb-reit-obtained'},
           h('strong', null, t('reitObtained')), ` · ${summary.name} (${summary.symbol}) · `,
           `${t('reitPeriodCount')}: ${reit.periods?.length || 0} · ${t('reitDistributionCount')}: ${reit.distributions?.length || 0} · ${t('reitSourceCount')}: ${sources.size}`) : null,
@@ -4616,16 +4645,22 @@ window.__ModuleLoader__.load({
               const value = Object.hasOwn(edits, key) ? edits[key] : baseline == null ? '' : percent ? Number((baseline * 100).toFixed(8)) : baseline
               return h('label', {key, className: 'xb-business-field'}, h('span', {className: 'xb-assumption-name'}, t(label)),
                 h('input', {type: 'number', name: key, 'aria-label': t(label), value, min, max, step: 'any', disabled: working,
-                  onChange: e => setEdits(previous => ({...previous, [key]: e.target.value}))}),
+                  onChange: e => {setEdits(previous => ({...previous, [key]: e.target.value})); if (key === 'growth') setSelectedTrend(null)}}),
                 !imported ? h('small', {className: 'xb-source'}, note(rules[key]?.origin, rules[key]?.label)) : null)
             })),
             pending ? h('p', {className: 'xb-assumption-pending', role: 'status'}, t('reitPending')) : null,
             h('div', {className: 'xb-toolbar'}, h('button', {type: 'button', disabled: working, onClick: recalculate}, t(working ? 'reitWorking' : 'reitRecalculate')),
-              h('button', {type: 'button', disabled: working, onClick: () => {setRecipe(result.workbench?.recipe); setEdits({}); setError('')}}, t('reitReset'))))
+              h('button', {type: 'button', disabled: working, onClick: () => {setRecipe(result.workbench?.recipe); setEdits({}); setSelectedTrend(null); setError('')}}, t('reitReset'))))
             : h('p', null, t('reitNoData')),
           error ? h('p', {role: 'alert'}, error) : null,
           h('h4', null, t('reitGrowthEvidence')), facts([['reitGrowth', fmt(growth.growth_value, true)], ['reitSample', growth.sample_size],
             ['reitConfidence', growth.confidence], ['reitPeriod', period(growth)]]), h('p', null, note(growth.reason, growth.baseline_block_reason, growth.limitations)),
+          h('div', {className: 'xb-toolbar'}, h('button', {type: 'button', 'data-reit-adopt-trend': true,
+            disabled: working || !recipe || imported || trendValue === null, onClick: () => {
+              setEdits(previous => ({...previous, growth: String(trendValue * 100)}))
+              setSelectedTrend({sample: growth.sample_size}); setError('')
+            }}, t('reitAdoptTrend').replace('{rate}', trendRate)),
+            h('span', {className: 'xb-source', role: 'status'}, imported ? t('reitTrendImport') : trendWarning)),
           h('details', {className: 'xb-research-details'}, h('summary', null, t('reitOtherSensitivity')),
             table('reitOtherSensitivity', [t('reitPath'), t('reitLife'), t('reitFive')],
               [['growth', 'reitGrowth'], ['exit_discount_rate', 'reitExitRate'], ['payout', 'reitPayout']].flatMap(([key, label]) =>
@@ -4648,7 +4683,7 @@ window.__ModuleLoader__.load({
               const next = JSON.parse(await file.text())
               if (next?.model_id !== 'reit' || typeof next.model_version !== 'string' || !next.snapshot?.id || !next.snapshot?.data?.reit_data ||
                   !next.assumptions || typeof next.assumptions !== 'object' || Array.isArray(next.assumptions)) throw Error(t('reitImportInvalid'))
-              controller.current?.abort(); setWorking(false); setRecipe(next); setEdits({}); setError('')
+              controller.current?.abort(); setWorking(false); setRecipe(next); setEdits({}); setSelectedTrend(null); setError('')
             } catch (e) {setError(e.message)}
           }})),
       )
@@ -5259,6 +5294,7 @@ window.__ModuleLoader__.load({
 .xb-reit p, .xb-reit li { overflow-wrap: anywhere; line-height: 1.6; }
 .xb-reit-conclusion { margin: 0; padding: 14px 16px; border-left: 4px solid var(--dsw-alias-brand-primary, #4d6bfe); background: var(--dsw-alias-brand-primary-soft, rgba(77,107,254,.08)); font-size: 16px; font-weight: 600; }
 .xb-reit-obtained { padding: 12px 16px; line-height: 1.7; }
+.xb-reit-growth-line { display: block; margin-top: 8px; font-size: 14px; font-weight: 500; }
 .xb-reit-table-scroll, .xb-reit-chart-scroll { max-width: 100%; overflow-x: auto; }
 .xb-reit-table-scroll:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe); }
 .xb-reit-table-scroll th:first-child { white-space: nowrap; }
@@ -5278,6 +5314,7 @@ window.__ModuleLoader__.load({
   .xb-reit .xb-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .xb-reit .xb-metrics > .xb-metric { grid-column: span 2; }
   .xb-reit .xb-metrics[data-count="7"] > .xb-metric:nth-child(n+4) { grid-column: span 3; }
+  .xb-reit .xb-metrics[data-count="8"] > .xb-metric:nth-child(n+7) { grid-column: span 3; }
 }
 @media (max-width: 900px) {
   .xb-reit .xb-reit-table-scroll table { min-width: 900px; }

@@ -21,6 +21,48 @@ def fixture():
     return data, evidence
 
 
+def test_manual_quarterly_growth_provenance_preserves_automatic_gate_and_prices():
+    from tests.test_reit_growth import quarters
+    from xborder.reit_report import attach_growth_provenance
+
+    data, evidence = quarters([1, 1.02, 1.04, 1.06])
+    baseline = build(data, evidence, {"growth_from_quarters": True})
+    trend = baseline["growth_estimate"]
+    assert trend["sample_size"] == 3 and not trend["usable_for_baseline"]
+    assert baseline["assumptions"]["growth"] == 0
+    manual = build(data, evidence, {"growth": trend["growth_value"]})
+    request = {**manual["workbench"]["recipe"], "growth_source": "quarterly_trend_manual", "growth_sample_size": 3}
+    output = attach_growth_provenance(manual, request)
+    assert "growth_source" not in manual  # attribution does not mutate computed inputs/results
+    assert output["lifecycle"] == manual["lifecycle"]
+    assert output["lifecycle"]["hurdle_prices"]["0.07"]["price"] > baseline["lifecycle"]["hurdle_prices"]["0.07"]["price"]
+    assert output["growth_sample_size"] == 3
+    replay = attach_growth_provenance(calculate(output["workbench"]["recipe"]), output["workbench"]["recipe"])
+    assert replay == output
+    report = render_reit_report(output)
+    assert "现金增长率" in report and "季报趋势（用户手动采用，3 个环比）" in report
+    assert "仅作实验假设" in report
+    assert "来源：默认" in render_reit_report(build(data, evidence))
+    assert "来源：用户" in render_reit_report(manual)
+    data, evidence = quarters([1, 1.02, 1.04, 1.06, 1.08])
+    automatic = build(data, evidence, {"growth_from_quarters": True})
+    assert "季报趋势（自动采用，4 个环比）" in render_reit_report(automatic)
+
+
+@pytest.mark.parametrize("change", [{"growth_sample_size": 4}, {"growth_sample_size": True},
+                                    {"growth_source": "fake"}, {"assumptions": {"growth": .5}}])
+def test_manual_growth_source_rejects_stale_or_forged_attribution(change):
+    from tests.test_reit_growth import quarters
+    from xborder.reit_report import attach_growth_provenance
+
+    data, evidence = quarters([1, 1.02, 1.04, 1.06])
+    baseline = build(data, evidence)
+    manual = build(data, evidence, {"growth": baseline["growth_estimate"]["growth_value"]})
+    request = {**manual["workbench"]["recipe"], "growth_source": "quarterly_trend_manual", "growth_sample_size": 3}
+    with pytest.raises(ValueError, match="来源"):
+        attach_growth_provenance(manual, {**request, **change})
+
+
 def test_report_cli_markdown_prices_match_its_json_result(monkeypatch):
     """Both output formats must use the same result, including a custom buy hurdle."""
     from pathlib import Path

@@ -1,5 +1,36 @@
 """REIT-only Markdown: no corporate valuation template or financial lookup."""
 import json
+from math import isclose
+
+
+def attach_growth_provenance(result, request):
+    """Carry UI attribution across replay; never feed metadata into valuation inputs."""
+    source = request.get("growth_source")
+    if source is None and "growth_sample_size" not in request:
+        return result
+    trend = result.get("growth_estimate") or {}
+    sample = request.get("growth_sample_size")
+    chosen = request.get("assumptions", {}).get("growth")
+    expected = trend.get("growth_value")
+    if (source != "quarterly_trend_manual" or type(sample) is not int
+            or sample != trend.get("sample_size") or expected is None
+            or type(chosen) not in (int, float) or not isclose(chosen, expected, rel_tol=0, abs_tol=1e-12)
+            or request.get("assumptions", {}).get("growth_from_quarters")):
+        raise ValueError("季报趋势来源与当前增长率/样本数不一致，请重新采用或移除来源标记")
+    metadata = {"growth_source": source, "growth_sample_size": sample}
+    workbench = result["workbench"]
+    return {**result, **metadata, "workbench": {**workbench, "recipe": {**workbench["recipe"], **metadata}}}
+
+
+def growth_source_label(result):
+    origin = result.get("assumptions", {}).get("_disclosure", {}).get("growth", {}).get("origin", "default")
+    if result.get("growth_source") == "quarterly_trend_manual":
+        sample = result["growth_sample_size"]
+        return f"季报趋势（用户手动采用，{sample} 个环比）" + (
+            "；样本不足，仅作实验假设，不建议作为基准" if sample < 4 else "")
+    if origin == "quarterly_trend":
+        return f"季报趋势（自动采用，{result['growth_estimate']['sample_size']} 个环比）"
+    return "用户" if origin == "user_override" else "默认"
 
 
 def value(x, percent=False):
@@ -13,6 +44,7 @@ def render_reit_report(result):
              f"估值日：{result['as_of']}；状态：**{result['status']}**；现价：{value(result['price'])} 元/份。",
              f"交易所：{fund['exchange']}；成立日：{fund['founded']}；存续期：{fund['contract_term']}；当前份额：{fund['shares']}。"]
     lines.append("本次使用的门槛：" + " / ".join(f"{h * 100:g}%" for h in rates) + "；" + result["hurdle_note"] + "。")
+    lines.append(f"基准现金增长率：{value(result.get('assumptions', {}).get('growth'), True)}（来源：{growth_source_label(result)}）。")
     def detail(title, content):
         lines.extend(["", f"### {title}", "", "```json", json.dumps(content, ensure_ascii=False, indent=2), "```"])
     def paths(rows):
@@ -109,7 +141,9 @@ def render_reit_report(result):
         terms = result["assumptions"]
         lines.extend(["", "| 研究假设 | 数值 / 规则 |", "|---|---|"])
         for key, label in (("payout", "支付比例"), ("growth", "现金年增长"), ("exit_discount_rate", "五年退出独立折现率"), ("buy_fee", "买入费率"), ("sell_fee", "卖出费率")):
-            lines.append(f"| {label} | {value(terms[key], True)} |")
+            label = "现金增长率" if key == "growth" else label
+            source = f"（来源：{growth_source_label(result)}）" if key == "growth" else ""
+            lines.append(f"| {label} | {value(terms[key], True)}{source} |")
         lines.append(f"| 每份固定买入 / 卖出费用 | {value(terms['buy_fixed_fee'])} / {value(terms['sell_fixed_fee'])} 元 |")
         lines.append(f"| 期末资产回收 / 留存现金 | {value(terms['liquidation']['asset_recovery_per_unit'])} / {value(result['residual'].get('retained_future_cash'))} 元/份 |")
         lines.append("\n" + terms['_disclosure']['cash_calendar']['rule'])
