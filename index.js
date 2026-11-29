@@ -454,6 +454,9 @@ function summarize(bundle) {
       ? {
           profile: bundle.driver_model.profile,
           reverseDcf: bundle.driver_model.reverse_dcf || {},
+          ...(bundle.driver_model.profile === 'tech_cycle' ? {
+            techImpliedGrowth: bundle.tech_implied_growth || {}, priceRange: bundle.price_range || {},
+          } : {}),
           profileLabel: bundle.driver_model.profile_label,
           status: bundle.driver_model.status,
           lookbackYears: bundle.driver_model.lookback_years,

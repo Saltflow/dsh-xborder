@@ -249,16 +249,16 @@ def build(history, years, overrides=None):
     except (ValueError, KeyError, TypeError) as error:
         model["reason"] = str(error)
         model["reverse_dcf"]["reason"] = "主路径不可用：" + str(error)
+    from .tech_output import outputs
+    model.update(outputs(history, model))
     return model
 
 
 def report(model):
     lines = ["### 科技周期财务代理", model.get("reason") or "年度现金桥与终值见下表。"]
     reverse=model.get("reverse_dcf", {})
-    if reverse.get("status")=="ok":
-        lines.append(f"现价隐含增长 {reverse['implied_g1']:.2%}；你的假设 {reverse['assumed_g1']:.2%}；{reverse['reason']}")
-    else:
-        lines.append("反向DCF不可用："+str(reverse.get("reason", "缺资料")))
+    implied = model.get("tech_implied_growth", {})
+    lines.extend([implied.get("conclusion", ""), implied.get("judgment", "")])
     if reverse.get("fixed"):
         lines.append(f"反解仅改变首期g1，按7%折现；固定{reverse['fixed']}；搜索范围[-99.9%, 10000%]，不是十年恒定增速。")
     for s, raw in model.get("inputs", {}).items():

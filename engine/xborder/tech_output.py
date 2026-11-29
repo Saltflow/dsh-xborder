@@ -1,0 +1,60 @@
+"""Read-only technology presentation; reuse the existing projection and DCF."""
+from copy import deepcopy
+from math import isfinite
+
+from .util import fmt_price
+
+
+def outputs(history, model):
+    from .tech_cycle import project
+    from .valuation import price_for_hurdle
+    implied = dict(model.get("reverse_dcf") or {})
+    delta = implied.get("delta_pp")
+    implied["judgment"] = ("市场预期与你的假设基本一致" if abs(delta) < 5 else
+                            "市场预期高于你的假设" if delta > 0 else "市场预期低于你的假设"
+                            ) if implied.get("status") == "ok" and delta is not None else "隐含增长不可用：" + str(implied.get("reason") or "缺资料")
+    currency = history.company.price_currency
+    band = dict(status="unavailable", hurdle=.07, variable="g1", perturbation=.2,
+                fixed="g2及其余参数固定；不是统计置信区间", currency=currency,
+                low=None, base=None, high=None, contains_current=None, paths=[])
+    if model.get("status") == "ok":
+        raw = model["inputs"]["base"]
+        for factor in (.8, 1., 1.2):
+            candidate = deepcopy(raw)
+            candidate["g1"]["value"] *= factor
+            row = dict(factor=factor, g1=candidate["g1"]["value"], price=None, price_fin=None, reason=None)
+            try:
+                value = price_for_hurdle(project(history, "base", candidate), .07)
+                fx = history.fx_current
+                if value is None or not isfinite(value) or not fx or not isfinite(fx) or fx <= 0:
+                    raise ValueError("7%对应价或汇率不可用")
+                row.update(price_fin=value, price=value/fx)
+            except (ValueError, TypeError, OverflowError) as error:
+                row["reason"] = str(error)
+            band["paths"].append(row)
+        prices = [r["price"] for r in band["paths"]]
+        band["base"] = prices[1]
+        if all(p is not None for p in prices):
+            lo, hi = min(prices), max(prices)
+            current = history.current_price
+            band.update(status="ok", low=lo, high=hi,
+                        contains_current=lo <= current <= hi if current is not None and isfinite(current) else None)
+        else:
+            band["reason"] = "部分路径不可计算；不构造完整区间"
+    else:
+        band["reason"] = model.get("reason") or "主路径不可用"
+    def pct(value):
+        return f"{value:.2%}" if value is not None else "—"
+    band["display"] = f"{fmt_price(band['low'], currency)}–{fmt_price(band['high'], currency)}" if band["status"] == "ok" else "—（区间不可用）"
+    implied["conclusion"] = (f"现价隐含 g1 = {pct(implied.get('implied_g1'))}（模型假设 {pct(implied.get('assumed_g1'))}）；"
+                             f"7% 要求下对应价区间 {band['display']}（假设 ±20%）")
+    return dict(tech_implied_growth=implied, price_range=band)
+
+
+def discipline_rows(model, current, currency):
+    implied, band = model["tech_implied_growth"], model["price_range"]
+    values = " / ".join(fmt_price(band[k], currency) for k in ("low", "base", "high"))
+    return [["当前价", fmt_price(current, currency)], ["7%对应价区间（g1±20%）", band["display"]],
+            ["7%对应价：低 / 基准 / 高", values], ["判断", implied["judgment"]],
+            ["区间口径", band.get("reason") or band["fixed"]],
+            ["单点值仅作参考", fmt_price(band["base"], currency)]]

@@ -1047,6 +1047,9 @@ def _sensitivity_table(bundle: ReportBundle) -> str:
 
 
 def _implied_table(bundle: ReportBundle) -> str:
+    if bundle.driver_model.get("profile") == "tech_cycle":
+        implied = bundle.driver_model["tech_implied_growth"]
+        return implied["conclusion"] + "\n\n" + implied["judgment"]
     result = bundle.valuations["base"]
     summary = growth_summary(bundle.target)
     model = bundle.driver_model or {}
@@ -2320,7 +2323,10 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append(f"固定人民币口径：当前价 {_price(in_cny(current, company.price_currency), 'CNY')}，"
                      f"{buy} 基准现值 {_price(in_cny(buy_price, company.price_currency), 'CNY')}。")
     lines.append("")
-    if unavailable:
+    if model == "tech_cycle":
+        implied = bundle.driver_model["tech_implied_growth"]
+        lines.extend(["> **结论先行**：" + implied["conclusion"], "> " + implied["judgment"]])
+    elif unavailable:
         lines.append(
             f"> **结论先行**：当前价 {_price(current, company.price_currency)}；"
             "**未估值**。"
@@ -2369,7 +2375,11 @@ def render_report(bundle: ReportBundle) -> str:
         lines.append("")
     lines.append("## 0. 股息折现口径" if distribution_only else "## 0. 价格纪律")
     lines.append("")
-    if unavailable:
+    if model == "tech_cycle":
+        from .tech_output import discipline_rows
+        rows = discipline_rows(bundle.driver_model, current, company.price_currency)
+        lines.extend([bundle.driver_model["tech_implied_growth"]["conclusion"], ""])
+    elif unavailable:
         rows = [
             ["当前价", f"{_price(current, company.price_currency)}（{bundle.target.current_price_date.isoformat()}）"],
             [f"基准 {buy} 买入价", "—（未估值）"],
@@ -2413,7 +2423,9 @@ def render_report(bundle: ReportBundle) -> str:
         )
     lines.append(md_table(["项目", "数值"], rows))
     lines.append("")
-    if unavailable:
+    if model == "tech_cycle":
+        lines.append("隐含g1只代表首期；区间只扰动g1，固定g2及其余参数，不是统计置信区间。单点值仅作参考。")
+    elif unavailable:
         lines.append(
             "**价格纪律的解释**：行业模型不可用时本报告停止估值："
             "不给出买入价/卖出价/目标价，也不切换到通用模型重算——"
@@ -2907,7 +2919,11 @@ def render_report(bundle: ReportBundle) -> str:
     lines.append("")
     lines.append("## 10. 最终回答")
     lines.append("")
-    if unavailable:
+    if bundle.driver_model.get("profile") == "tech_cycle":
+        implied = bundle.driver_model["tech_implied_growth"]
+        lines.extend([implied["conclusion"], "", implied["judgment"], "",
+                      "仅反解首期g1，固定g2及其余参数；单点值仅作参考。", ""])
+    elif unavailable:
         lines.append(
             f"**未估值。** 当前价 {_price(current, company.price_currency)} 仅作行情参考；"
             f"行业模型不可用：{failure_reason}。"

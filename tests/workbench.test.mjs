@@ -60,13 +60,19 @@ test('technology conclusion uses REIT style and preserves reverse DCF status', (
     {status:'ok',assumed_g1:.2,implied_g1:.4,delta_pp:20,reason:'固定其余参数，仅作对照'},
     {status:'no_root',assumed_g1:.2,implied_g1:null,reason:'搜索区间内无解'},
   ]) {
-    const s=host.summarize({...payload,driver_model:{profile:'tech_cycle',reverse_dcf:reverse}})
+    const implied={...reverse,conclusion:`现价隐含 g1 = ${reverse.status==='ok'?'40.00%':'—'}（模型假设 20.00%）；7% 要求下对应价区间 ¥8.00–¥12.00（假设 ±20%）`,judgment:reverse.reason}
+    const band={display:'¥8.00–¥12.00',low:8,base:10,high:12}
+    const s=host.summarize({...payload,tech_implied_growth:implied,price_range:band,driver_model:{profile:'tech_cycle',reverse_dcf:reverse}})
     assert.deepEqual(s.driverModel.reverseDcf,reverse)
     const tree=harness().render('Verdict',{summary:s,t:key=>key,language:'zh'})
     assert.ok(find(tree,n=>n.props.className==='xb-reit-conclusion' && n.props.role==='status'))
-    assert.ok(text(tree).includes('你的假设 20.00%'))
-    assert.ok(text(tree).includes(reverse.status==='ok'?'现价隐含增长 40.00%':'现价隐含增长 —'))
+    assert.ok(text(tree).includes(implied.conclusion))
     assert.ok(text(tree).includes(reverse.reason))
+    const cards=harness().render('TechMetrics',{summary:s})
+    const growth=find(cards,n=>n.props.label==='现价隐含增长')
+    assert.equal(growth.props.value,reverse.status==='ok'?'40.00%':'—')
+    assert.ok(growth.props.hint.includes('你的假设 20.00%'))
+    assert.equal(find(cards,n=>n.props.label==='7%对应价区间').props.value,band.display)
   }
 })
 

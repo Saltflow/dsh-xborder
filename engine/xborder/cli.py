@@ -224,6 +224,8 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         ),
         "industry": bundle.industry,
         "driver_model": _driver_payload(bundle.driver_model),
+        **({k: bundle.driver_model[k] for k in ("tech_implied_growth", "price_range")}
+           if bundle.driver_model.get("profile") == "tech_cycle" else {}),
         "cross_check": bundle.cross_check,
         "etf_metrics": bundle.etf_metrics,
         "valuation_basis": bundle.valuation_basis,

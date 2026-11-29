@@ -2305,17 +2305,24 @@ window.__ModuleLoader__.load({
 
     const dividendLabel = summary => summary.fixedDividends ? '固定派息现值' : summary.finiteDistributions ? '有限期股息现值' : null
 
+    function TechMetrics({ summary }) {
+      const implied = summary.driverModel.techImpliedGrowth || {}, band = summary.driverModel.priceRange || {}
+      const percent = value => Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : '—'
+      return h('div', { style: { display: 'contents' } },
+        h(Metric, { label: '现价隐含增长', value: percent(implied.implied_g1),
+          hint: `你的假设 ${percent(implied.assumed_g1)}；首期g1` }),
+        h(Metric, { label: '7%对应价区间', value: band.display || '—（区间不可用）',
+          hint: `g1假设±20%；单点值仅作参考：${price(band.base, summary.priceCurrency)}` }))
+    }
+
     function Verdict({ summary, t, language }) {
-      const reverse = summary.driverModel?.reverseDcf || {}
       if (summary.driverModel?.profile === 'tech_cycle') {
-        const percent = value => Number.isFinite(value) ? `${(value * 100).toFixed(2)}%` : '—'
+        const implied = summary.driverModel.techImpliedGrowth || {}
         return h('section', { className: 'xb-verdict' },
           h('p', { className: 'xb-reit-conclusion', role: 'status' },
-            `现价隐含增长 ${percent(reverse.implied_g1)}；你的假设 ${percent(reverse.assumed_g1)}`,
-            h('span', { className: 'xb-reit-growth-line' }, reverse.reason || '反向DCF暂不可计算'),
-            h('span', { className: 'xb-reit-growth-line' }, '仅反解首期g1，固定g2及其余参数，按7%折现；不替换主估值')),
-          h('div', { className: 'xb-verdict-price' }, h('span', null, t('buyPriceLabel')),
-            h('strong', null, price(summary.buyPrice, summary.priceCurrency))))
+            implied.conclusion || '科技结果缺少区间，请重新生成报告',
+            h('span', { className: 'xb-reit-growth-line' }, implied.judgment || '隐含增长不可用'),
+            h('span', { className: 'xb-reit-growth-line' }, '仅反解首期g1，固定g2及其余参数；区间不是统计置信区间')))
       }
       const valuationUnavailable =
         summary.valuationBasis === 'unavailable' || summary.buyPrice == null
@@ -5068,7 +5075,7 @@ window.__ModuleLoader__.load({
                       ? price(summary.currentPriceCny, 'CNY')
                       : undefined,
                   }),
-                  h(Metric, {
+                  summary.driverModel?.profile === 'tech_cycle' ? h(TechMetrics, { summary }) : h(Metric, {
                     label: dividendLabel(summary) ? t('buyDps') : t('buyPriceLabel'),
                     value: price(summary.buyPrice, summary.priceCurrency),
                     hint: summary.priceCurrency !== 'CNY' && summary.buyPriceCny != null ? price(summary.buyPriceCny, 'CNY') : undefined,
@@ -5095,7 +5102,7 @@ window.__ModuleLoader__.load({
                             : 'sell',
                   }),
                 ),
-                valuationUnavailable || summary.fixedDividends || ['coal_finite','exhaustible'].includes(summary.terminalMode)
+                valuationUnavailable || summary.driverModel?.profile === 'tech_cycle' || summary.fixedDividends || ['coal_finite','exhaustible'].includes(summary.terminalMode)
                   ? null
                   : h('p', { className: 'xb-implied' }, impliedText),
                 h(
@@ -5737,6 +5744,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply,
       __test: {
+        TechMetrics,
         Verdict,
         ReitPlot, CSS,
         ReitPanel,
