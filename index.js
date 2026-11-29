@@ -268,6 +268,34 @@ function forecastSeries(bundle, key, financial) {
   }))
 }
 
+// Keep dated cash ledgers in the portable snapshot; the panel receives summaries.
+function compactReit(value) {
+  if (Array.isArray(value)) return value.map(compactReit)
+  if (!value || typeof value !== 'object') return value
+  if (Array.isArray(value.cash_inflows) && !value.cash_summary) {
+    const rows = value.cash_inflows, totals = annualReitCash(value)
+    value = {...value, cash_summary: {payments: rows.length, first_date: rows[0]?.date ?? null,
+      last_date: rows.at(-1)?.date ?? null,
+      distributions_per_unit: totals.reduce((sum, row) => sum + row.distributions_per_unit, 0),
+      exit_per_unit: totals.reduce((sum, row) => sum + row.exit_per_unit, 0)}}
+  }
+  return Object.fromEntries(Object.entries(value)
+    .filter(([key]) => !['cash_inflows', 'cash_flows'].includes(key))
+    .map(([key, item]) => [key, compactReit(item)]))
+}
+
+function annualReitCash(path) {
+  if (!Array.isArray(path?.cash_inflows)) return []
+  const years = new Map()
+  for (const row of path.cash_inflows) {
+    const year = row.date.slice(0, 4)
+    const total = years.get(year) || { year, distributions_per_unit: 0, exit_per_unit: 0 }
+    total[['net_liquidation', 'fund_units_sale'].includes(row.kind) ? 'exit_per_unit' : 'distributions_per_unit'] += row.amount
+    years.set(year, total)
+  }
+  return [...years.values()].sort((a, b) => a.year.localeCompare(b.year))
+}
+
 function summarize(bundle) {
   if (bundle?.instrument_type === 'reit') {
     const hurdles = bundle.hurdles
@@ -275,13 +303,22 @@ function summarize(bundle) {
       typeof hurdles[role] === 'number' && Number.isFinite(hurdles[role]) && hurdles[role] > 0 && hurdles[role] < 1)) {
       throw new Error('REIT 引擎结果缺少有效门槛配置，请重新计算')
     }
+    const frozen = bundle.workbench?.recipe?.snapshot?.data?.reit_data || {}
     return { instrumentType: 'reit', symbol: bundle.code, name: bundle.fund.name,
       market: bundle.fund.exchange, sector: 'reit', valuationBasis: 'reit',
       currentPrice: bundle.price, priceCurrency: 'CNY', currency: 'CNY', asOf: bundle.as_of,
       buyPrice: bundle.lifecycle?.hurdle_prices?.[String(hurdles.buy)]?.price ?? null,
       hurdles, hurdleNote: bundle.hurdle_note, zone: 'unknown', peers: [],
-      reit: { status: bundle.status, code: bundle.error_code, message: bundle.message, dataErrors: bundle.data_errors || [], income: bundle.income, lifecycle: bundle.lifecycle,
-        fiveYear: bundle.five_year, residualSensitivity: bundle.residual_sensitivity,
+      reit: { status: bundle.status, code: bundle.error_code, errorCode: bundle.error_code,
+        message: bundle.message, dataErrors: bundle.data_errors || [], income: bundle.income,
+        lifecycle: compactReit(bundle.lifecycle), fiveYear: compactReit(bundle.five_year),
+        termScenarios: compactReit(bundle.term_scenarios), residualSensitivity: compactReit(bundle.residual_sensitivity),
+        residual: bundle.residual, growthEstimate: compactReit(bundle.growth_estimate),
+        assumptions: bundle.assumptions, gaps: bundle.gaps || [], cashBasis: bundle.cash_basis,
+        sensitivity: compactReit(bundle.sensitivity), hurdleNote: bundle.hurdle_note,
+        distributions: bundle.distributions ?? frozen.distributions ?? [], periods: frozen.periods || [],
+        sources: bundle.input_sources || [], breakpoints: bundle.breakpoints || [],
+        annualCash: { lifecycle: annualReitCash(bundle.lifecycle), fiveYear: annualReitCash(bundle.five_year) },
         refusal: bundle.refusal, fund: bundle.fund, rights: bundle.rights } }
   }
   const target = bundle?.target ?? {}

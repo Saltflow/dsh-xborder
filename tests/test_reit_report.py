@@ -21,6 +21,31 @@ def fixture():
     return data, evidence
 
 
+def test_report_cli_markdown_prices_match_its_json_result(monkeypatch):
+    """Both output formats must use the same result, including a custom buy hurdle."""
+    from pathlib import Path
+    from xborder import reit_workbench
+
+    data, evidence = fixture()
+    captured = {}
+    monkeypatch.setattr(cli, "resolve_target", lambda *args: (company(), []))
+    monkeypatch.setattr(Path, "mkdir", lambda *args, **kwargs: None)
+    monkeypatch.setattr(Path, "write_text", lambda path, content, **kwargs: captured.update({path.suffix: content}))
+    for buy in (.07, .08):
+        result = build(data, evidence, {"buy_hurdle": buy})
+        before = json.dumps(result, sort_keys=True)
+        monkeypatch.setattr(reit_workbench, "load", lambda *args: result)
+        assert cli.main(["report", "508999", "--offline", "--buy-hurdle", str(buy),
+                         "--out", ".tmp/parity.md", "--json", ".tmp/parity.json"]) == 0
+        payload = json.loads(captured[".json"])
+        row = next(line for line in captured[".md"].splitlines() if line.startswith("| 基准生命周期 |"))
+        cells = [cell.strip() for cell in row.split("|")]
+        for index, rate in enumerate(payload["hurdles"]["grid"]):
+            assert cells[4 + index] == f"{payload['lifecycle']['hurdle_prices'][str(rate)]['price']:.4f}"
+        assert payload["hurdles"]["buy"] == buy
+        assert json.dumps(result, sort_keys=True) == before
+
+
 def test_terminal_recovery_uses_actual_days_and_keeps_five_year_fixed():
     data, evidence = fixture()
     result = build(data, evidence, {"buy_fee": .01, "buy_fixed_fee": .02})

@@ -58,11 +58,14 @@ const tick = () => new Promise(resolve => setImmediate(resolve))
 const reitFixture = spawnSync(python, ['-B', '-c', `import json
 from tests.test_reit_report import fixture
 from xborder.reit_workbench import build
-print(json.dumps(build(*fixture())))`], {
+data, evidence = fixture()
+conditional = build(data, evidence)
+data.periods = []
+print(json.dumps({'conditional':conditional, 'unavailable':build(data, evidence)}))`], {
   encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
 })
 assert.equal(reitFixture.status, 0, reitFixture.stderr)
-const reitPayload = JSON.parse(reitFixture.stdout)
+const {conditional: reitPayload, unavailable: reitUnavailable} = JSON.parse(reitFixture.stdout)
 
 test('Host returns structured errors for unknown or incomplete engine output', () => {
   for (const broken of [null, {}, [], {instrument_type:'alien'},
@@ -161,14 +164,26 @@ test('REIT Page branch hides corporate workbench, peers and PE components', asyn
   for (const name of ['ValuationWorkbench','PeerComparison','DriverPanel','PriceChart','PeerScatter']) assert.ok(!components.includes(name),name)
 })
 
-test('REIT unavailable component shows reason without numerical valuation cards', () => {
-  const mapped = host.summarize({...reitPayload,status:'unavailable',income:{},refusal:'No complete quarter'})
-  const tree = harness().render('ReitPanel',{summary:mapped,result:{},t:k=>k})
-  assert.ok(text(tree).includes('No complete quarter'))
-  assert.equal(nodes(tree).filter(n=>n.type?.name==='Metric').length,0)
+test('REIT unavailable retains every section and explains missing valuation without invented numbers', () => {
+  for (const language of ['zh', 'en']) {
+    const view = harness(), t = key => view.client.__test.translate(language, key)
+    const tree = view.render('ReitPanel',{summary:host.summarize(reitUnavailable),result:{workbench:reitUnavailable.workbench},t})
+    assert.ok(text(tree).includes(reitUnavailable.refusal))
+    assert.ok(text(tree).includes(reitUnavailable.error_code))
+    assert.ok(text(tree).includes(reitUnavailable.fund.name))
+    for (const key of ['reitOverview','reitMetrics','reitTermTable','reitResidualTable','reitHurdleTable','reitCash','reitEditor','reitEvidence']) {
+      assert.ok(find(tree,n=>n.type==='section'&&n.props['aria-label']===t(key)),key)
+    }
+    const metrics = nodes(tree).filter(n=>n.type?.name==='Metric')
+    assert.equal(metrics.length,1)
+    for (const label of ['reitLife','reitFive','reitPaid','reitAvailable','reitForward']) {
+      assert.equal(metrics.find(n=>n.props.label===t(label)),undefined)
+    }
+    assert.equal(find(tree,n=>n.type==='textarea'),undefined)
+  }
 })
 
-test('REIT snapshot editor recalculates through the existing route and preserves result on error', async () => {
+test('REIT numeric editor recalculates through the existing route and preserves result on error', async () => {
   const requests=[], results=[]
   const response = {ok:true,summary:host.summarize(reitPayload),workbench:reitPayload.workbench,report:'REIT'}
   const view = harness(async (url,options)=>{
@@ -177,7 +192,7 @@ test('REIT snapshot editor recalculates through the existing route and preserves
   const props={summary:response.summary,result:response,t:k=>k,onResult:r=>results.push(r)}
   let tree=view.render('ReitPanel',props)
   const changed=structuredClone(reitPayload.workbench.recipe);changed.assumptions.residual_per_unit=7
-  find(tree,n=>n.type==='textarea').props.onChange({target:{value:JSON.stringify(changed)}})
+  find(tree,n=>n.type==='input'&&n.props.name==='residual_per_unit').props.onChange({target:{value:'7'}})
   tree=view.render('ReitPanel',props)
   await find(tree,n=>n.type==='button'&&text(n)==='reitRecalculate').props.onClick()
   assert.equal(requests[0].url,'/xborder/recalculate')
@@ -185,10 +200,244 @@ test('REIT snapshot editor recalculates through the existing route and preserves
   assert.deepEqual(JSON.parse(requests[0].options.body),changed)
   assert.equal(results[0],response)
   tree=view.render('ReitPanel',props)
-  find(tree,n=>n.type==='textarea').props.onChange({target:{value:'invalid JSON'}})
+  find(tree,n=>n.type==='input'&&n.props.name==='payout').props.onChange({target:{value:'101'}})
   await find(view.render('ReitPanel',props),n=>n.type==='button'&&text(n)==='reitRecalculate').props.onClick()
   assert.equal(requests.length,1)
   assert.ok(find(view.render('ReitPanel',props),n=>n.props.role==='alert'))
+})
+
+test('REIT Host forwards complete evidence and compacts all scenario cash ledgers without mutation', () => {
+  const before = JSON.stringify(reitPayload), r = host.summarize(reitPayload).reit
+  for (const [target, original] of [['income','income'],['assumptions','assumptions'],['cashBasis','cash_basis'],
+    ['gaps','gaps'],['sources','input_sources'],['hurdleNote','hurdle_note']]) assert.deepEqual(r[target],reitPayload[original])
+  assert.deepEqual(r.distributions,reitPayload.workbench.recipe.snapshot.data.reit_data.distributions)
+  assert.deepEqual(r.periods,reitPayload.workbench.recipe.snapshot.data.reit_data.periods)
+  assert.deepEqual(r.residualSensitivity.official_appraisal,reitPayload.residual_sensitivity.official_appraisal)
+  assert.deepEqual(r.lifecycle.cash_summary,reitPayload.lifecycle.cash_summary)
+  const visit = value => {
+    if (!value || typeof value !== 'object') return
+    assert.ok(!Object.hasOwn(value,'cash_inflows')); assert.ok(!Object.hasOwn(value,'cash_flows'))
+    Object.values(value).forEach(visit)
+  }
+  for (const key of ['lifecycle','fiveYear','termScenarios','residualSensitivity','growthEstimate','sensitivity']) visit(r[key])
+  assert.ok(r.residualSensitivity.scenarios['100'].lifecycle.cash_summary.payments > 0)
+  for (const key of ['lifecycle','fiveYear']) {
+    for (const field of ['distributions_per_unit','exit_per_unit']) {
+      assert.ok(Math.abs(r.annualCash[key].reduce((sum,row)=>sum+row[field],0)-r[key].cash_summary[field])<1e-10)
+    }
+  }
+  assert.equal(JSON.stringify(reitPayload),before)
+})
+
+test('REIT bilingual tables render actual prices, periods, appraisal and safe source links', () => {
+  const mapped = host.summarize(structuredClone(reitPayload))
+  mapped.reit.sources.push({url:'https://example.com/reit-source',title:'Source receipt'}, {url:'javascript:alert(1)'})
+  for (const language of ['zh','en']) {
+    const view = harness(), t = key => view.client.__test.translate(language,key)
+    const tree = view.render('ReitPanel',{summary:mapped,result:{workbench:reitPayload.workbench},t})
+    for (const key of ['reitTermTable','reitResidualTable','reitHurdleTable']) {
+      const table = find(tree,n=>n.type==='table'&&n.props['aria-label']===t(key))
+      const headings = nodes(table).filter(n=>n.type==='th'&&n.props.scope==='col').map(text)
+      assert.equal(headings.length,9)
+      assert.deepEqual(headings.slice(3,6),[5,7,9].map(rate=>t('reitHurdle').replace('{rate}',rate)))
+      assert.ok(text(table).includes('2044-01-01'))
+    }
+    const terms=find(tree,n=>n.type==='table'&&n.props['aria-label']===t('reitTermTable'))
+    assert.ok(text(terms).includes(t('reitBaseline')))
+    assert.ok(!text(terms).includes(t('reitWeighted')))
+    assert.ok(text(terms).includes(reitPayload.lifecycle.hurdle_prices['0.07'].price.toFixed(4)))
+    const quarters=find(tree,n=>n.type==='table'&&n.props['aria-label']===t('reitQuarters'))
+    assert.ok(text(quarters).includes('0.2500')); assert.ok(text(quarters).includes('2026-09-30'))
+    assert.ok(text(tree).includes('2025-12-31')); assert.ok(text(tree).includes('fixture://appraisal'))
+    assert.equal(nodes(tree).filter(n=>n.type==='input'&&n.props.type==='number').length,8)
+    assert.equal(find(tree,n=>n.type==='textarea'),undefined)
+    assert.equal(nodes(tree).filter(n=>n.type==='svg').length,6)
+    assert.equal(nodes(tree).filter(n=>n.type==='a'&&n.props.href.startsWith('javascript:')).length,0)
+    assert.ok(find(tree,n=>n.type==='a'&&n.props.href==='https://example.com/reit-source'))
+    assert.ok(!text(tree).includes('NaN')); assert.ok(!text(tree).includes('undefined'))
+  }
+})
+
+test('REIT import and numeric edits preserve snapshot, convert percentages and remove conflicting growth mode', async () => {
+  const requests=[], results=[]
+  const view=harness(async(url,options)=>{requests.push(JSON.parse(options.body));return {ok:false,json:async()=>({message:'engine rejected'})}})
+  const props={summary:host.summarize(reitPayload),result:{workbench:reitPayload.workbench},t:k=>k,onResult:r=>results.push(r)}
+  const render=()=>view.render('ReitPanel',props)
+  const imported=structuredClone(reitPayload.workbench.recipe)
+  imported.assumptions={growth_from_quarters:true,residual_per_unit:3,buy_hurdle:.08}
+  await find(render(),n=>n.type==='input'&&n.props.type==='file').props.onChange({target:{files:[{text:async()=>JSON.stringify(imported)}]}})
+  for (const [key,value] of Object.entries({payout:'95',growth:'2',exit_discount_rate:'7',buy_fee:'0.1',sell_fee:'0.2',buy_fixed_fee:'0.02',sell_fixed_fee:'0.03',residual_per_unit:''})) {
+    find(render(),n=>n.type==='input'&&n.props.name===key).props.onChange({target:{value}})
+  }
+  await find(render(),n=>n.type==='button'&&text(n)==='reitRecalculate').props.onClick()
+  assert.deepEqual(requests[0].snapshot,imported.snapshot)
+  assert.deepEqual(requests[0].assumptions,{buy_hurdle:.08,payout:.95,growth:.02,exit_discount_rate:.07,buy_fee:.001,sell_fee:.002,buy_fixed_fee:.02,sell_fixed_fee:.03})
+  assert.equal(results.length,0); assert.ok(text(render()).includes('engine rejected'))
+  const file=find(render(),n=>n.type==='input'&&n.props.type==='file')
+  await file.props.onChange({target:{files:[{text:async()=>'{invalid'}]}})
+  assert.ok(find(render(),n=>n.props.role==='alert'))
+  assert.equal(find(render(),n=>n.type==='input'&&n.props.name==='payout').props.value,'95')
+  find(render(),n=>n.type==='button'&&text(n)==='reitReset').props.onClick()
+  assert.equal(find(render(),n=>n.type==='input'&&n.props.name==='payout').props.value,90)
+})
+
+test('REIT distribution dates stay distinct and quarterly rows exclude YTD and future disclosures', () => {
+  const mapped=host.summarize(structuredClone(reitPayload))
+  mapped.reit.distributions=[{announced:'2026-10-01',record_date:'2026-10-08',ex_date_exchange:'2026-10-09',
+    paid_date_exchange:'2026-10-12',per_unit:'0.1234',status:'announced',status_basis:'scheduled, not account receipt'},
+    {announced:'2026-12-01',per_unit:'999',status:'future'}]
+  const quarter=mapped.reit.periods.at(-1)
+  mapped.reit.periods.push({...quarter,basis:'ytd',available:'99999'}, {...quarter,disclosed:'2027-01-01',available:'88888'})
+  const tree=harness().render('ReitPanel',{summary:mapped,result:{},t:k=>k})
+  const distribution=find(tree,n=>n.type==='table'&&n.props['aria-label']==='reitLatest')
+  for (const value of ['2026-10-01','2026-10-08','2026-10-09','2026-10-12','0.1234','scheduled, not account receipt']) assert.ok(text(distribution).includes(value))
+  assert.ok(!text(distribution).includes('999'))
+  const quarters=find(tree,n=>n.type==='table'&&n.props['aria-label']==='reitQuarters')
+  assert.equal(nodes(quarters).filter(n=>n.type==='tr').length,5)
+  assert.ok(!text(quarters).includes('999.9900')); assert.ok(!text(quarters).includes('888.8800'))
+})
+
+test('REIT charts retain actual scenario values, current price, quarterly dates and annual stacks', () => {
+  const view=harness(), mapped=host.summarize(reitPayload), before=JSON.stringify(mapped)
+  const tree=view.render('ReitPanel',{summary:mapped,t:k=>k})
+  const chart=id=>find(tree,n=>n.props['data-reit-chart']===id)
+  const values=id=>nodes(chart(id)).filter(n=>Object.hasOwn(n.props,'data-value')).map(n=>n.props['data-value'])
+  assert.deepEqual(values('terms'),[mapped.reit.termScenarios.contract_reference.lifecycle,mapped.reit.lifecycle,
+    mapped.reit.termScenarios.asset_expiry_stress.lifecycle].flatMap(p=>[.05,.07,.09].map(r=>p.hurdle_prices[String(r)].price)))
+  assert.equal(find(chart('terms'),n=>n.props['data-current-price']!=null).props['data-current-price'],mapped.currentPrice)
+  for (const [id,field] of [['residual-irr','irr'],['residual-price','price']]) {
+    assert.deepEqual(values(id),['0','50','100'].map(key=>{
+      const p=mapped.reit.residualSensitivity.scenarios[key].lifecycle
+      return field==='irr'?p.irr*100:p.hurdle_prices['0.07'].price
+    }))
+  }
+  const quarters=mapped.reit.periods.slice(-4)
+  assert.deepEqual(values('quarters'),quarters.map(p=>Number(p.available)/Number(p.shares)))
+  for (const p of quarters) for (const date of [p.start,p.end,p.disclosed]) assert.ok(text(chart('quarters')).includes(date))
+  for (const key of ['lifecycle','fiveYear']) assert.deepEqual(values('annual-'+key),mapped.reit.annualCash[key].flatMap(p=>[p.distributions_per_unit,p.exit_per_unit]))
+  for (const figure of nodes(tree).filter(n=>n.type==='figure')) {
+    assert.ok(find(figure,n=>n.type==='figcaption')); assert.ok(find(figure,n=>n.type==='svg'&&n.props.role==='img'))
+    for (const mark of nodes(figure).filter(n=>Object.hasOwn(n.props,'data-value'))) assert.ok(find(mark,n=>n.type==='title'))
+  }
+  assert.equal(JSON.stringify(mapped),before)
+  assert.ok(tree.children[0].props.className.includes('xb-reit-conclusion'))
+  assert.ok(text(tree.children[0]).includes('reitNotMeets'))
+})
+
+test('REIT empty charts, unavailable evidence and numeric tables remain readable', () => {
+  const view=harness(), mapped=host.summarize(structuredClone(reitUnavailable))
+  mapped.reit.residualSensitivity={}; mapped.reit.annualCash={}; mapped.reit.periods=[]
+  const tree=view.render('ReitPanel',{summary:mapped,t:k=>k})
+  const charts=nodes(tree).filter(n=>n.type==='figure')
+  assert.equal(charts.length,6)
+  for (const chart of charts) { assert.equal(find(chart,n=>n.type==='svg'),undefined); assert.ok(text(chart).includes('reitNoData')) }
+  assert.ok(text(tree.children[0]).includes(mapped.reit.refusal)); assert.ok(text(tree.children[1]).includes('reitObtained'))
+  assert.ok(!nodes(tree).filter(n=>n.type?.name==='Metric').some(n=>n.props.value==='—'))
+  const wrappers=nodes(tree).filter(n=>n.props.className?.includes('xb-reit-table-scroll'))
+  assert.ok(wrappers.length>=6); assert.ok(wrappers.every(n=>n.props.tabIndex===0&&n.props.role==='region'))
+  assert.match(view.client.__test.CSS, /@media \(max-width: 699px\)/)
+  assert.match(view.client.__test.CSS, /th:first-child \{ white-space: nowrap/)
+  mapped.currentPrice=12345.6
+  assert.ok(text(view.render('ReitPanel',{summary:mapped,t:k=>k})).includes('12,345.6000'))
+})
+
+test('REIT chart missing values are not zeros and custom hurdle labels follow the result', () => {
+  const view=harness(), base={id:'edge',title:'Edge',unit:'%',series:['IRR'],t:k=>k,line:true}
+  const tree=view.render('ReitPlot',{...base,groups:[{label:'0%',values:[0]},{label:'50%',values:[null]},{label:'100%',values:[-5]}]})
+  const marks=nodes(tree).filter(n=>Object.hasOwn(n.props,'data-value'))
+  assert.deepEqual(marks.map(n=>n.props['data-value']),[0,-5])
+  assert.equal(nodes(tree).filter(n=>n.type==='line'&&n.props.strokeWidth===2).length,0)
+  assert.ok(text(tree).includes('0.00%')); assert.ok(text(tree).includes('-5.00%'))
+  assert.ok(!text(tree).includes('NaN'))
+  const mapped=host.summarize(structuredClone(reitPayload))
+  mapped.hurdles={sell:.06,buy:.08,sensitivity:.10}; mapped.buyPrice=3
+  const walk=v=>{ if(!v||typeof v!=='object') return
+    if(v.hurdle_prices) v.hurdle_prices={'0.06':{price:4},'0.08':{price:3},'0.1':{price:2}}
+    Object.values(v).forEach(walk)
+  }; walk(mapped.reit)
+  const panel=view.render('ReitPanel',{summary:mapped,t:k=>view.client.__test.translate('en',k)})
+  const terms=find(panel,n=>n.props['data-reit-chart']==='terms')
+  for (const label of ['6.00%','8.00%','10.00%']) assert.ok(text(terms).includes(label))
+  assert.ok(text(find(panel,n=>n.props['data-reit-chart']==='residual-price')).includes('8.00%'))
+})
+
+// Serialize the same test DOM, including function components, without a browser or React dependency.
+function staticHtml(node) {
+  const escape=value=>String(value).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
+  if(node==null||typeof node==='boolean') return ''
+  if(Array.isArray(node)) return node.map(staticHtml).join('')
+  if(typeof node!=='object') return escape(node)
+  if(typeof node.type==='function') return staticHtml(node.type({...node.props,children:node.children}))
+  const svgAttributes={textAnchor:'text-anchor',fontSize:'font-size',strokeWidth:'stroke-width',strokeDasharray:'stroke-dasharray'}
+  const props={...node.props}
+  if(['button','input','select'].includes(node.type)) props.disabled=true
+  const attrs=Object.entries(props).filter(([k,v])=>!['key','ref','children'].includes(k)&&!k.startsWith('on')&&v!=null&&v!==false)
+    .map(([k,v])=>{
+      if(k==='style') v=Object.entries(v).map(([s,val])=>`${s.replace(/[A-Z]/g,c=>'-'+c.toLowerCase())}:${val}`).join(';')
+      return ` ${k==='className'?'class':k==='tabIndex'?'tabindex':svgAttributes[k]||k}="${escape(v)}"`
+    }).join('')
+  return `<${node.type}${attrs}>`+(['input','br','hr','img','meta','link'].includes(node.type)?'':staticHtml(node.children)+`</${node.type}>`)
+}
+
+test('REIT static DOM snapshot contains charts, values and readable evidence without scripts', () => {
+  const view=harness(), file=process.env.XBORDER_REIT_PREVIEW_BUNDLE
+  const bundle=file?JSON.parse(fs.readFileSync(file,'utf8').replace(/^\uFEFF/,'')):reitPayload
+  if(file) assert.equal(bundle.code,'508091')
+  const reportFile=process.env.XBORDER_REIT_PREVIEW_REPORT
+  const report=reportFile?fs.readFileSync(reportFile,'utf8'):''
+  const mapped=host.summarize(bundle)
+  if(report) {
+    const row=report.split('\n').find(line=>line.startsWith('| 基准生命周期 |'))
+    const cells=row.split('|').map(c=>c.trim())
+    assert.equal(cells[4+bundle.hurdles.grid.indexOf(bundle.hurdles.buy)],mapped.buyPrice.toFixed(4))
+  }
+  const tree=view.render('ReitPanel',{summary:mapped,result:{workbench:bundle.workbench,report},t:k=>view.client.__test.translate('zh',k)})
+  const body=staticHtml(tree), css=view.client.__test.CSS
+  assert.equal((body.match(/<svg /g)||[]).length,6); assert.ok(!body.includes('<script'))
+  assert.ok(body.includes('patternUnits="userSpaceOnUse"')); assert.ok(body.includes('stroke-dasharray="7 4"'))
+  fs.mkdirSync('.tmp',{recursive:true})
+  const name=file?'508091':'fixture'
+  fs.writeFileSync(`.tmp/reit-panel-${name}.html`,`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>REIT ${name} 静态验收快照</title><style>${css}
+body{margin:20px auto;padding:0 16px;max-width:1100px;font:14px system-ui,sans-serif;color:#1f2329;background:#fff}
+@media(prefers-color-scheme:dark){body{background:#161b22;color:#e3e8ef;--dsw-alias-label-primary:#e3e8ef;--dsw-alias-label-secondary:#aab6c5;--dsw-alias-border-l1:#48505c}}
+@media print{body{margin:0;color:#111;background:white}}</style><body><p>${file?'已保存的真实数据，数据时点 '+bundle.as_of+'；非本轮联网取数。':'合成测试数据；不代表 508091 的真实估值。'} 静态只读快照，编辑与重算已禁用。</p>${body}</body></html>`,'utf8')
+})
+
+test('REIT overview keeps only structured projects and dates with complete source text collapsed', () => {
+  for(const language of ['zh','en']) {
+    const view=harness(), mapped=host.summarize(structuredClone(reitPayload)), t=k=>view.client.__test.translate(language,k)
+    const raw='Contract source text: '.repeat(60)
+    mapped.reit.rights.projects=['Project A','Project B']; mapped.reit.rights.terms=[raw]
+    mapped.reit.assumptions._disclosure.term_rule={asset_dates:['2044-03-03','not a date'],known_rights:[{rights_end:'2051-03-30'},{rights_end:'2061-03-30'}]}
+    const tree=view.render('ReitPanel',{summary:mapped,t})
+    const overview=find(tree,n=>n.props['aria-label']===t('reitOverview'))
+    const facts=find(overview,n=>n.type==='dl'), detail=find(overview,n=>n.props['data-reit-contract-text'])
+    assert.ok(!text(facts).includes(raw)); assert.ok(text(facts).includes('Project A / Project B'))
+    for(const date of ['2044-03-03','2051-03-30','2061-03-30']) assert.ok(text(facts).includes(date))
+    assert.ok(!text(facts).includes('not a date')); assert.equal(detail.props.open,undefined)
+    assert.ok(text(detail).includes(raw)); assert.ok(text(detail).includes(t('reitVendorText')))
+    assert.equal(text(find(detail,n=>n.type==='summary')),t('reitContractText'))
+  }
+})
+
+test('REIT KPI hints are concise while full explanations remain accessible and unchanged', () => {
+  const view=harness(), mapped=host.summarize(structuredClone(reitPayload)), raw='Long explanatory detail. '.repeat(40)
+  mapped.hurdleNote=raw
+  for(const key of ['historical_paid','annual_available','forward_12m']) {
+    mapped.reit.income[key].basis=raw; mapped.reit.income[key].reason=raw
+  }
+  mapped.reit.lifecycle.basis=raw; mapped.reit.fiveYear.reason=raw
+  const before=JSON.stringify(mapped)
+  for(const language of ['zh','en']) {
+    const tree=view.render('ReitPanel',{summary:mapped,t:k=>view.client.__test.translate(language,k)})
+    const metrics=nodes(tree).filter(n=>n.type?.name==='Metric')
+    for(const metric of metrics) {assert.ok(!metric.props.hint.includes(raw)); assert.ok(metric.props.hint.length<105)}
+    const details=find(tree,n=>n.props['data-reit-metric-notes'])
+    assert.equal(details.props.open,undefined); assert.ok(text(details).includes(raw))
+    assert.equal(nodes(find(details,n=>n.type==='tbody')).filter(n=>n.type==='tr').length,6)
+    assert.ok(metrics.find(n=>n.props.key==='reitPaid').props.hint.includes(mapped.reit.income.historical_paid.period_start))
+  }
+  assert.equal(JSON.stringify(mapped),before)
 })
 
 test('US and SG market controls preserve Host markets and filter peer tables and plots', async () => {
@@ -578,6 +827,18 @@ test('Host -> Python -> report/summary replay uses the same fixed snapshot', asy
     assert.equal(reitResult.summary.buyPrice, reitPayload.lifecycle.hurdle_prices['0.07'].price)
     assert.equal(reitResult.workbench.recipe.snapshot.id, reitPayload.workbench.recipe.snapshot.id)
     assert.ok(reitResult.report.includes('residual_sensitivity'))
+    const recalculated = []
+    const editor = harness((url, options) => fetch(`http://127.0.0.1:${server.address().port}${url}`, options))
+    const editorProps = {summary:reitResult.summary,result:reitResult,t:k=>k,onResult:body=>recalculated.push(body)}
+    const editTree = () => editor.render('ReitPanel',editorProps)
+    find(editTree(),n=>n.type==='input'&&n.props.name==='growth').props.onChange({target:{value:'2'}})
+    await find(editTree(),n=>n.type==='button'&&text(n)==='reitRecalculate').props.onClick()
+    assert.equal(recalculated.length,1)
+    assert.equal(recalculated[0].workbench.recipe.assumptions.growth,.02)
+    assert.deepEqual(recalculated[0].workbench.recipe.snapshot,reitResult.workbench.recipe.snapshot)
+    assert.ok(recalculated[0].summary.buyPrice > reitResult.summary.buyPrice)
+    assert.equal(recalculated[0].summary.reit.assumptions._disclosure.growth.origin,'user_override')
+    assert.equal(recalculated[0].summary.reit.assumptions._disclosure.payout.origin,'default')
     const customRecipe = structuredClone(reitPayload.workbench.recipe)
     Object.assign(customRecipe.assumptions, {buy_hurdle: .08, sell_hurdle: .06, sensitivity_hurdle: .1})
     const customResponse = await fetch(`http://127.0.0.1:${server.address().port}/xborder/recalculate`, {

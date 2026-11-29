@@ -25,13 +25,42 @@ window.__ModuleLoader__.load({
 
     const DICT = {
       zh: {
+        reitOverview: '基金概览', reitMetrics: '核心指标', reitTermTable: '期限三档',
+        reitResidualTable: '残值敏感性', reitHurdleTable: 'Hurdle 价格', reitCash: '分派与现金流',
+        reitEditor: '假设编辑器', reitEvidence: '缺口与来源', reitAdvanced: '高级：快照',
+        reitContract: '合同期参照', reitBaseline: '基准期限', reitWeighted: '项目加权', reitStress: '最早到期压力',
+        reitHorizon: '终点', reitPath: '口径 / 情景', reitPayments: '笔数', reitDistributionTotal: '期间分派（元/份）',
+        reitExitTotal: '退出回款（元/份）', reitPeriod: '期间', reitBasis: '口径与说明',
+        reitNoData: '资料缺失或不足，未计算；参见原因与缺口。', reitNoGaps: '未列出额外缺口。',
+        reitTermChart: '期限 × 门槛对应价', reitResidualChart: '残值敏感性', reitIrrChart: '生命周期 IRR',
+        reitUnit: '元/份（CNY）', reitDisclosed: '披露', reitMeets: '当前满足价格门槛（仍受证据条件约束）',
+        reitNotMeets: '当前不满足价格门槛', reitNoValuation: '不可估值', reitObtained: '已取得资料',
+        reitPeriodCount: '财务期间', reitDistributionCount: '分派记录', reitSourceCount: '来源链接',
+        reitContractText: '基金合同条款（原文）', reitTermDates: '已披露期限', reitMetricNotes: '指标口径与完整说明',
+        reitVendorText: '以下为来源收录文本；不代表原始合同已核实。', reitPaidBasis: '按披露实派，不倍乘',
+        reitAvailableBasis: '可供分配金额口径', reitForwardBasis: '未来现金流预测', reitDcfBasis: '现金流折现',
+        reitExchange: '交易所', reitFounded: '成立日', reitContractTerm: '存续期', reitShares: '份额 / 时点',
+        reitLatest: '最近一次公告分派', reitAnnounced: '公告日', reitRecord: '登记日', reitExDate: '场内除息日',
+        reitPaidDate: '场内发放日', reitStatus: '状态', reitPerUnit: '每份金额（元）',
+        reitQuarters: '最近四个已披露完整季度', reitDpu: '每份可供分配（元）', reitAnnualCash: '年度现金流摘要（元/份）',
+        reitPayout: '支付比例（%）', reitGrowth: '现金增长率（%）', reitExitRate: '退出折现率（%）',
+        reitResidualInput: '残值敏感性基数（元/份）', reitBuyFee: '买入费率（%）', reitSellFee: '卖出费率（%）',
+        reitBuyFixed: '固定买入费（元/份）', reitSellFixed: '固定卖出费（元/份）',
+        reitResidualHelp: '残值基数仅改变敏感性三档，不改变基准估值；留空使用官方评估值（若有）。',
+        reitPending: '假设已修改或快照已导入；展示仍为上次计算结果。', reitInvalid: '请输入有效数字并检查取值范围。',
+        reitImportInvalid: '不是有效的 REIT 计算快照。', reitReset: '恢复本次计算假设', reitSource: '来源',
+        reitAppraisal: '官方评估值', reitObservedDate: '评估时点', reitAssetValue: '资产评估总额（元）',
+        reitReference: '敏感性基数（元/份）', reitCashBasis: '经常性现金口径', reitUnadjusted: '调整前年化（元/份）',
+        reitAdjusted: '调整后年化（元/份）', reitDifference: '调整差额（元/份）', reitGrowthEvidence: '增长估计',
+        reitSample: '有效样本数', reitConfidence: '置信度', reitDisclosure: '假设口径', reitProjects: '项目 / 权利摘要',
+        reitOtherSensitivity: '其他敏感性', reitYear: '年份', reitWorking: '重算中…', reitImported: '已载入快照',
         reit: 'REIT', reitConditional: 'conditional · 条件估算', reitUnavailable: '拒绝估值',
         reitPaid: '历史实派率', reitAvailable: '年化可供分配率', reitForward: '未来12个月预测分派率',
         reitLife: '生命周期 IRR', reitFive: '五年出售份额 IRR', reitHurdle: '{rate}% 对应价（元/份）',
         reitCurrent: '现价（元/份）', reitEstimated: '估计', reitObserved: '观察值',
         reitVersionMismatch: 'REIT 数据版本不匹配或字段缺失，请重启 DSH 后重新研究。',
         reitShort: '不足12个月，观察区间实派', reitSnapshot: 'REIT 快照 JSON',
-        reitRecalculate: '从快照重算', reitExport: '导出快照', reitImport: '导入快照',
+        reitRecalculate: '重算', reitExport: '导出快照', reitImport: '导入快照',
         reitFailed: 'REIT 重算失败', reitTerms: '成立日 / 存续期 / 份额',
         navLabel: '跨市场投研',
         title: '跨市场投研',
@@ -276,13 +305,42 @@ window.__ModuleLoader__.load({
         peerTableTsr: 'TSR',
       },
       en: {
+        reitOverview: 'Fund overview', reitMetrics: 'Key metrics', reitTermTable: 'Three term scenarios',
+        reitResidualTable: 'Residual sensitivity', reitHurdleTable: 'Hurdle prices', reitCash: 'Distributions and cash flows',
+        reitEditor: 'Assumptions', reitEvidence: 'Gaps and sources', reitAdvanced: 'Advanced: snapshot',
+        reitContract: 'Contract reference', reitBaseline: 'Baseline term', reitWeighted: 'Project weighted', reitStress: 'Earliest expiry stress',
+        reitHorizon: 'Horizon', reitPath: 'Basis / Scenario', reitPayments: 'Payments', reitDistributionTotal: 'Distributions (CNY/unit)',
+        reitExitTotal: 'Exit proceeds (CNY/unit)', reitPeriod: 'Period', reitBasis: 'Basis and notes',
+        reitNoData: 'Missing or insufficient evidence; not calculated. See reasons and gaps.', reitNoGaps: 'No additional gaps listed.',
+        reitTermChart: 'Term × hurdle prices', reitResidualChart: 'Residual sensitivity', reitIrrChart: 'Lifecycle IRR',
+        reitUnit: 'CNY/unit', reitDisclosed: 'Disclosed', reitMeets: 'Meets price hurdle (subject to evidence conditions)',
+        reitNotMeets: 'Does not meet price hurdle', reitNoValuation: 'Valuation unavailable', reitObtained: 'Evidence obtained',
+        reitPeriodCount: 'Financial periods', reitDistributionCount: 'Distribution records', reitSourceCount: 'Source links',
+        reitContractText: 'Fund contract clauses (source text)', reitTermDates: 'Disclosed expiry dates', reitMetricNotes: 'Metric basis and full notes',
+        reitVendorText: 'Text as collected by the source; original contract verification is not implied.', reitPaidBasis: 'Reported payments, no annualization',
+        reitAvailableBasis: 'Distributable amount basis', reitForwardBasis: 'Forecast cash distributions', reitDcfBasis: 'Discounted cash flows',
+        reitExchange: 'Exchange', reitFounded: 'Founded', reitContractTerm: 'Contract term', reitShares: 'Units / As of',
+        reitLatest: 'Latest announced distribution', reitAnnounced: 'Announced', reitRecord: 'Record date', reitExDate: 'Exchange ex-date',
+        reitPaidDate: 'Exchange payment date', reitStatus: 'Status', reitPerUnit: 'Amount (CNY/unit)',
+        reitQuarters: 'Latest four disclosed complete quarters', reitDpu: 'Distributable per unit (CNY)', reitAnnualCash: 'Annual cash summary (CNY/unit)',
+        reitPayout: 'Payout (%)', reitGrowth: 'Cash growth (%)', reitExitRate: 'Exit discount rate (%)',
+        reitResidualInput: 'Residual sensitivity base (CNY/unit)', reitBuyFee: 'Buy fee (%)', reitSellFee: 'Sell fee (%)',
+        reitBuyFixed: 'Fixed buy fee (CNY/unit)', reitSellFixed: 'Fixed sell fee (CNY/unit)',
+        reitResidualHelp: 'The residual base affects sensitivity only, not baseline valuation. Leave blank to use official appraisal, if available.',
+        reitPending: 'Assumptions changed or snapshot imported; displayed values still reflect the last calculation.', reitInvalid: 'Enter valid numbers within the permitted ranges.',
+        reitImportInvalid: 'Not a valid REIT calculation snapshot.', reitReset: 'Reset to calculated assumptions', reitSource: 'Source',
+        reitAppraisal: 'Official appraisal', reitObservedDate: 'Appraisal date', reitAssetValue: 'Appraised asset value (CNY)',
+        reitReference: 'Sensitivity base (CNY/unit)', reitCashBasis: 'Recurring cash basis', reitUnadjusted: 'Unadjusted annual (CNY/unit)',
+        reitAdjusted: 'Adjusted annual (CNY/unit)', reitDifference: 'Adjustment (CNY/unit)', reitGrowthEvidence: 'Growth estimate',
+        reitSample: 'Usable samples', reitConfidence: 'Confidence', reitDisclosure: 'Assumption basis', reitProjects: 'Projects / Rights summary',
+        reitOtherSensitivity: 'Other sensitivities', reitYear: 'Year', reitWorking: 'Recalculating…', reitImported: 'Snapshot loaded',
         reit: 'REIT', reitConditional: 'conditional · Research assumptions', reitUnavailable: 'Valuation unavailable',
         reitPaid: 'Historical paid yield', reitAvailable: 'Annual distributable yield', reitForward: 'Forward 12-month distribution yield',
         reitLife: 'Lifecycle IRR', reitFive: 'Five-year unit-sale IRR', reitHurdle: 'Price at {rate}% (CNY/unit)',
         reitCurrent: 'Current price (CNY/unit)', reitEstimated: 'Estimated', reitObserved: 'Observed',
         reitVersionMismatch: 'REIT data version mismatch or missing fields. Restart DSH and research again.',
         reitShort: 'Observed interval, less than 12 months', reitSnapshot: 'REIT snapshot JSON',
-        reitRecalculate: 'Recalculate snapshot', reitExport: 'Export snapshot', reitImport: 'Import snapshot',
+        reitRecalculate: 'Recalculate', reitExport: 'Export snapshot', reitImport: 'Import snapshot',
         reitFailed: 'REIT recalculation failed', reitTerms: 'Founded / Contract term / Units',
         navLabel: 'Cross-market research',
         title: 'Cross-market research',
@@ -4267,34 +4325,137 @@ window.__ModuleLoader__.load({
       )
     }
 
+    // Display-only geometry: missing observations stay missing, including gaps in lines.
+    function ReitPlot({ id, title, unit, groups, series, t, line = false, stacked = false, current = null }) {
+      const format = value => finite(value) === null ? '—' : Number(value).toLocaleString('en-US',
+        {minimumFractionDigits: unit === '%' ? 2 : 4, maximumFractionDigits: unit === '%' ? 2 : 4}) + (unit === '%' ? '%' : '')
+      const values = groups.flatMap(row => row.values.map(finite)).filter(value => value !== null)
+      const colors = [SCENARIO_COLORS.base, SCENARIO_COLORS.high, SCENARIO_COLORS.low]
+      const width = Math.max(680, groups.length * 54 + 90), height = 300
+      const left = 82, right = width - 20, top = 32, bottom = 220
+      const extrema = stacked ? groups.flatMap(row => [
+        row.values.map(finite).filter(v => v !== null && v > 0).reduce((a, b) => a + b, 0),
+        row.values.map(finite).filter(v => v !== null && v < 0).reduce((a, b) => a + b, 0)]) : values
+      const lo = Math.min(0, ...extrema, finite(current) ?? 0)
+      const hi = Math.max(0, ...extrema, finite(current) ?? 0)
+      const span = hi - lo || 1, y = value => bottom - (value - lo) / span * (bottom - top)
+      const band = (right - left) / Math.max(1, groups.length), x = i => left + band * (i + .5)
+      const pattern = j => `xb-reit-${id}-${j}`
+      const fill = j => `url(#${pattern(j)})`
+      const pointTitle = (row, j, value) => `${row.label} · ${series[j]}: ${format(value)} ${unit === '%' ? '' : unit}${row.note ? ' · ' + row.note : ''}`
+      return h('figure', {className: 'xb-chart xb-reit-plot', 'data-reit-chart': id},
+        h('figcaption', {className: 'xb-chart-head'}, h('h4', {className: 'xb-chart-title'}, title),
+          h('p', {className: 'xb-chart-note'}, unit)),
+        values.length ? h('div', {className: 'xb-reit-chart-scroll'}, h('svg', {
+          className: 'xb-svg', viewBox: `0 0 ${width} ${height}`, style: {minWidth: `${width}px`}, role: 'img', 'aria-label': `${title} · ${unit}`,
+        }, h('title', null, `${title} · ${unit}`),
+          h('defs', null, ...series.map((_, j) => h('pattern', {key: j, id: pattern(j), width: 8, height: 8, patternUnits: 'userSpaceOnUse'},
+            h('rect', {width: 8, height: 8, fill: colors[j % 3], opacity: .18}),
+            j % 3 === 0 ? h('path', {d: 'M-2 2L2 -2M0 8L8 0M6 10L10 6', stroke: 'currentColor', opacity: .55})
+              : j % 3 === 1 ? h('circle', {cx: 4, cy: 4, r: 1.4, fill: 'currentColor', opacity: .6})
+                : h('path', {d: 'M0 4H8M4 0V8', stroke: 'currentColor', opacity: .45})))),
+          ...[0, 1, 2, 3, 4].map(i => {
+            const value = lo + span * i / 4
+            return h('g', {key: `tick-${i}`},
+              h('line', {x1: left, x2: right, y1: y(value), y2: y(value), stroke: 'currentColor', opacity: .15}),
+              h('text', {x: left - 8, y: y(value) + 4, textAnchor: 'end', fontSize: 11, fill: 'currentColor'}, format(value)))
+          }),
+          ...groups.map((row, i) => {
+            let positive = 0, negative = 0
+            return h('g', {key: row.label}, ...row.values.map((raw, j) => {
+              const value = finite(raw), center = x(i)
+              if (value === null) return h('text', {key: j, x: center + (j - (series.length - 1) / 2) * 16, y: bottom - 5,
+                fill: 'currentColor', textAnchor: 'middle', fontSize: 12}, h('title', null, pointTitle(row, j, null)), '—')
+              if (line) return h('g', {key: j},
+                i > 0 && finite(groups[i - 1].values[j]) !== null ? h('line', {x1: x(i - 1), y1: y(Number(groups[i - 1].values[j])),
+                  x2: center, y2: y(value), stroke: colors[j % 3], strokeWidth: 2}) : null,
+                h('circle', {cx: center, cy: y(value), r: 4, fill: 'currentColor', 'data-value': value}, h('title', null, pointTitle(row, j, value))),
+                h('text', {x: center, y: y(value) - 9, textAnchor: 'middle', fill: 'currentColor', fontSize: 11}, format(value)))
+              const start = stacked ? value < 0 ? negative : positive : 0
+              if (stacked) { if (value < 0) negative += value; else positive += value }
+              const w = Math.min(40, band * .7 / (stacked ? 1 : series.length))
+              const bx = center - (stacked ? w / 2 : w * series.length / 2 - j * w)
+              return h('rect', {key: j, x: bx, y: Math.min(y(start), y(start + value)), width: w - 2,
+                height: Math.max(.8, Math.abs(y(start + value) - y(start))), fill: fill(j), stroke: 'currentColor', strokeWidth: .7,
+                'data-value': value}, h('title', null, pointTitle(row, j, value)))
+            }), h('text', {x: x(i), y: bottom + 22, textAnchor: 'middle', fontSize: 12, fill: 'currentColor'}, row.label),
+              row.note ? h('text', {x: x(i), y: bottom + 40, textAnchor: 'middle', fontSize: 10, fill: 'currentColor'}, row.note) : null)
+          }),
+          finite(current) !== null ? h('g', {'data-current-price': current},
+            h('line', {x1: left, x2: right, y1: y(current), y2: y(current), stroke: 'currentColor', strokeWidth: 2, strokeDasharray: '7 4'}),
+            h('text', {x: right, y: y(current) - 7, textAnchor: 'end', fontSize: 12, fill: 'currentColor'}, `${t('reitCurrent')} ${format(current)}`)) : null,
+          ...series.map((name, j) => h('g', {key: name, transform: `translate(${left + j * (right - left) / series.length},280)`},
+            h('rect', {width: 13, height: 10, fill: fill(j), stroke: 'currentColor'}),
+            h('text', {x: 19, y: 9, fontSize: 11, fill: 'currentColor'}, name))),
+        )) : h('p', {className: 'xb-chart-note', role: 'status'}, t('reitNoData')))
+    }
+
     function ReitPanel({ summary, result = {}, t, onResult }) {
       result = result || {}
-      const [draft, setDraft] = useState(() => JSON.stringify(result.workbench?.recipe || {}, null, 2))
+      const [recipe, setRecipe] = useState(() => result.workbench?.recipe)
+      const [edits, setEdits] = useState({})
       const [working, setWorking] = useState(false)
       const [error, setError] = useState('')
       const controller = useRef(null)
+      const fileInput = useRef(null)
       useEffect(() => () => controller.current?.abort(), [])
-      useEffect(() => { setDraft(JSON.stringify(result.workbench?.recipe || {}, null, 2)) }, [result.workbench])
+      useEffect(() => {
+        controller.current?.abort(); setWorking(false); setError('')
+        setRecipe(result.workbench?.recipe); setEdits({})
+      }, [result.workbench])
       const reit = summary?.reit
       if (!reit || !reit.fund || !reit.income || !reit.lifecycle || !reit.fiveYear ||
           typeof reit.status !== 'string' || !Number.isFinite(summary?.hurdles?.buy)) {
         return h('section', {className: 'xb-result', role: 'alert'}, t('reitVersionMismatch'))
       }
-      const fmt = (v, percent = false) => v == null ? '—' : percent ? `${(v * 100).toFixed(2)}%` : Number(v).toFixed(4)
+      const fmt = (v, percent = false) => v == null || v === '' || !Number.isFinite(Number(v)) ? '—'
+        : percent ? `${(v * 100).toFixed(2)}%` : Number(v).toLocaleString('en-US', {minimumFractionDigits: 4, maximumFractionDigits: 4})
+      const period = row => `${row?.period_start || row?.first_date || '—'} → ${row?.period_end || row?.last_date || '—'}`
+      const note = (...items) => items.filter(Boolean).join(' · ')
+      const section = (key, ...children) => h('section', {className: 'xb-reit-section', 'aria-label': t(key)}, h('h3', null, t(key)), ...children)
+      const table = (key, headers, rows) => h('div', {className: 'xb-table-wrap xb-reit-table-scroll', tabIndex: 0, role: 'region', 'aria-label': t(key)},
+        h('table', {className: 'xb-table xb-table-compact', 'aria-label': t(key)},
+          h('thead', null, h('tr', null, ...headers.map((title, i) => h('th', {key: i, scope: 'col'}, title)))),
+          h('tbody', null, ...(rows.length ? rows.map((cells, i) => h('tr', {key: i}, ...cells.map((value, j) =>
+            h(j === 0 ? 'th' : 'td', {key: j, scope: j === 0 ? 'row' : undefined,
+              className: /^[−-]?[\d,]+(?:\.\d+)?%?$/.test(String(value)) ? 'xb-reit-number' : undefined}, value ?? '—'))))
+            : [h('tr', {key: 'empty'}, h('td', {colSpan: headers.length}, t('reitNoData')))]))))
+      const facts = rows => h('dl', {className: 'xb-reit-facts'}, ...rows.map(([label, value]) =>
+        h('div', {key: label}, h('dt', null, t(label)), h('dd', null, value ?? '—'))))
       const save = (content, extension) => {
-        const url = URL.createObjectURL(new Blob([content], { type: 'text/plain;charset=utf-8' }))
+        const url = URL.createObjectURL(new Blob([content], {type: 'text/plain;charset=utf-8'}))
         const a = document.createElement('a'); a.href = url; a.download = `${summary.symbol}-reit.${extension}`
         a.click(); URL.revokeObjectURL(url)
+      }
+      const controls = [
+        ['payout', 'reitPayout', true, 0, 100], ['growth', 'reitGrowth', true, -100],
+        ['exit_discount_rate', 'reitExitRate', true, -100], ['residual_per_unit', 'reitResidualInput', false, 0],
+        ['buy_fee', 'reitBuyFee', true, 0], ['sell_fee', 'reitSellFee', true, 0, 100],
+        ['buy_fixed_fee', 'reitBuyFixed', false, 0], ['sell_fixed_fee', 'reitSellFixed', false, 0],
+      ]
+      const preparedRecipe = () => {
+        if (recipe?.model_id !== 'reit') throw Error(t('reitImportInvalid'))
+        const assumptions = {...recipe.assumptions}
+        for (const [key, label, percent, min, max] of controls) {
+          if (!Object.hasOwn(edits, key)) continue
+          if (key === 'residual_per_unit' && edits[key] === '') { delete assumptions[key]; continue }
+          const value = Number(edits[key])
+          if (edits[key].trim() === '' || !Number.isFinite(value) || value < min || (max != null && value > max) ||
+              (['growth', 'exit_discount_rate'].includes(key) && value <= -100) || (key === 'sell_fee' && value >= 100)) {
+            throw Error(`${t(label)}: ${t('reitInvalid')}`)
+          }
+          assumptions[key] = percent ? value / 100 : value
+          if (key === 'growth') delete assumptions.growth_from_quarters
+        }
+        return {...recipe, assumptions}
       }
       const recalculate = async () => {
         setError(''); setWorking(true)
         controller.current?.abort(); const active = new AbortController(); controller.current = active
         try {
-          const recipe = JSON.parse(draft)
-          if (recipe.model_id !== 'reit') throw Error(t('reitFailed'))
           const response = await fetch('/xborder/recalculate', {
             method: 'POST', credentials: 'same-origin', cache: 'no-store', signal: active.signal,
-            headers: { 'content-type': 'application/json', 'x-xborder-client': 'web' }, body: JSON.stringify(recipe),
+            headers: {'content-type': 'application/json', 'x-xborder-client': 'web'}, body: JSON.stringify(preparedRecipe()),
           })
           const body = await response.json()
           if (!response.ok || !body.ok) throw Error(body.message || body.error || t('reitFailed'))
@@ -4302,32 +4463,170 @@ window.__ModuleLoader__.load({
         } catch (e) { if (!active.signal.aborted) setError(e.message) }
         finally { if (!active.signal.aborted) setWorking(false) }
       }
-      const metrics = reit.status === 'unavailable' ? [] : [
-        ['reitCurrent', summary.currentPrice, false], ['reitHurdle', summary.buyPrice, false],
-        ...[['historical_paid', 'reitPaid'], ['annual_available', 'reitAvailable'], ['forward_12m', 'reitForward']].map(([key, label]) => {
+      const imported = recipe !== result.workbench?.recipe
+      const pending = imported || Object.keys(edits).length > 0
+      const rules = reit.assumptions?._disclosure || {}
+      const residual = reit.residualSensitivity || {}, appraisal = residual.official_appraisal || {}
+      const rates = [...new Set(['buy', 'sell', 'sensitivity'].map(role => summary.hurdles[role]))].sort((a, b) => a - b)
+      const priceHeaders = rates.map(rate => t('reitHurdle').replace('{rate}', String(Number((rate * 100).toFixed(8)))))
+      const pathHeaders = [t('reitPath'), t('reitHorizon'), 'IRR', ...priceHeaders, t('reitDistributionTotal'), t('reitExitTotal'), t('reitBasis')]
+      const pathRow = (label, path, reason) => [label, path?.horizon, fmt(path?.irr, true),
+        ...rates.map(rate => fmt(path?.hurdle_prices?.[String(rate)]?.price)),
+        fmt(path?.cash_summary?.distributions_per_unit), fmt(path?.cash_summary?.exit_per_unit),
+        note(reason, path?.reason, path?.basis, path?.solver_status, path?.status) || t('reitNoData')]
+      const paths = [[t('reitLife'), reit.lifecycle], [t('reitFive'), reit.fiveYear]]
+      const incomeLabels = [['historical_paid', 'reitPaid', 'reitPaidBasis'], ['annual_available', 'reitAvailable', 'reitAvailableBasis'], ['forward_12m', 'reitForward', 'reitForwardBasis']]
+      const metrics = [
+        ['reitCurrent', summary.currentPrice, false, note(reit.fund.quote?.timestamp || summary.asOf, t('reitObserved'))],
+        ['reitHurdle', summary.buyPrice, false, note(summary.asOf, t('reitEstimated'), t('reitDcfBasis'))],
+        ...incomeLabels.map(([key, label, basis]) => {
           const row = reit.income[key] || {}
-          return [label, row.rate, true, `${row.period_start || '—'} → ${row.period_end || '—'} · ${t(row.estimated ? 'reitEstimated' : 'reitObserved')} · ${row.status === 'observed_interval_not_ttm' ? t('reitShort') : row.status}`]
-        }), ['reitLife', reit.lifecycle.irr, true], ['reitFive', reit.fiveYear.irr, true],
+          return [label, row.rate, true, note(period(row), t(row.estimated ? 'reitEstimated' : 'reitObserved'),
+            t(row.status === 'observed_interval_not_ttm' ? 'reitShort' : basis))]
+        }), ...paths.map(([label, path], i) => [i ? 'reitFive' : 'reitLife', path.irr, true,
+          note(`${summary.asOf} → ${path.horizon || '—'}`, t('reitEstimated'), t('reitDcfBasis'))]),
       ]
-      return h('section', { className: 'xb-result xb-print-area', 'data-instrument-type': 'reit' },
-        h('div', { className: 'xb-company' }, h('h2', null, `${t('reit')} · ${summary.name} (${summary.symbol})`)),
-        h('p', null, t(reit.status === 'conditional' ? 'reitConditional' : 'reitUnavailable'), ` · ${summary.asOf}`),
-        h('p', null, `${t('reitTerms')}: ${reit.fund.founded} / ${reit.fund.contract_term} / ${reit.fund.shares}`),
-        reit.refusal ? h('p', { role: 'status' }, reit.refusal) : null,
-        h('div', { className: 'xb-metrics' }, ...metrics.map(([label, amount, percent, hint]) =>
-          h(Metric, { key: label, label: label === 'reitHurdle' ? t(label).replace('{rate}', String(Number((summary.hurdles.buy * 100).toFixed(8)))) : t(label), value: fmt(amount, percent), hint: label === 'reitHurdle' ? summary.hurdleNote : hint }))),
-        result.workbench ? h('details', { className: 'xb-research-details' },
-          h('summary', null, t('reitSnapshot')),
-          h('textarea', { 'aria-label': t('reitSnapshot'), value: draft, rows: 10, onChange: e => setDraft(e.target.value) }),
-          h('button', { type: 'button', disabled: working, onClick: recalculate }, t('reitRecalculate')),
-          h('button', { type: 'button', onClick: () => save(draft, 'json') }, t('reitExport')),
-          h('label', null, t('reitImport'), h('input', { type: 'file', accept: '.json', onChange: async e => {
-            try { const file = e.target.files?.[0]; if (file) setDraft(await file.text()) } catch (err) { setError(err.message) }
-          } })), error ? h('p', { role: 'alert' }, error) : null) : null,
-        h('details', { className: 'xb-report' }, h('summary', null, t('report')),
-          h(MarkdownReport, { markdown: result.report, t, onDownload: () => save(result.report, 'md') })),
+      // Only structured disclosed dates belong in the overview, never prose extraction.
+      const disclosedDates = [...new Set([...(rules.term_rule?.asset_dates || []),
+        ...(rules.term_rule?.known_rights || []).map(row => row.rights_end)])]
+        .filter(value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)).sort()
+      const latest = [...(reit.distributions || [])].filter(row => row.announced && row.announced <= summary.asOf)
+        .sort((a, b) => b.announced.localeCompare(a.announced))[0]
+      const quarters = [...(reit.periods || [])].filter(row => row.complete_quarter && row.basis === 'single_quarter' &&
+        row.end <= summary.asOf && row.disclosed && row.disclosed <= summary.asOf).sort((a, b) => b.end.localeCompare(a.end)).slice(0, 4).reverse()
+      const cash = reit.cashBasis || {}, growth = reit.growthEstimate || {}
+      const sources = new Map()
+      const collectSources = value => {
+        if (!value || typeof value !== 'object') return
+        const url = value.source_url || value.url
+        if (typeof url === 'string') sources.set(url, note(value.title || value.label, url, value.observed, value.disclosed, value.page))
+        Object.values(value).forEach(collectSources)
+      }
+      collectSources(reit)
+      const sourceLink = (url, label) => /^https?:\/\//i.test(url)
+        ? h('a', {href: url, target: '_blank', rel: 'noopener noreferrer'}, label) : label
+      const termPaths = [
+        [t('reitContract'), reit.termScenarios?.contract_reference?.lifecycle],
+        [t(rules.term_rule?.rule === 'project_weighted' ? 'reitWeighted' : 'reitBaseline'), reit.lifecycle],
+        [t('reitStress'), reit.termScenarios?.asset_expiry_stress?.lifecycle],
+      ]
+      const residualPaths = ['0', '50', '100'].map(key => [key + '%', residual.scenarios?.[key]?.lifecycle])
+      const quarterDpu = row => finite(row.available) !== null && finite(row.shares) > 0 ? Number(row.available) / Number(row.shares) : null
+      const plot = (id, title, groups, series, options = {}) => ReitPlot({id, title, groups, series, t, unit: t('reitUnit'), ...options})
+      const hurdleLabel = t('reitHurdle').replace('{rate}', (summary.hurdles.buy * 100).toFixed(2))
+      const canCompare = finite(summary.currentPrice) !== null && finite(summary.buyPrice) !== null && reit.status !== 'unavailable'
+      return h('section', {className: 'xb-result xb-print-area xb-reit', 'data-instrument-type': 'reit'},
+        h('p', {className: 'xb-reit-conclusion', role: 'status'},
+          `${t('reitCurrent')} ${fmt(summary.currentPrice)} · ${hurdleLabel} ${fmt(summary.buyPrice)} · `,
+          canCompare ? t(Number(summary.currentPrice) <= Number(summary.buyPrice) ? 'reitMeets' : 'reitNotMeets') : t('reitNoValuation'),
+          reit.status === 'unavailable' ? `：${note(reit.errorCode || reit.code, reit.refusal, reit.message) || t('reitNoData')}` : null),
+        reit.status === 'unavailable' ? h('div', {className: 'xb-reit-obtained'},
+          h('strong', null, t('reitObtained')), ` · ${summary.name} (${summary.symbol}) · `,
+          `${t('reitPeriodCount')}: ${reit.periods?.length || 0} · ${t('reitDistributionCount')}: ${reit.distributions?.length || 0} · ${t('reitSourceCount')}: ${sources.size}`) : null,
+        section('reitOverview', h('div', {className: 'xb-company'}, h('h2', null, `${t('reit')} · ${summary.name} (${summary.symbol})`)),
+          h('p', null, t(reit.status === 'conditional' ? 'reitConditional' : reit.status === 'unavailable' ? 'reitUnavailable' : 'reitStatus'),
+            ` · ${reit.status} · ${summary.asOf}`),
+          facts([['reitExchange', summary.market], ['reitFounded', reit.fund.founded], ['reitContractTerm', reit.fund.contract_term],
+            ['reitShares', `${finite(reit.fund.shares)?.toLocaleString('en-US') ?? '—'} / ${reit.fund.shares_as_of || '—'}`], ['reitCurrent', fmt(summary.currentPrice)],
+            ['reitProjects', (reit.rights?.projects || []).join(' / ') || '—'], ['reitTermDates', disclosedDates.join(' / ') || '—']]),
+          h('details', {className: 'xb-research-details', 'data-reit-contract-text': true}, h('summary', null, t('reitContractText')),
+            h('p', {className: 'xb-source'}, note(t('reitVendorText'), reit.rights?.source_kind)),
+            ...(reit.rights?.terms?.length ? reit.rights.terms.map((term, i) => h('p', {key: i}, term)) : [h('p', {key: 'empty'}, t('reitNoData'))])),
+          reit.refusal || reit.message ? h('p', {role: 'status'}, note(reit.errorCode || reit.code, reit.refusal, reit.message !== reit.refusal && reit.message)) : null),
+        section('reitMetrics', h('div', {className: 'xb-metrics'}, ...metrics.filter(([, amount]) => reit.status !== 'unavailable' || finite(amount) !== null).map(([label, amount, percent, hint]) =>
+          h(Metric, {key: label, label: label === 'reitHurdle' ? t(label).replace('{rate}', String(Number((summary.hurdles.buy * 100).toFixed(8)))) : t(label), value: fmt(amount, percent), hint}))),
+          h('details', {className: 'xb-research-details', 'data-reit-metric-notes': true}, h('summary', null, t('reitMetricNotes')),
+            table('reitMetricNotes', [t('reitPath'), t('reitPeriod'), t('reitBasis')], [
+              [hurdleLabel, summary.asOf, summary.hurdleNote],
+              ...incomeLabels.map(([key, label]) => { const row = reit.income[key] || {}
+                return [t(label), period(row), note(row.status, row.basis, row.reason || reit.refusal)] }),
+              ...paths.map(([label, path]) => [label, `${summary.asOf} → ${path.horizon || '—'}`, note(path.status, path.basis, path.reason || reit.refusal)]),
+            ]))),
+        section('reitTermTable', plot('terms', t('reitTermChart'), termPaths.map(([label, path]) =>
+          ({label, values: rates.map(rate => path?.hurdle_prices?.[String(rate)]?.price)})), rates.map(rate => (rate * 100).toFixed(2) + '%'), {current: summary.currentPrice}),
+          table('reitTermTable', pathHeaders, [
+          pathRow(t('reitContract'), reit.termScenarios?.contract_reference?.lifecycle, reit.termScenarios?.contract_reference?.reason),
+          pathRow(t(rules.term_rule?.rule === 'project_weighted' ? 'reitWeighted' : 'reitBaseline'), reit.lifecycle, note(rules.term_rule?.rule, rules.term_rule?.reason)),
+          pathRow(t('reitStress'), reit.termScenarios?.asset_expiry_stress?.lifecycle, reit.termScenarios?.asset_expiry_stress?.reason)])),
+        section('reitResidualTable', h('p', null, note(residual.note, residual.cost_warning)),
+          h('div', {'data-reit-chart-group': 'residual'},
+            plot('residual-irr', `${t('reitResidualChart')} · ${t('reitIrrChart')}`, residualPaths.map(([label, path]) =>
+              ({label, values: [finite(path?.irr) === null ? null : Number(path.irr) * 100]})), ['IRR'], {line: true, unit: '%'}),
+            plot('residual-price', `${t('reitResidualChart')} · ${hurdleLabel}`, residualPaths.map(([label, path]) =>
+              ({label, values: [path?.hurdle_prices?.[String(summary.hurdles.buy)]?.price]})), [hurdleLabel])),
+          facts([['reitReference', fmt(residual.reference_per_unit)], ['reitStatus', residual.origin],
+            ['reitAppraisal', fmt(appraisal.per_unit)], ['reitObservedDate', appraisal.observed], ['reitAssetValue', fmt(appraisal.asset_value)],
+            ['reitSource', appraisal.source_url ? sourceLink(appraisal.source_url, note(appraisal.source_url, appraisal.page)) : '—']]),
+          table('reitResidualTable', pathHeaders, ['100', '50', '0'].map(key => {
+            const row = residual.scenarios?.[key]
+            return pathRow(`${key}%`, row?.lifecycle, note(row?.reason, row?.five_year_note))
+          }))),
+        section('reitHurdleTable', h('p', null, summary.hurdleNote), table('reitHurdleTable', pathHeaders, paths.map(([label, path]) => pathRow(label, path)))),
+        section('reitCash', h('h4', null, t('reitLatest')),
+          table('reitLatest', ['reitAnnounced', 'reitRecord', 'reitExDate', 'reitPaidDate', 'reitPerUnit', 'reitStatus'].map(t), latest ? [[
+            latest.announced, latest.record_date, latest.ex_date_exchange, latest.paid_date_exchange, fmt(latest.per_unit), note(latest.status, latest.status_basis)]] : []),
+          plot('quarters', t('reitQuarters'), quarters.map(row => ({label: `${row.start} → ${row.end}`,
+            note: `${t('reitDisclosed')} ${row.disclosed}`, values: [quarterDpu(row)]})), [t('reitDpu')]),
+          h('h4', null, t('reitQuarters')), table('reitQuarters', ['reitPeriod', 'reitDpu', 'reitDisclosed', 'reitBasis'].map(t),
+            quarters.map(row => [`${row.start} → ${row.end}`, fmt(quarterDpu(row)), row.disclosed, note(row.derivation, row.asset_scope, ...(row.gaps || []))])),
+          h('div', {'data-reit-chart-group': 'annual'}, ...['lifecycle', 'fiveYear'].map((key, i) =>
+            plot(`annual-${key}`, `${t('reitAnnualCash')} · ${paths[i][0]}`, (reit.annualCash?.[key] || []).map(row =>
+              ({label: row.year, values: [row.distributions_per_unit, row.exit_per_unit]})), [t('reitDistributionTotal'), t('reitExitTotal')], {stacked: true}))),
+          table('reitCash', ['reitPath', 'reitPayments', 'reitPeriod', 'reitDistributionTotal', 'reitExitTotal'].map(t), paths.map(([label, path]) =>
+            [label, path.cash_summary?.payments, period(path.cash_summary), fmt(path.cash_summary?.distributions_per_unit), fmt(path.cash_summary?.exit_per_unit)])),
+          h('details', {className: 'xb-research-details'}, h('summary', null, t('reitAnnualCash')),
+            table('reitAnnualCash', ['reitPath', 'reitYear', 'reitDistributionTotal', 'reitExitTotal'].map(t),
+              ['lifecycle', 'fiveYear'].flatMap((key, i) => (reit.annualCash?.[key] || []).map(row =>
+                [paths[i][0], row.year, fmt(row.distributions_per_unit), fmt(row.exit_per_unit)])))),
+          h('h4', null, t('reitCashBasis')), facts([['reitPeriod', period(cash)], ['reitUnadjusted', fmt(cash.unadjusted_annual_per_unit)],
+            ['reitAdjusted', fmt(cash.adjusted_annual_per_unit)], ['reitDifference', fmt(cash.difference_per_unit)], ['reitConfidence', cash.confidence]]),
+          h('p', null, note(cash.reason, rules.cash_calendar?.rule))),
+        section('reitEditor', h('p', null, t('reitResidualHelp')),
+          recipe ? h('div', {className: 'xb-workbench'},
+            imported ? h('p', null, t('reitImported'), ': ', recipe.snapshot?.data?.reit_data?.fund?.name) : null,
+            h('div', {className: 'xb-assumptions'}, ...controls.map(([key, label, percent, min, max]) => {
+              const baseline = recipe.assumptions?.[key] ?? (!imported ? reit.assumptions?.[key] : null)
+              const value = Object.hasOwn(edits, key) ? edits[key] : baseline == null ? '' : percent ? Number((baseline * 100).toFixed(8)) : baseline
+              return h('label', {key, className: 'xb-business-field'}, h('span', {className: 'xb-assumption-name'}, t(label)),
+                h('input', {type: 'number', name: key, 'aria-label': t(label), value, min, max, step: 'any', disabled: working,
+                  onChange: e => setEdits(previous => ({...previous, [key]: e.target.value}))}),
+                !imported ? h('small', {className: 'xb-source'}, note(rules[key]?.origin, rules[key]?.label)) : null)
+            })),
+            pending ? h('p', {className: 'xb-assumption-pending', role: 'status'}, t('reitPending')) : null,
+            h('div', {className: 'xb-toolbar'}, h('button', {type: 'button', disabled: working, onClick: recalculate}, t(working ? 'reitWorking' : 'reitRecalculate')),
+              h('button', {type: 'button', disabled: working, onClick: () => {setRecipe(result.workbench?.recipe); setEdits({}); setError('')}}, t('reitReset'))))
+            : h('p', null, t('reitNoData')),
+          error ? h('p', {role: 'alert'}, error) : null,
+          h('h4', null, t('reitGrowthEvidence')), facts([['reitGrowth', fmt(growth.growth_value, true)], ['reitSample', growth.sample_size],
+            ['reitConfidence', growth.confidence], ['reitPeriod', period(growth)]]), h('p', null, note(growth.reason, growth.baseline_block_reason, growth.limitations)),
+          h('details', {className: 'xb-research-details'}, h('summary', null, t('reitOtherSensitivity')),
+            table('reitOtherSensitivity', [t('reitPath'), t('reitLife'), t('reitFive')],
+              [['growth', 'reitGrowth'], ['exit_discount_rate', 'reitExitRate'], ['payout', 'reitPayout']].flatMap(([key, label]) =>
+                Object.entries(reit.sensitivity?.[key] || {}).map(([rate, row]) => [t(label) + ' ' + fmt(rate, true), fmt(row.lifecycle?.irr, true), fmt(row.five_year?.irr, true)]))))),
+        section('reitEvidence', h('ul', null, ...(reit.gaps?.length ? reit.gaps : [t('reitNoGaps')]).map((gap, i) => h('li', {key: i}, gap))),
+          ...(reit.dataErrors || []).map((item, i) => h('p', {key: i, role: 'alert'}, typeof item === 'string' ? item : note(item.code, item.message, item.reason))),
+          h('p', null, note(reit.rights?.source_kind, reit.residual?.rule, reit.residual?.warning)),
+          h('details', {className: 'xb-research-details'}, h('summary', null, `${t('reitSource')} (${sources.size})`),
+            sources.size ? h('ul', null, ...[...sources].map(([url, label]) => h('li', {key: url}, sourceLink(url, label)))) : h('p', null, t('reitNoData')))),
+        h('details', {className: 'xb-report'}, h('summary', null, t('report')),
+          h(MarkdownReport, {markdown: result.report || '', t, onDownload: () => save(result.report || '', 'md')})),
+        h('details', {className: 'xb-research-details'}, h('summary', null, t('reitAdvanced')),
+          h('button', {type: 'button', disabled: working || !recipe, onClick: () => {
+            try {save(JSON.stringify(preparedRecipe(), null, 2), 'json'); setError('')} catch (e) {setError(e.message)}
+          }}, t('reitExport')),
+          h('button', {type: 'button', disabled: working, onClick: () => fileInput.current?.click()}, t('reitImport')),
+          h('input', {ref: fileInput, type: 'file', hidden: true, accept: '.json,application/json', disabled: working, 'aria-label': t('reitImport'), onChange: async e => {
+            const file = e.target.files?.[0]; e.target.value = ''; if (!file) return
+            try {
+              const next = JSON.parse(await file.text())
+              if (next?.model_id !== 'reit' || typeof next.model_version !== 'string' || !next.snapshot?.id || !next.snapshot?.data?.reit_data ||
+                  !next.assumptions || typeof next.assumptions !== 'object' || Array.isArray(next.assumptions)) throw Error(t('reitImportInvalid'))
+              controller.current?.abort(); setWorking(false); setRecipe(next); setEdits({}); setError('')
+            } catch (e) {setError(e.message)}
+          }})),
       )
     }
+
 
     function Page(props) {
       const { locale } = props || {}
@@ -4914,6 +5213,32 @@ window.__ModuleLoader__.load({
 .xb-business-values button strong { font-size: clamp(15px, 2vw, 21px); }
 .xb-business-values button span { font-size: 11px; }
 .xb-assumptions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(165px, 100%), 1fr)); gap: 12px; }
+.xb-reit-section { padding: 16px 0; border-bottom: 1px solid var(--border-color, #dce1e8); min-width: 0; }
+.xb-reit-section h3 { margin: 0 0 12px; font-size: 16px; }
+.xb-reit-section h4 { margin: 16px 0 8px; font-size: 13px; }
+.xb-reit-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr)); gap: 12px; }
+.xb-reit-facts dt { font-size: 12px; color: var(--dsw-alias-label-secondary, #647184); }
+.xb-reit-facts dd { margin: 4px 0 0; overflow-wrap: anywhere; }
+.xb-reit td { max-width: 360px; white-space: normal; overflow-wrap: anywhere; }
+.xb-reit p, .xb-reit li { overflow-wrap: anywhere; line-height: 1.6; }
+.xb-reit-conclusion { margin: 0; padding: 14px 16px; border-left: 4px solid var(--dsw-alias-brand-primary, #4d6bfe); background: var(--dsw-alias-brand-primary-soft, rgba(77,107,254,.08)); font-size: 16px; font-weight: 600; }
+.xb-reit-obtained { padding: 12px 16px; line-height: 1.7; }
+.xb-reit-table-scroll, .xb-reit-chart-scroll { max-width: 100%; overflow-x: auto; }
+.xb-reit-table-scroll:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary, #4d6bfe); }
+.xb-reit-table-scroll th:first-child { white-space: nowrap; }
+.xb-reit td.xb-reit-number { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.xb-reit-plot { margin: 16px 0; min-width: 0; break-inside: avoid; }
+.xb-reit-plot .xb-chart-head { padding: 12px 14px 0; }
+.xb-reit-plot h4 { margin: 0; }
+.xb-reit-chart-scroll { padding: 6px 8px; }
+@media (max-width: 699px) { .xb-reit-table-scroll table { min-width: 680px; } }
+@media print {
+  .xb-reit-chart-scroll, .xb-reit-table-scroll { overflow: visible; }
+  .xb-reit-chart-scroll .xb-svg { min-width: 0 !important; width: 100%; color: #111; }
+  .xb-reit-plot { border: 1px solid #777; background: white; color: #111; }
+  .xb-reit-plot svg line, .xb-reit-plot svg path { stroke: #222; }
+  .xb-reit-table-scroll table { min-width: 0; }
+}
 .xb-business-field { display: grid; min-width: 0; align-content: start; gap: 5px; }
 .xb-assumption-name { display: flex; gap: 5px; align-items: baseline; font-weight: 600; font-size: 12px; }
 .xb-business-field input, .xb-business-field select { box-sizing: border-box; width: 100%; color: inherit; }
@@ -5308,6 +5633,7 @@ window.__ModuleLoader__.load({
       inject: ['slots'],
       apply,
       __test: {
+        ReitPlot, CSS,
         ReitPanel,
         Page,
         parameterView, toDisplay, fromDisplay, sliderTravel,
