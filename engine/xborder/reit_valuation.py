@@ -218,6 +218,8 @@ def compute_reit(data, evidence=None, assumptions=None):
         disclosure["growth"]["origin"] = "quarterly_trend"
         disclosure["growth"]["evidence"] = {k: trend[k] for k in ("method", "sample_size", "period_start", "period_end")}
     result = _compute_reit(data, evidence, effective)
+    from .caveats import cache_caveats
+    result["caveats"] = cache_caveats(data.sources)
     result["schema_version"] = "reit-valuation-3"
     result["assumptions"] = {**effective, "_disclosure": disclosure}
     result["gaps"] = list(dict.fromkeys([*result["gaps"], *gaps]))

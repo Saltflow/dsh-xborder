@@ -195,19 +195,19 @@ def test_a3_one_year_history_does_not_crash_diagnostics():
     history = generic_history()
     history.years = history.years[-1:]
     diagnostics = growth_diagnostics(history)
-    assert diagnostics["status"] == "insufficient_history"
-    assert diagnostics["base_growth"] == 0.0
+    assert diagnostics["status"] == "missing_growth"
+    assert diagnostics["base_growth"] is None
 
 
 def test_a3_nonfinancial_missing_revenue_is_structured_error():
     history = generic_history()
     for year in history.years:
         year.revenue = None
-    with pytest.raises(ValueError, match="非金融模型需要收入"):
-        derive_assumptions(
-            history,
-            __import__("xborder.config", fromlist=["Settings"]).Settings(),
-        )
+    settings = __import__("xborder.config", fromlist=["Settings"]).Settings()
+    assumptions = derive_assumptions(history, settings)
+    assert assumptions.base == {}
+    assert assumptions.diagnostics["caveats"][0]["code"] == "A04"
+    assert evaluate(history, assumptions, settings) == {}
 
 
 def test_a4_buyback_consumes_equity_and_is_not_free():

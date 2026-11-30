@@ -77,23 +77,23 @@ def derive_assumptions(
     company = history.company
     shares_change = _share_change(history)
     buyback = -shares_change
-    if company.sector in ("energy", "consumer", "generic") and not history.series("revenue"):
-        raise ValueError(
-            "不适用：非金融模型需要收入数据；当前历史缺少 revenue，"
-            "无法给出可解释的估值。"
-        )
     diagnostics = growth_diagnostics(
         history,
         events,
         require_revenue=company.sector != "financial",
     )
 
+    if company.sector in ("energy", "consumer", "generic") and diagnostics.get("base_growth") is None:
+        from .caveats import growth_caveat
+        diagnostics["caveats"] = [growth_caveat(history, diagnostics)]
+        return Assumptions(sector=company.sector, base={}, low={}, high={}, diagnostics=diagnostics)
+
     if company.sector in ("energy", "consumer", "generic"):
         raw_growth = history.cagr("revenue")
         growth_reference = f"{raw_growth:.1%}" if raw_growth is not None else "缺失"
-        growth = float(diagnostics.get("base_growth") or 0.0)
-        low_growth = float(diagnostics.get("low_growth") or 0.0)
-        high_growth = float(diagnostics.get("high_growth") or 0.0)
+        growth = float(diagnostics["base_growth"])
+        low_growth = float(diagnostics["low_growth"])
+        high_growth = float(diagnostics["high_growth"])
         historical_margin = median_or_none(history.series("net_margin"))
         historical_conversion = median_or_none(history.series("fcf_conversion"))
         margin = _first_available(diagnostics.get("normalized_margin"), historical_margin, 0.08)
@@ -840,6 +840,9 @@ def evaluate(
     yields an empty result instead of silently falling back to the generic
     projection.  Omitting ``driver_model`` keeps the legacy generic API.
     """
+    if any(item.get("code") == "A04" and item.get("action") == "pause_valuation"
+           for item in assumptions.diagnostics.get("caveats", [])):
+        return {}
     if driver_model is not None and (driver_model or {}).get("status") != "ok":
         return {}
     chain = ProjectionChain(

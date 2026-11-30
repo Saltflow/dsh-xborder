@@ -304,7 +304,7 @@ function summarize(bundle) {
       throw new Error('REIT 引擎结果缺少有效门槛配置，请重新计算')
     }
     const frozen = bundle.workbench?.recipe?.snapshot?.data?.reit_data || {}
-    return { instrumentType: 'reit', symbol: bundle.code, name: bundle.fund.name,
+    return { caveats: bundle.caveats || [], instrumentType: 'reit', symbol: bundle.code, name: bundle.fund.name,
       market: bundle.fund.exchange, sector: 'reit', valuationBasis: 'reit',
       currentPrice: bundle.price, priceCurrency: 'CNY', currency: 'CNY', asOf: bundle.as_of,
       buyPrice: bundle.lifecycle?.hurdle_prices?.[String(hurdles.buy)]?.price ?? null,
@@ -405,6 +405,7 @@ function summarize(bundle) {
     return age === null ? oldest : Math.max(oldest, age)
   }, 0)
   return {
+    caveats: bundle?.caveats || [],
     schemaVersion: bundle?.schema_version ?? null,
     engineVersion: bundle?.engine_version ?? null,
     finiteDistributions: mode === 'coal_finite' && basis === 'dps',

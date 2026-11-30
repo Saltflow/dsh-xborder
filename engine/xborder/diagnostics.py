@@ -152,9 +152,9 @@ def growth_diagnostics(
             "annual_revenue_growth": [],
             "annual_eps_growth": _growth_series(history, "eps"),
             "trimmed_growth": None,
-            "base_growth": 0.0,
-            "low_growth": 0.0,
-            "high_growth": 0.0,
+            "base_growth": None,
+            "low_growth": None,
+            "high_growth": None,
             "normalized_margin": trimmed_mean(history.series("net_margin")),
             "latest_margin": history.latest.net_margin,
             "margin_delta_pp": None,
@@ -254,9 +254,12 @@ def growth_diagnostics(
         events.has_restatement or events.has_unquantified_acquisition
         or any(e.type == "accounting_change" for e in events.events)
     ))
-    recent = recent_growth if recent_growth is not None else 0.0
-    long_run = long_run_growth if long_run_growth is not None else recent
-    if history_comparable:
+    recent, long_run = recent_growth, long_run_growth
+    missing_anchors = [name for name, value in (("近期", recent), ("长期", long_run)) if value is None]
+    if missing_anchors:
+        base_growth = low_growth = high_growth = None
+        rationale = "缺少" + "、".join(missing_anchors) + "收入增长锚；已暂停依赖增长锚的估价，未按零增长估算。"
+    elif history_comparable:
         base_growth = (recent + long_run) / 2
         low_growth = min(recent, long_run, base_growth)
         high_growth = max(recent, long_run, base_growth,
@@ -298,10 +301,11 @@ def growth_diagnostics(
         confidence = "low" if confidence == "medium" else "medium"
 
     bridge = eps_bridge(history)
-    status = "ok" if len(history.years) >= 3 else "insufficient_history"
+    status = "missing_growth" if missing_anchors else "ok" if len(history.years) >= 3 else "insufficient_history"
     return {
         "status": status,
-        "reason": "" if status == "ok" else "历史不足3年，增长假设置信度低",
+        "reason": rationale if missing_anchors else "" if status == "ok" else "历史不足3年，增长假设置信度低",
+        "missing_anchors": missing_anchors,
         "history_comparable": history_comparable,
         "recent_growth": recent,
         "reported_cagr": reported_cagr,

@@ -211,6 +211,7 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         "events": bundle.events,
         "diagnostics": bundle.diagnostics,
         "cache_manifest": bundle.cache_manifest,
+        "caveats": bundle.caveats,
         "target_metrics": (
             {} if bundle.target.company.is_etf else peer_metrics(bundle.target)
         ),

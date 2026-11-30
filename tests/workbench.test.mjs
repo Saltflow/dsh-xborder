@@ -55,6 +55,45 @@ const text = n => (n?.children || []).map(c => typeof c === 'object' ? text(c) :
 const find = (tree, predicate) => nodes(tree).find(predicate)
 const tick = () => new Promise(resolve => setImmediate(resolve))
 
+test('caveats survive host mapping and render above report with three visible rows', () => {
+  const caveats = Array.from({length: 4}, (_, i) => ({code: i ? 'A01' : 'A04', severity: 'warning',
+    user_text: i ? '来源刷新失败，使用缓存；影响相关资料和估值。' : '缺少长期收入增长锚；已暂停估价。',
+    action: i ? 'use_cache' : 'pause_valuation', affected: ['估价'], source: 'fixture://source', as_of: '2026-12-01'}))
+  const summary = host.summarize({...payload, caveats, valuations: {}, valuation_basis: 'unavailable'})
+  assert.deepEqual(summary.caveats, caveats)
+  assert.equal(summary.buyPrice, null)
+  const app = harness()
+  const banner = app.render('CaveatBanner', {caveats: summary.caveats})
+  assert.equal(banner.props.className, 'xb-caveats')
+  assert.equal(banner.children.find(n => n.type === 'ul').children.length, 3)
+  assert.equal(find(banner, n => n.type === 'details').props.open, undefined)
+  for (const item of caveats) assert.ok(text(banner).includes(item.user_text))
+  const report = app.render('MarkdownReport', {caveats, t: key => key,
+    markdown: '<!-- xborder-caveats:start --><aside>duplicate</aside><!-- xborder-caveats:end -->\n# 正文'})
+  assert.ok(find(report, n => n.type?.name === 'CaveatBanner'))
+  assert.ok(!text(report).includes('duplicate'))
+  assert.match(app.client.__test.CSS, /background:#fff4cc/)
+  assert.match(app.client.__test.CSS, /details::details-content/)
+  assert.equal(app.render('CaveatBanner', {caveats: []}), null)
+})
+
+test('failed source refresh removes the previous successful price', async () => {
+  let fail = false
+  const app = harness(async url => ({ok: !fail, json: async () => url.includes('/cached') ?
+    {ok: true, entries: []} : fail ? {ok: false, message: '文本缓存不可用，已停止取数'} :
+    {ok: true, summary: host.summarize(payload), report: 'report'}}))
+  const submit = () => find(app.render('Page', {locale:'zh-CN'}), n => n.type === 'form').props.onSubmit({preventDefault(){}})
+  submit(); await tick()
+  const successful = app.render('Page', {locale:'zh-CN'})
+  assert.ok(find(successful, n => n.type?.name === 'Metric'))
+  const printArea = find(successful, n => n.props.className === 'xb-result xb-print-area')
+  assert.equal(printArea.children[0].type.name, 'CaveatBanner')
+  fail = true; submit(); await tick()
+  const page = app.render('Page', {locale:'zh-CN'})
+  assert.ok(text(page).includes('已停止取数'))
+  assert.ok(!find(page, n => n.type?.name === 'Metric'))
+})
+
 test('growth_unmodelled has its own page and no blank price components', async () => {
   const implied={assumed_g1:1.79,implied_g1:-.7867,conclusion:'现价隐含 g1 = -78.67%（模型假设 179%）；模型无法为该增速提供可解释价格'}
   const mapped=host.summarize({...payload,valuations:{},valuation_basis:'growth_unmodelled',
@@ -403,8 +442,8 @@ test('REIT charts retain actual scenario values, current price, quarterly dates 
     for (const mark of nodes(figure).filter(n=>Object.hasOwn(n.props,'data-value'))) assert.ok(find(mark,n=>n.type==='title'))
   }
   assert.equal(JSON.stringify(mapped),before)
-  assert.ok(tree.children[0].props.className.includes('xb-reit-conclusion'))
-  assert.ok(text(tree.children[0]).includes('reitNotMeets'))
+  assert.equal(tree.children[0].type.name, 'CaveatBanner')
+  assert.ok(text(find(tree, n=>n.props.className==='xb-reit-conclusion')).includes('reitNotMeets'))
 })
 
 test('REIT empty charts, unavailable evidence and numeric tables remain readable', () => {
@@ -414,7 +453,8 @@ test('REIT empty charts, unavailable evidence and numeric tables remain readable
   const charts=nodes(tree).filter(n=>n.type==='figure')
   assert.equal(charts.length,6)
   for (const chart of charts) { assert.equal(find(chart,n=>n.type==='svg'),undefined); assert.ok(text(chart).includes('reitNoData')) }
-  assert.ok(text(tree.children[0]).includes(mapped.reit.refusal)); assert.ok(text(tree.children[1]).includes('reitObtained'))
+  assert.ok(text(find(tree, n=>n.props.className==='xb-reit-conclusion')).includes(mapped.reit.refusal))
+  assert.ok(text(tree).includes('reitObtained'))
   assert.ok(!nodes(tree).filter(n=>n.type?.name==='Metric').some(n=>n.props.value==='—'))
   const wrappers=nodes(tree).filter(n=>n.props.className?.includes('xb-reit-table-scroll'))
   assert.ok(wrappers.length>=6); assert.ok(wrappers.every(n=>n.props.tabIndex===0&&n.props.role==='region'))

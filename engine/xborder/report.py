@@ -713,7 +713,7 @@ def _growth_quality_text(bundle: ReportBundle) -> str:
     if bundle.driver_model.get("profile") == "tech_cycle":
         return "**增长诊断**：近期同比与历史CAGR仅供核查；科技预测使用有来源的g1/g2/gN节点，缺依据则停算。"
     diagnostics = bundle.diagnostics or {}
-    if diagnostics.get("status") in ("not_applicable", "missing_revenue", "insufficient_history"):
+    if diagnostics.get("status") in ("not_applicable", "missing_revenue", "missing_growth", "insufficient_history"):
         return (
             "**增长诊断状态**："
             + str(diagnostics.get("reason") or "数据不足，收入增长诊断不适用")
@@ -1128,18 +1128,18 @@ def _freshness_text(bundle: ReportBundle) -> str:
     if not stale and not refresh_failed:
         return ""
     lines = [
-        "**数据新鲜度警告**：以下缓存已过期"
-        + ("，且网络刷新失败" if refresh_failed else "")
+        "**数据新鲜度警告**：以下来源使用缓存"
+        + ("，本次刷新未成功完成" if refresh_failed else "")
         + "。不要据此直接下单。"
     ]
     rows = []
-    for entry in stale[:12]:
+    for entry in [e for e in entries if e.get("stale") or e.get("refresh_failed")][:12]:
         rows.append(
             [
                 str(entry.get("url") or "—"),
                 str(entry.get("retrieved_at") or "—"),
-                f"{float(entry.get('age_seconds') or 0) / 3600:.1f}h",
-                f"{float(entry.get('ttl_seconds') or 0) / 60:.0f}m",
+                f"{float(entry['age_seconds']) / 3600:.1f}h" if entry.get('age_seconds') is not None else "未知",
+                f"{float(entry['ttl_seconds']) / 60:.0f}m" if entry.get('ttl_seconds') is not None else "未知",
             ]
         )
     if rows:
@@ -2256,6 +2256,11 @@ def _business_lines(bundle, model):
 
 
 def render_report(bundle: ReportBundle) -> str:
+    from .caveats import banner
+    return banner(bundle.caveats) + _render_report_body(bundle)
+
+
+def _render_report_body(bundle: ReportBundle) -> str:
     if bundle.driver_model.get("profile") == "tech_cycle" and bundle.driver_model.get("status") == "growth_unmodelled":
         from .tech_output import unmodelled_report
         return unmodelled_report(bundle)

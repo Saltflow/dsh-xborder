@@ -451,6 +451,11 @@ def build_bundle(
     # FX-dependent price/valuation calculation.
     known_currency = (target.company.financial_currency or "").strip().upper() in cny_per_unit()
     if short_history or not known_currency or not target.fx_current:
+        from .diagnostics import growth_diagnostics
+        from .caveats import growth_caveat
+        diagnostics = growth_diagnostics(target, require_revenue=target.company.sector != "financial")
+        caveats = ([growth_caveat(target, diagnostics)] if target.company.sector != "financial"
+                   and diagnostics.get("base_growth") is None else [])
         event_set = load_events(target.company.key)
         try:
             industry = build_industry_panel(target, peers, None if short_history or target.company.market == "SG" else repo.eastmoney)
@@ -488,6 +493,7 @@ def build_bundle(
                 sector=target.company.sector, base={}, low={}, high={}
             ),
             valuations={},
+            diagnostics=diagnostics, caveats=caveats,
             selection_notes=selection_notes,
             generated_at=date.today(),
             data_notes=data_notes,
@@ -513,6 +519,15 @@ def build_bundle(
 
     event_set = load_events(target.company.key)
     assumptions = derive_assumptions(target, settings, event_set)
+    if assumptions.diagnostics.get("caveats"):
+        reason = assumptions.diagnostics["caveats"][0]["user_text"]
+        return ReportBundle(target=target, peers=peers, assumptions=assumptions, valuations={},
+            selection_notes=selection_notes, generated_at=date.today(), data_notes=[reason],
+            risks=risks_for(target.company), model_failure=[reason],
+            diagnostics=assumptions.diagnostics, caveats=assumptions.diagnostics["caveats"],
+            cache_manifest=repo.cache.manifest(), events=event_set.to_dict(),
+            driver_model={"status": "unavailable", "reason": reason, "scenarios": {}},
+            valuation_basis="unavailable", hurdles=settings.hurdles, forecast_years=settings.forecast_years)
     if overrides:
         assumptions = apply_overrides(assumptions, overrides)
     sg_financial = target.company.market == "SG" and target.company.is_financial

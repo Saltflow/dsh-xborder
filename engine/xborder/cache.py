@@ -349,60 +349,61 @@ class Cache:
             return response
         raise DataUnavailable(f"failed to fetch {url}: {last_error}")
 
+    def _text_receipt(self, response, params, reason=None):
+        self._last_manifest.append({
+            "url": response.url, "params": params or {}, "retrieved_at": response.retrieved_at,
+            "sha256": response.sha256, "from_cache": response.from_cache,
+            "stale": response.stale, "age_seconds": response.age_seconds,
+            "ttl_seconds": response.ttl_seconds, "refresh_failed": response.refresh_failed,
+            "refresh_reason": reason, "response_type": "text",
+        })
+        return response
+
+    @staticmethod
+    def _text_fresh(meta):
+        try:
+            then = datetime.fromisoformat(meta["retrieved_at"])
+            ttl = float(meta["ttl_seconds"])
+            age = (datetime.now(timezone.utc) - then).total_seconds()
+            return 0 <= age <= ttl and 0 < ttl < float("inf")
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return False
+
+    def _usable_text(self, url, cached, params, reason=None):
+        payload, meta = cached
+        # Reject before exposing a payload; invalid metadata never authorizes substitution.
+        if not self._text_fresh(meta) or (reason and not self.allow_stale):
+            raise DataUnavailable(f"文本缓存不可用：{url}；{reason or '离线缓存'}；"
+                                  f"来源日期 {meta.get('retrieved_at') or '未知'}；"
+                                  "已过期、日期无效、缺使用门槛或禁止缓存替代，已停止取数")
+        response = self._cached_response(url, payload.get("text", ""), meta,
+                                         refresh_failed=reason is not None)
+        return self._text_receipt(response, params, reason)
+
     def get_text(
-        self,
-        url: str,
-        *,
-        params: dict[str, Any] | None = None,
+        self, url: str, *, params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
     ) -> CachedResponse:
         key = self._key(url, params) + "-text"
         cached = self._read(key)
-        if cached and not self.force:
-            payload, meta = cached
-            if self.offline or self._is_fresh(meta):
-                response = self._cached_response(url, payload.get("text", ""), meta)
-                self._last_manifest.append(
-                    {
-                        **meta,
-                        "from_cache": True,
-                        "stale": response.stale,
-                        "age_seconds": response.age_seconds,
-                    }
-                )
-                return response
+        if cached and not self.force and (self.offline or self._text_fresh(cached[1])):
+            return self._usable_text(url, cached, params)
         if self.offline:
             if cached:
-                payload, meta = cached
-                response = self._cached_response(url, payload.get("text", ""), meta)
-                return response
+                return self._usable_text(url, cached, params, "强刷请求处于离线模式，未执行刷新")
             raise DataUnavailable(f"offline cache miss for {url} {params or ''}")
-
-        request_headers = self._request_headers(headers)
         try:
-            response = self.session.get(
-                url, params=params, headers=request_headers, timeout=45
-            )
+            response = self.session.get(url, params=params,
+                headers=self._request_headers(headers), timeout=45)
             response.raise_for_status()
-            payload = {"text": response.text}
-            digest = self._write(key, url, params, payload)
-            return CachedResponse(
-                url=url,
-                retrieved_at=_utc_now(),
-                status=response.status_code,
-                payload=response.text,
-                from_cache=False,
-                sha256=digest,
-                stale=False,
-                age_seconds=0.0,
-                ttl_seconds=ttl_for(url, params),
-            )
+            digest = self._write(key, url, params, {"text": response.text})
+            fresh = CachedResponse(url=url, retrieved_at=_utc_now(), status=response.status_code,
+                payload=response.text, from_cache=False, sha256=digest,
+                age_seconds=0.0, ttl_seconds=ttl_for(url, params))
+            return self._text_receipt(fresh, params)
         except Exception as exc:  # noqa: BLE001
-            if cached and self.allow_stale:
-                payload, meta = cached
-                return self._cached_response(
-                    url, payload.get("text", ""), meta, refresh_failed=True
-                )
+            if cached:
+                return self._usable_text(url, cached, params, f"来源刷新失败（{type(exc).__name__}）")
             raise DataUnavailable(f"failed to fetch {url}: {exc}") from exc
 
     def manifest(self) -> list[dict[str, Any]]:
@@ -414,6 +415,8 @@ class Cache:
                 (
                     str(item.get("url")),
                     json.dumps(item.get("params", {}), sort_keys=True),
+                    str(item.get("retrieved_at")), item.get("refresh_failed", False),
+                    item.get("response_type"),
                 ): item
                 for item in self._last_manifest
             }

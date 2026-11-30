@@ -2309,6 +2309,7 @@ window.__ModuleLoader__.load({
     function GrowthUnmodelledPanel({ summary, result }) {
       const model = summary.driverModel, implied = model.techImpliedGrowth || {}, guard = model.growthGuard || {}
       return h('section', { className: 'xb-result xb-print-area xb-growth-unmodelled', 'data-status': 'growth_unmodelled' },
+        h(CaveatBanner, { caveats: summary.caveats }),
         h('h2', null, `${summary.name || summary.symbol} · 增长路径尚未建模`),
         h('strong', { role: 'status' }, implied.conclusion),
         h('p', null, `当前行情：${price(summary.currentPrice, summary.priceCurrency)}；仅作市场参考`),
@@ -2342,6 +2343,7 @@ window.__ModuleLoader__.load({
       const values = summary.charts?.valuation?.scenarios?.base?.values || {}
       const gap = model.techImpliedGrowth?.reason || '缺少同口径现金消耗路径与融资依据'
       return h('div', { className: 'xb-result xb-print-area xb-tech', 'data-status': model.status },
+        h(CaveatBanner, { caveats: summary.caveats }),
         h('header', { className: 'xb-company' }, h('div', null,
           h('h2', { className: 'xb-company-name' }, summary.name),
           h('p', { className: 'xb-company-meta' }, `${summary.symbol} · ${summary.priceCurrency} · 报价 `,
@@ -2449,7 +2451,7 @@ window.__ModuleLoader__.load({
 
     function GrowthQuality({ summary, t }) {
       const diagnostics = summary.diagnostics || {}
-      if (['not_applicable', 'missing_revenue', 'insufficient_history'].includes(diagnostics.status)) {
+      if (['not_applicable', 'missing_revenue', 'missing_growth', 'insufficient_history'].includes(diagnostics.status)) {
         return h(
           'p',
           { className: 'xb-param-line' },
@@ -4412,11 +4414,23 @@ window.__ModuleLoader__.load({
       return output
     }
 
-    function MarkdownReport({ markdown, t, onDownload }) {
+    function CaveatBanner({ caveats = [] }) {
+      if (!caveats.length) return null
+      const row = (item, i) => h('li', { key: `${item.code}-${i}` },
+        `${item.user_text} 来源：${item.source || '未知'}；日期：${item.as_of || '未知'}`)
+      return h('aside', { className: 'xb-caveats', role: 'note' },
+        h('strong', null, '提示'), h('ul', null, caveats.slice(0, 3).map(row)),
+        caveats.length > 3 ? h('details', null,
+          h('summary', null, `展开其余 ${caveats.length - 3} 条提示`),
+          h('ul', null, caveats.slice(3).map(row))) : null)
+    }
+
+    function MarkdownReport({ markdown, caveats = [], t, onDownload }) {
       return h('div', { className: 'xb-report-content' },
         h('div', { className: 'xb-report-toolbar' },
           h('button', { type: 'button', className: 'xb-print-button', onClick: onDownload }, t('downloadReport'))),
-        ...renderMarkdown(markdown),
+        h(CaveatBanner, { caveats }),
+        ...renderMarkdown(markdown.replace(/<!-- xborder-caveats:start -->[\s\S]*?<!-- xborder-caveats:end -->\s*/g, '')),
       )
     }
 
@@ -4652,6 +4666,7 @@ window.__ModuleLoader__.load({
       const hurdleLabel = t('reitHurdle').replace('{rate}', (summary.hurdles.buy * 100).toFixed(2))
       const canCompare = finite(summary.currentPrice) !== null && finite(summary.buyPrice) !== null && reit.status !== 'unavailable'
       return h('section', {className: 'xb-result xb-print-area xb-reit', 'data-instrument-type': 'reit'},
+        h(CaveatBanner, { caveats: summary.caveats }),
         h('p', {className: 'xb-reit-conclusion', role: 'status'},
           `${t('reitCurrent')} ${fmtPrice(summary.currentPrice)} · ${hurdleLabel} ${fmtPrice(summary.buyPrice)} · `,
           canCompare ? t(Number(summary.currentPrice) <= Number(summary.buyPrice) ? 'reitMeets' : 'reitNotMeets') : t('reitNoValuation'),
@@ -4752,7 +4767,7 @@ window.__ModuleLoader__.load({
           h('details', {className: 'xb-research-details'}, h('summary', null, `${t('reitSource')} (${sources.size})`),
             sources.size ? h('ul', null, ...[...sources].map(([url, label]) => h('li', {key: url}, sourceLink(url, label)))) : h('p', null, t('reitNoData')))),
         h('details', {className: 'xb-report'}, h('summary', null, t('report')),
-          h(MarkdownReport, {markdown: result.report || '', t, onDownload: () => save(result.report || '', 'md')})),
+          h(MarkdownReport, {caveats: summary.caveats, markdown: result.report || '', t, onDownload: () => save(result.report || '', 'md')})),
         h('details', {className: 'xb-research-details'}, h('summary', null, t('reitAdvanced')),
           h('button', {type: 'button', disabled: working || !recipe, onClick: () => {
             try {save(JSON.stringify(preparedRecipe(), null, 2), 'json'); setError('')} catch (e) {setError(e.message)}
@@ -4778,7 +4793,7 @@ window.__ModuleLoader__.load({
         if (!window.addEventListener) return
         let opened = []
         const expand = () => {
-          opened = [...document.querySelectorAll('.xb-print-area .xb-research-details:not([open]), .xb-print-area .xb-report:not([open])')]
+          opened = [...document.querySelectorAll('.xb-print-area .xb-research-details:not([open]), .xb-print-area .xb-report:not([open]), .xb-print-area .xb-caveats details:not([open])')]
           opened.forEach(detail => { detail.open = true })
         }
         const restore = () => { opened.forEach(detail => { detail.open = false }); opened = [] }
@@ -4841,6 +4856,7 @@ window.__ModuleLoader__.load({
           setSymbol(value)
           setResearchEpoch(old => old + 1)
           setStatus('running')
+          setResult(null)
           setError(null)
           setErrorDetail(null)
           try {
@@ -5059,6 +5075,7 @@ window.__ModuleLoader__.load({
             ? h(
                 'div',
                 { className: 'xb-result xb-print-area' },
+                h(CaveatBanner, { caveats: summary.caveats }),
                 h(
                   'div',
                   { className: 'xb-company' },
@@ -5321,6 +5338,7 @@ window.__ModuleLoader__.load({
                   h('summary', null, t('report')),
                   h('p', { className: 'xb-report-hint' }, t('reportHint')),
                   h(MarkdownReport, {
+                    caveats: summary.caveats,
                     markdown: result.report,
                     t,
                     onDownload: () => {
@@ -5741,6 +5759,11 @@ window.__ModuleLoader__.load({
 .xb-peer-card strong { font-size: 15px; font-variant-numeric: tabular-nums; }
 .xb-peer-card small { font-size: 10px; line-height: 1.4; color: var(--dsw-alias-label-secondary, #6b7280); }
 .xb-peer-empty { margin: 0 0 4px; font-size: 12px; color: var(--dsw-alias-state-warn-primary, #c47f17); }
+.xb-caveats { background:#fff4cc; color:#513b00; border:2px solid #b78400; border-left-width:6px; padding:12px 16px; margin:16px 0; font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
+.xb-caveats ul { margin:6px 0; padding-left:22px; }
+.xb-caveats li { margin:6px 0; }
+.xb-caveats summary { cursor:pointer; text-decoration:underline; }
+@media print { .xb-caveats { color:#000!important; border-color:#665000!important; break-inside:avoid; print-color-adjust:exact; } .xb-caveats details > * { display:block!important; } .xb-caveats details::details-content { display:block!important; content-visibility:visible!important; } }
 .xb-warnings { margin-top: 8px; font-size: 11px; line-height: 1.5; color: var(--dsw-alias-state-warn-primary, #c47f17); }
 .xb-warnings ul { margin: 4px 0 0; padding-left: 18px; }
 @media (max-width: 900px) { .xb-charts { grid-template-columns: 1fr; } .xb-chart-wide { grid-column: auto; } }
@@ -5861,6 +5884,7 @@ window.__ModuleLoader__.load({
         CompositionChart,
         ChartSection,
         MarkdownReport,
+        CaveatBanner,
         renderMarkdown,
         BvpsDpsChart,
         TsrWaterfall,

@@ -38,6 +38,11 @@ def value(x, percent=False):
 
 
 def render_reit_report(result):
+    from .caveats import banner
+    return banner(result.get("caveats", [])) + _render_reit_body(result)
+
+
+def _render_reit_body(result):
     fund = result["fund"]
     rates = result["hurdles"]["grid"]
     lines = [f"# {fund['name']}（{fund['code']}）REIT 研究", "", "## 标的与可用性", "",

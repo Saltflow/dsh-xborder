@@ -226,8 +226,10 @@ def test_quote_currency_conflict_and_stale_are_visible(sources, monkeypatch):
         envelope = json.loads(path.read_text(encoding="utf-8"))
         envelope["meta"]["retrieved_at"] = "2000-01-01T00:00:00+00:00"
         path.write_text(json.dumps(envelope), encoding="utf-8")
-    company = resolve_us("FIX-A", cache)
-    assert all(source["stale"] for source in company.identity_metadata["sources"])
+    with pytest.raises(USResolutionError, match="已停止取数") as error:
+        resolve_us("FIX-A", cache)
+    assert error.value.code == "source_unavailable"
+    cache = sources()  # Currency conflict is checked against usable source receipts.
     url = "https://stockanalysis.com/stocks/fix-a/company/"
     html = cache.get_text(url).payload + "<div>Currency is CAD</div>"
     cache._write(cache._key(url, None) + "-text", url, None, {"text": html})

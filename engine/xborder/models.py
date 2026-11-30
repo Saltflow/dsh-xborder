@@ -429,6 +429,7 @@ class ReportBundle:
     events: dict[str, object] = field(default_factory=dict)
     diagnostics: dict[str, object] = field(default_factory=dict)
     cache_manifest: list[dict[str, object]] = field(default_factory=list)
+    caveats: list[dict[str, object]] = field(default_factory=list)
     industry: dict[str, object] = field(default_factory=dict)
     driver_model: dict[str, object] = field(default_factory=dict)
     cross_check: dict[str, object] = field(default_factory=dict)
@@ -437,6 +438,13 @@ class ReportBundle:
     valuation_basis: str = "model"
     hurdles: dict = field(default_factory=lambda: Settings().hurdles)
     forecast_years: int = Settings.forecast_years
+
+    def __post_init__(self):
+        from .caveats import cache_caveats
+        self.caveats = list(self.caveats)
+        for item in cache_caveats(self.cache_manifest):
+            if item not in self.caveats:
+                self.caveats.append(item)
 
 
 def cagr_from_values(values: Iterable[float], periods: int) -> float | None:
