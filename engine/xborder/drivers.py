@@ -524,13 +524,15 @@ def _scenario_dict(
         nim_points = _points(panel, "net_interest_margin")
         provision_points = _points(panel, "provision_ratio")
         if not nim_points:
-            return None
+            raise ValueError("银行模型已暂停估价：缺少净息差（NIM）年度序列；未使用工业财务代理替代")
         nim_low, nim_base, nim_high = _level_range(nim_points)
         if provision_points:
             prov_low, prov_base, prov_high = _level_range(provision_points)
         else:
-            prov_low = prov_base = prov_high = 0.0
+            raise ValueError("银行模型已暂停估价：缺少拨贷比（provision_ratio）年度序列，未按0估算")
         asset_changes = _revenue_growth(history)
+        if not asset_changes:
+            raise ValueError("银行模型已暂停估价：缺少收入年度增速，不能校准资产增长代理")
         asset_low = _quantile(asset_changes, 0.20)
         asset_base = median(asset_changes)
         asset_high = _quantile(asset_changes, 0.80)

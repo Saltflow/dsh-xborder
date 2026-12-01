@@ -457,12 +457,12 @@ class ReportBundle:
     def __post_init__(self):
         from .caveats import cache_caveats, input_caveats, source_fields
         from .history import capital_allocation
-        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06")]
+        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07")]
         receipts = [] if self.target.company.is_etf else [*input_caveats(self.target), *capital_allocation(self.target)["caveats"]]
         cash_receipts = [c for c in self.driver_model.get("caveats", []) if c.get("action") == "assume_cash"]
         if cash_receipts:
             receipts = [c for c in receipts if c["code"] != "A03"] + cash_receipts
-        for item in [*cache_caveats(self.cache_manifest), *[c for c in self.assumptions.diagnostics.get("caveats", []) if c.get("code") not in ("A02", "A03")], *receipts]:
+        for item in [*cache_caveats(self.cache_manifest), *[c for c in self.assumptions.diagnostics.get("caveats", []) if c.get("code") not in ("A02", "A03", "A07")], *receipts]:
             if item not in self.caveats:
                 self.caveats.append(item)
         self.caveats = [{**c, **source_fields(c.get("source"))} for c in self.caveats]

@@ -233,7 +233,7 @@ def test_five_year_report_recalculates_diagnostics_and_events_without_seven_year
     assert "7年去极值" not in markdown
     assert "7年CAGR" not in markdown
 
-def test_bank_calibration_labels_actual_metric_sample_and_missing_fallback():
+def test_bank_calibration_labels_actual_metric_sample_and_refuses_missing_provision():
     from copy import deepcopy
 
     from xborder.drivers import build_driver_model
@@ -249,4 +249,5 @@ def test_bank_calibration_labels_actual_metric_sample_and_missing_fallback():
         if metric.get("key") != "provision_ratio"
     ]
     model = build_driver_model(research.target, panel, research.assumptions, 3)
-    assert model["scenarios"]["base"]["calibration"]["provision"] == "缺数据，回退 0"
+    assert model["status"] == "unavailable" and model["scenarios"] == {}
+    assert "缺少拨贷比" in model["reason"] and "未按0估算" in model["reason"]

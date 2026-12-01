@@ -30,6 +30,9 @@ EM_REFERER = "https://data.eastmoney.com/"
 A_MAIN = "RPT_F10_FINANCE_MAINFINADATA"
 A_INCOME = "RPT_F10_FINANCE_GINCOME"
 A_BALANCE = "RPT_F10_FINANCE_GBALANCE"
+A_BANK_BALANCE = "RPT_F10_FINANCE_BBALANCE"
+A_INSURANCE_BALANCE = "RPT_F10_FINANCE_IBALANCE"
+A_BALANCES = (A_BALANCE, A_BANK_BALANCE, A_INSURANCE_BALANCE)
 A_CASHFLOW = "RPT_F10_FINANCE_GCASHFLOW"
 A_DIVIDEND = "RPT_SHAREBONUS_DET"
 
@@ -37,6 +40,37 @@ HK_MAIN = "RPT_HKF10_FN_GMAININDICATOR"
 HK_INCOME = "RPT_HKF10_FN_INCOME_PC"
 HK_BALANCE = "RPT_HKF10_FN_BALANCE_PC"
 HK_CASHFLOW = "RPT_HKF10_FN_CASHFLOW_PC"
+
+
+class EmptyStatement(DataUnavailable):
+    """The selected statement returned no records, rather than a transport failure."""
+
+
+def _balance_evidence(row, template, profile, error="", failure=""):
+    fields = dict(equity="TOTAL_PARENT_EQUITY", total_equity="TOTAL_EQUITY",
+                  minority_equity="MINORITY_EQUITY", share_capital="SHARE_CAPITAL",
+                  cash="CASH_DEPOSIT_PBC" if profile == "bank" else "MONETARYFUNDS")
+    values = {key: _to_float(row.get(field)) for key, field in fields.items()}
+    origin = row.get("_balance_source", {})
+    status = failure or ("missing_period" if not row else "ok")
+    if status == "missing_period":
+        error = "所选模板缺少同一报告期记录"
+    if status == "ok" and origin.get("refresh_failed"):
+        status, error = "refresh_failed", "资产负债表来源刷新失败，未使用缓存继续估价"
+    elif status == "ok" and origin.get("stale"):
+        status, error = "stale", "资产负债表缓存过期，未用于继续估价"
+    equity, total = values["equity"], values["total_equity"]
+    if status == "ok" and (equity is None or not isfinite(equity)):
+        status, error = "missing_field", "资产负债表缺少有效归母权益 TOTAL_PARENT_EQUITY"
+    if status == "ok" and total is not None and equity > total:
+        status, error = "conflict", "归母权益大于总权益，口径冲突"
+    return dict(template=template, profile=profile, status=status, reason=error,
+                period_end=str(row.get("REPORT_DATE") or "未知")[:10],
+                notice_date=str(row.get("NOTICE_DATE") or "未知")[:10],
+                update_date=str(row.get("UPDATE_DATE") or "未知")[:10],
+                fields=fields, values=values, source=origin,
+                cash_basis="现金及存放中央银行款项；非自由可分配现金" if profile == "bank" else "货币资金",
+                share_capital_basis="财报币股本金额；不是股份数")
 
 
 def _to_float(value: Any) -> float | None:
@@ -80,7 +114,7 @@ def _period_end_shares(indicators, balance):
     return None, "missing:period-end shares or equity / BPS"
 
 
-def _interim_balances(balance, annual_end, main):
+def _interim_balances(balance, annual_end, main, cash_column="MONETARYFUNDS", template=A_BALANCE):
     anchors = []
     for row in balance.values():
         end, filed, updated = (_date(row, k) for k in ("REPORT_DATE", "NOTICE_DATE", "UPDATE_DATE"))
@@ -88,12 +122,12 @@ def _interim_balances(balance, annual_end, main):
             continue
         debt = _sum(*(row.get(k) for k in _DEBT_COLUMNS))
         cash, equity, total = (_to_float(row.get(k)) for k in
-            ("MONETARYFUNDS", "TOTAL_PARENT_EQUITY", "TOTAL_EQUITY"))
+            (cash_column, "TOTAL_PARENT_EQUITY", "TOTAL_EQUITY"))
         shares, shares_source = _period_end_shares(main.get(end.isoformat(), {}), row)
         if None not in (cash, debt, equity, total, shares) and cash >= 0 and debt >= 0 and 0 < equity <= total and shares > 0:
             anchors.append(dict(period_end=end.isoformat(), filed=max(filed,updated or filed).isoformat(),
                 cash=cash, debt=debt, equity=equity, total_equity=total, shares=shares, shares_source=shares_source,
-                source=f"东财F10 {row.get('SECUCODE','')} 合并资产负债表"))
+                source=f"东财F10 {template} {row.get('SECUCODE','')} 合并资产负债表；现金字段 {cash_column}"))
     return json.dumps(anchors,ensure_ascii=False)
 
 
@@ -388,10 +422,13 @@ class EastmoneyProvider:
         rows = result.get("data") if isinstance(result, dict) else None
         if not rows:
             message = payload.get("message") if isinstance(payload, dict) else ""
-            raise DataUnavailable(
+            raise EmptyStatement(
                 f"Eastmoney A-share {report_name} returned no rows for {secucode}: {message}"
             )
-        return [row for row in rows if isinstance(row, dict)]
+        origin = dict(url=response.url, retrieved_at=response.retrieved_at, sha256=response.sha256,
+                      stale=response.stale, refresh_failed=response.refresh_failed)
+        return [{**row, **({"_balance_source": origin} if report_name in A_BALANCES else {})}
+                for row in rows if isinstance(row, dict)]
 
     def _a_dividends(self, code: str) -> dict[int, tuple[float, str]]:
         params = {
@@ -438,6 +475,9 @@ class EastmoneyProvider:
         }
 
     def fetch_a(self, company: Company) -> tuple[list[FiscalYear], dict[str, str]]:
+        from ..industry import profile_for
+        profile = profile_for(company)
+        balance_template = {"bank": A_BANK_BALANCE, "insurance": A_INSURANCE_BALANCE}.get(profile, A_BALANCE)
         secucode = company.eastmoney or f"{company.key.split('.')[0]}.SH"
         code = secucode.split(".")[0]
         all_main = self._a_report(A_MAIN, secucode)
@@ -455,10 +495,18 @@ class EastmoneyProvider:
             str(r.get("REPORT_DATE", ""))[:10]: r
             for r in optional_report(A_INCOME)
         }
-        balance = {
-            str(r.get("REPORT_DATE", ""))[:10]: r
-            for r in optional_report(A_BALANCE)
-        }
+        balance_error, balance_failure = "", ""
+        try:
+            balance_rows = self._a_report(balance_template, secucode)
+            if not balance_rows:
+                raise EmptyStatement("接口返回空模板")
+        except DataUnavailable as error:
+            balance_rows = []
+            balance_error = str(error)
+            balance_failure = "empty" if isinstance(error, EmptyStatement) else "source_failed"
+        balance = {str(r.get("REPORT_DATE", ""))[:10]: r for r in balance_rows}
+        balance_receipts = {key: _balance_evidence(row, balance_template, profile)
+                            for key, row in balance.items()}
         cashflow = {
             str(r.get("REPORT_DATE", ""))[:10]: r
             for r in optional_report(A_CASHFLOW)
@@ -480,6 +528,13 @@ class EastmoneyProvider:
             eps = _first(row.get("EPSJB"), inc.get("BASIC_EPS"))
             bvps = _first(row.get("BPS"))
             flags: list[str] = []
+            evidence = _balance_evidence(bal, balance_template, profile, balance_error, balance_failure)
+            balance_receipts[key] = evidence
+            if evidence["status"] != "ok":
+                flags.append(f"该行业资产负债表接口不可用：{balance_template}，{key}，"
+                             f"{evidence['reason'] or evidence['status']}；该期权益不可用于估价")
+            if profile == "bank" and evidence["values"]["cash"] is not None:
+                flags.append(f"{key}现金项使用 CASH_DEPOSIT_PBC（现金及存放中央银行款项），非自由可分配现金")
             # SHARE_CAPITAL is a carrying amount in financial currency, not a share count.
             share_capital = _first(bal.get("SHARE_CAPITAL"))
             latest_share_count = _first(row.get("TOTAL_SHARE"))
@@ -495,10 +550,7 @@ class EastmoneyProvider:
                     f"({latest_share_count / 1e9:.2f}bn)差异>20%；"
                     "该字段可能为股本金额或加权口径，不能直接当作股份数"
                 )
-            equity = _first(
-                bal.get("TOTAL_PARENT_EQUITY"),
-                (bvps * shares) if bvps and shares else None,
-            )
+            equity = evidence["values"]["equity"]
             dps, dps_note = dividends.get(period_end.year, (None, ""))
             dividend_paid = _first(cf.get("ASSIGN_DIVIDEND_PORFIT"))
             if dividend_paid is None and dps is not None and shares:
@@ -569,6 +621,10 @@ class EastmoneyProvider:
                 "dividends_paid": "eastmoney:A-share cash-flow statement",
                 "roe": "eastmoney:A-share main indicators (weighted ROE)",
             }
+            for field, column in evidence["fields"].items():
+                sources[field] = (f"Eastmoney {balance_template}:{column}; 报告期 {key}; "
+                                  f"披露 {evidence['notice_date']}; 更新 {evidence['update_date']}")
+            sources["balance_sheet"] = json.dumps(evidence, ensure_ascii=False)
 
             years.append(
                 FiscalYear(
@@ -586,7 +642,7 @@ class EastmoneyProvider:
                     depreciation=_first(cf.get("FA_IR_DEPR"), cf.get("OILGAS_BIOLOGY_DEPR")),
                     investment_income_cash=_first(cf.get("RECEIVE_INVEST_INCOME")),
                     total_equity=_first(bal.get("TOTAL_EQUITY")),
-                    cash=_first(bal.get("MONETARYFUNDS")),
+                    cash=evidence["values"]["cash"],
                     debt=debt,
                     dps=dps,
                     dividends_paid=dividend_paid,
@@ -637,13 +693,17 @@ class EastmoneyProvider:
         comparative_start = date(years[max(0, len(years) - 2)].year, 1, 1)
         return years, {
             "provider": "eastmoney",
+            "balance_sheet": json.dumps(dict(template=balance_template, profile=profile,
+                periods=balance_receipts), ensure_ascii=False),
             "main_url": f"{EM_BASE}?reportName={A_MAIN}&filter=(SECUCODE=\"{secucode}\")",
             "cas_earnings": json.dumps([
                 dict(period_end=str(end), filed=str(row.get("NOTICE_DATE") or "")[:10] or None,
                      updated=str(row.get("UPDATE_DATE") or "")[:10] or None, profit=_to_float(row.get("PARENTNETPROFIT")),
                      eps=_to_float(row.get("EPSJB")), shares=_to_float(row.get("TOTAL_SHARE")))
                 for row in all_main if (end := _date(row)) and end >= comparative_start]),
-            "interim_balances": _interim_balances(balance, years[-1].period_end, {str(row["REPORT_DATE"])[:10]: row for row in all_main}),
+            "interim_balances": _interim_balances(balance, years[-1].period_end,
+                {str(row["REPORT_DATE"])[:10]: row for row in all_main},
+                "CASH_DEPOSIT_PBC" if profile == "bank" else "MONETARYFUNDS", balance_template),
             "statement_note": "A-share annual reports via Eastmoney F10; currency CNY.",
             "current_shares": str(current_shares) if current_shares else "",
             "shares_as_of": str(main[-1].get("REPORT_DATE") or "")[:10] if main else "",

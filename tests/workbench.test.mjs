@@ -105,6 +105,28 @@ print(json.dumps(_bundle_json(replace(b))))`], {
   }
 })
 
+test('A07 empty industry statement reaches panel and clears old prices', () => {
+  const result = spawnSync(python, ['-X', 'utf8', '-c', `import json
+from dataclasses import replace
+from tests.test_workbench import bundle
+from xborder.cli import _bundle_json
+b = bundle()
+b.target.source_notes['balance_sheet'] = json.dumps(dict(template='RPT_F10_FINANCE_BBALANCE',
+    periods={b.target.latest.period_end.isoformat(): dict(status='empty', reason='接口返回空模板', notice_date='未知')}))
+print(json.dumps(_bundle_json(replace(b))))`], {
+    encoding: 'utf8', env: {...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1'},
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const p = JSON.parse(result.stdout), s = host.summarize(p)
+  assert.equal(p.central, null)
+  assert.equal(s.buyPrice, null)
+  assert.deepEqual(p.valuations, {})
+  const c = p.caveats.find(c => c.code === 'A07')
+  const banner = harness().render('CaveatBanner', {caveats: s.caveats})
+  assert.ok(text(banner).includes(c.user_text) && text(banner).includes(c.source))
+  assert.ok(text(banner).includes(c.as_of) && c.user_text.includes('该行业资产负债表接口不可用'))
+})
+
 test('info caveats default to folded explanations and never displace warnings', () => {
   const info={code:'note',severity:'info',user_text:'普通说明',source:'来源',as_of:'未知'}
   const warning={...info,severity:'warning',user_text:'累计值覆盖不全'}

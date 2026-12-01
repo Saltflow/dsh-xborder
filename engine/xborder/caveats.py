@@ -1,5 +1,6 @@
 """User-visible receipts for scoped silent-fallback decisions."""
 from html import escape
+import json
 from math import isfinite
 from urllib.parse import urlsplit
 
@@ -35,6 +36,17 @@ def input_caveats(history):
             status=status, user_text=text, reason=text, affected=affected,
             original_input=original, replacement_input=replacement, **source_fields(source), as_of=as_of))
     source = history.source_notes
+    balance = json.loads(source.get("balance_sheet") or "{}")
+    period = history.latest.period_end.isoformat()
+    receipt = balance.get("periods", {}).get(period)
+    if receipt and receipt.get("status") != "ok":
+        text = (f"该行业资产负债表接口不可用：{balance['template']}，报告期 {period}，"
+                f"{receipt.get('reason') or receipt['status']}；已暂停估价，未改用其他模板或期间。")
+        result.append(dict(code="A07", severity="error", action="pause_valuation",
+            status=receipt["status"], trigger=receipt["status"], user_text=text, reason=text,
+            affected=["资产负债表", "归母权益", "股权估值", "每股买入价"],
+            original_input=receipt, replacement_input=None,
+            source=f"Eastmoney {balance['template']}", as_of=receipt.get("notice_date") or "未知"))
     shares = history.valuation_shares
     if shares is None:
         add("A02", "无可用且有观察日期的股数，已暂停每股估值、市值及当前PE/PB。",
