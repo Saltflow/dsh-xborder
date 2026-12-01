@@ -519,8 +519,11 @@ def build_bundle(
 
     event_set = load_events(target.company.key)
     assumptions = derive_assumptions(target, settings, event_set)
-    if assumptions.diagnostics.get("caveats"):
-        reason = assumptions.diagnostics["caveats"][0]["user_text"]
+    refusals = [c for c in assumptions.diagnostics.get("caveats", []) if c["action"] == "pause_valuation"]
+    if "available_cash_fin" in (driver_overrides or {}):
+        refusals = [c for c in refusals if c["code"] != "A03"]
+    if refusals:
+        reason = " ".join(c["user_text"] for c in refusals)
         return ReportBundle(target=target, peers=peers, assumptions=assumptions, valuations={},
             selection_notes=selection_notes, generated_at=date.today(), data_notes=[reason],
             risks=risks_for(target.company), model_failure=[reason],

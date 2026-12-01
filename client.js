@@ -4416,13 +4416,17 @@ window.__ModuleLoader__.load({
 
     function CaveatBanner({ caveats = [] }) {
       if (!caveats.length) return null
+      const important = caveats.filter(item => item.severity !== 'info')
+      const info = caveats.filter(item => item.severity === 'info')
       const row = (item, i) => h('li', { key: `${item.code}-${i}` },
         `${item.user_text} 来源：${item.source || '未知'}；日期：${item.as_of || '未知'}`)
       return h('aside', { className: 'xb-caveats', role: 'note' },
-        h('strong', null, '提示'), h('ul', null, caveats.slice(0, 3).map(row)),
-        caveats.length > 3 ? h('details', null,
-          h('summary', null, `展开其余 ${caveats.length - 3} 条提示`),
-          h('ul', null, caveats.slice(3).map(row))) : null)
+        h('strong', null, '提示'), h('ul', null, important.slice(0, 3).map(row)),
+        important.length > 3 ? h('details', null,
+          h('summary', null, `展开其余 ${important.length - 3} 条提示`),
+          h('ul', null, important.slice(3).map(row))) : null,
+        info.length ? h('details', null, h('summary', null, `另有 ${info.length} 条说明`),
+          h('ul', null, info.map(row))) : null)
     }
 
     function MarkdownReport({ markdown, caveats = [], t, onDownload }) {

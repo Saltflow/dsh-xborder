@@ -97,9 +97,10 @@ def test_unknown_cash_needs_explicit_assumption():
     h = history(company("TEST", "consumer", "statement"))
     h.latest.cash = None
     m = build_driver_model(h, {"profile": "statement"}, assumptions(), 7)
-    assert m["status"] == "unavailable" and "可用资金" in m["reason"]
+    assert m["status"] == "unavailable" and "缺少现金余额" in m["reason"]
     m = build_driver_model(h, {"profile": "statement"}, assumptions(), 7, overrides={"available_cash_fin": 0})
     assert m["status"] == "ok"
+    assert m["caveats"][0]["action"] == "assume_cash"
 
 
 def test_scenario_funding_overrides_remain_distinct():

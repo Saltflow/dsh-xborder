@@ -50,7 +50,7 @@ def project_oil(history, scenario, driver, years, data, reference_prices, levy):
     if cash < 0:
         raise ValueError("报价日推算现金出现缺口，需要补充融资或支出资料")
     debt = sum(data["debt_components_mm"]) * 1e6
-    shares = history.current_shares or data["shares"]
+    shares = history.valuation_shares
     if not shares or shares <= 0:
         raise ValueError("油气估值缺少已发行股数")
     fx = data["usd_cny"]

@@ -108,4 +108,4 @@ def test_nonfinancial_report_uses_existing_model_gate(sg_source, monkeypatch, ca
     if cash_present:
         assert bundle.valuations and bundle.valuation_basis != "unavailable"
     else:
-        assert not bundle.valuations and "available_cash_fin" in bundle.driver_model["reason"]
+        assert not bundle.valuations and "缺少现金余额" in bundle.driver_model["reason"]

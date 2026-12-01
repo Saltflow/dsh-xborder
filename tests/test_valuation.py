@@ -48,6 +48,7 @@ def _history(sector: str) -> CompanyHistory:
                 bvps=10.0 + index,
                 equity=(10.0 + index) * 10.0,
                 shares=10.0,
+                cash=0.0,  # Explicit synthetic balance, not missing cash.
                 cfo=20.0,
                 capex=0.0,
                 fcf=20.0,

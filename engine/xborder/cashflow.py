@@ -25,7 +25,9 @@ def resolve_cash_flow(
     if profile in FINANCIAL_PROFILES:
         return "dps", 0.0, warnings
     debt = history.latest.debt
-    cash = history.latest.cash or 0.0
+    cash = history.latest.cash
+    if debt is not None and cash is None:
+        raise ValueError("缺少现金余额，已暂停股权估值及净债务计算；未假设可用现金为0")
     if debt is None:
         warnings.append(
             "有息负债不可得，无法把 FCFF 企业价值调整为股权价值；按数据可用性使用 DPS（终值按所选资产模型计算）"

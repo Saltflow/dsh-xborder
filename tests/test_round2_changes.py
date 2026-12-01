@@ -93,7 +93,7 @@ def test_anomalous_shares_are_preserved_not_replaced() -> None:
     )
     allocation = capital_allocation(history)
     assert allocation["shares_change"] is None
-    assert _share_change(history) == 0.0
+    assert _share_change(history) is None
 
 
 # ---------------------------------------------------------------------------

@@ -77,6 +77,48 @@ test('caveats survive host mapping and render above report with three visible ro
   assert.equal(app.render('CaveatBanner', {caveats: []}), null)
 })
 
+test('A02 A03 A05 A06 engine receipts reach the panel without old prices', () => {
+  const result = spawnSync(python, ['-X', 'utf8', '-c', `import json
+from dataclasses import replace
+from tests.test_workbench import bundle
+from xborder.models import SHARE_ANOMALY_MARKER
+from xborder.valuation import derive_assumptions
+from xborder.config import Settings
+from xborder.cli import _bundle_json
+b = bundle()
+b.target.current_shares = None
+for y in b.target.years: y.flags.append(SHARE_ANOMALY_MARKER)
+b.target.latest.cash = None
+b.assumptions = derive_assumptions(b.target, Settings())
+print(json.dumps(_bundle_json(replace(b))))`], {
+    encoding: 'utf8', env: {...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1'},
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const p = JSON.parse(result.stdout), s = host.summarize(p)
+  assert.equal(p.central, null)
+  assert.equal(s.buyPrice, null)
+  const banner = harness().render('CaveatBanner', {caveats: s.caveats})
+  for (const code of ['A02', 'A03', 'A05', 'A06']) {
+    const c = p.caveats.find(c => c.code === code)
+    assert.ok(c && text(banner).includes(c.user_text))
+    assert.ok(text(banner).includes(c.source) && text(banner).includes(c.as_of))
+  }
+})
+
+test('info caveats default to folded explanations and never displace warnings', () => {
+  const info={code:'note',severity:'info',user_text:'普通说明',source:'来源',as_of:'未知'}
+  const warning={...info,severity:'warning',user_text:'累计值覆盖不全'}
+  const error={...info,severity:'error',user_text:'已暂停估价'}
+  const tree=harness().render('CaveatBanner',{caveats:[info,warning,error]})
+  const visible=tree.children.find(n=>n.type==='ul'), folded=find(tree,n=>n.type==='details')
+  assert.ok(!text(visible).includes(info.user_text))
+  assert.ok(text(visible).includes(warning.user_text) && text(visible).includes(error.user_text))
+  assert.equal(folded.props.open,undefined)
+  assert.ok(text(folded).includes('另有 1 条说明') && text(folded).includes(info.user_text))
+  const only=harness().render('CaveatBanner',{caveats:[info]})
+  assert.equal(only.children.find(n=>n.type==='ul').children.length,0)
+})
+
 test('failed source refresh removes the previous successful price', async () => {
   let fail = false
   const app = harness(async url => ({ok: !fail, json: async () => url.includes('/cached') ?

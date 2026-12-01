@@ -6,7 +6,7 @@ import json
 import pytest
 
 from xborder.cache import Cache, DataUnavailable
-from xborder.caveats import cache_caveats, banner
+from xborder.caveats import cache_caveats, banner, source_fields
 from xborder.cli import _bundle_json
 from xborder.config import Settings
 from xborder.diagnostics import growth_diagnostics
@@ -42,7 +42,7 @@ def test_text_failure_receipt_and_report(tmp_path, monkeypatch, offline):
     receipt = next(e for e in entries if e["url"] == URL)
     assert receipt["retrieved_at"] == response.retrieved_at
     b = replace(bundle(), cache_manifest=entries)
-    item = _bundle_json(b)["caveats"][0]
+    item = next(c for c in _bundle_json(b)["caveats"] if c["code"] == "A01")
     assert item["code"] == "A01" and item["action"] == "use_cache"
     assert item["as_of"] == response.retrieved_at and item["source"] == URL
     assert ("未执行刷新" if offline else "来源刷新失败") in item["user_text"]
@@ -99,7 +99,7 @@ def test_growth_zero_is_observed_but_missing_is_not_zero():
     assumptions = derive_assumptions(h, Settings())
     assert evaluate(h, assumptions, Settings()) == {}
     assert evaluate(h, assumptions, Settings(), bundle().driver_model) == {}
-    assert assumptions.diagnostics["caveats"][0]["replacement_input"] is None
+    assert next(c for c in assumptions.diagnostics["caveats"] if c["code"] == "A04")["replacement_input"] is None
     h.latest_yoy_revenue = 0
     d = growth_diagnostics(h)
     assert d["recent_growth"] == 0 and d["missing_anchors"] == ["长期"]
@@ -121,6 +121,35 @@ def test_banner_collapses_after_three_and_escapes():
     assert html.index("<details>") > html.index("</li>" )
 
 
+@pytest.mark.parametrize('detail', [None, {}, {'ttm': {'components': [1, 2]}},
+    'https://example.test/' + 'a'*120, 'technical '*100, {'provider': '东方财富结构化财务接口'}])
+def test_source_length_and_original_detail(detail):
+    result = source_fields(detail)
+    assert isinstance(result['source'], str) and len(result['source']) <= 120
+    assert not result['source'].startswith(('{', '['))
+    assert result['source_detail'] == detail
+
+
+def test_long_source_url_uses_provider_or_hostname_without_truncating_evidence():
+    url = 'https://example.test/' + 'a'*120
+    notes = dict(main_url=url, provider='东方财富结构化财务接口', ttm={'component': 1})
+    assert source_fields(notes) == dict(source=notes['provider'], source_detail=notes)
+    assert source_fields(url)['source'] == 'example.test 来源（完整地址见 source_detail）'
+    assert source_fields({'ttm': {'component': 1}})['source'].startswith('来源未知')
+
+
+def test_info_is_collapsed_even_before_warning_and_error():
+    info = dict(severity='info', user_text='普通说明', source='来源', as_of='未知')
+    warning = {**info, 'severity': 'warning', 'user_text': '缺年警告'}
+    error = {**info, 'severity': 'error', 'user_text': '已暂停估价'}
+    html = banner([info, warning, error])
+    visible, folded = html.split('<details>', 1)
+    assert '普通说明' not in visible and '缺年警告' in visible and '已暂停估价' in visible
+    assert '另有 1 条说明' in folded and '普通说明' in folded
+    assert '<details open' not in html
+    assert '<li ' not in banner([info]).split('<details>', 1)[0]
+
+
 def test_pipeline_missing_growth_exports_refusal(monkeypatch):
     from xborder import pipeline
     h = _history()
@@ -133,7 +162,7 @@ def test_pipeline_missing_growth_exports_refusal(monkeypatch):
     result = pipeline.build_bundle(h.company, Settings())
     payload = _bundle_json(result)
     assert payload["valuations"] == {} and payload["valuation_basis"] == "unavailable"
-    item = payload["caveats"][0]
+    item = next(c for c in payload["caveats"] if c["code"] == "A04")
     assert item["code"] == "A04" and item["status"] == "missing"
     assert "暂停" in item["user_text"] and item["user_text"] in render_report(result)
     assert payload["diagnostics"]["base_growth"] is None

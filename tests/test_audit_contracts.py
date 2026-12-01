@@ -94,6 +94,7 @@ def generic_history() -> CompanyHistory:
                 shares=10.0,
                 cfo=net_income,
                 capex=0.0,
+                cash=0.0,  # Explicit synthetic balance for arithmetic tests.
                 dps=0.0,
                 roe=net_income / (100 + index * 10),
                 net_margin=0.12,
@@ -206,7 +207,7 @@ def test_a3_nonfinancial_missing_revenue_is_structured_error():
     settings = __import__("xborder.config", fromlist=["Settings"]).Settings()
     assumptions = derive_assumptions(history, settings)
     assert assumptions.base == {}
-    assert assumptions.diagnostics["caveats"][0]["code"] == "A04"
+    assert any(c["code"] == "A04" for c in assumptions.diagnostics["caveats"])
     assert evaluate(history, assumptions, settings) == {}
 
 

@@ -646,6 +646,7 @@ class EastmoneyProvider:
             "interim_balances": _interim_balances(balance, years[-1].period_end, {str(row["REPORT_DATE"])[:10]: row for row in all_main}),
             "statement_note": "A-share annual reports via Eastmoney F10; currency CNY.",
             "current_shares": str(current_shares) if current_shares else "",
+            "shares_as_of": str(main[-1].get("REPORT_DATE") or "")[:10] if main else "",
             "ttm_revenue": str(ttm_revenue) if ttm_revenue is not None else "",
             "ttm_net_income": str(ttm_net_income) if ttm_net_income is not None else "",
             **paired_ttm,

@@ -37,7 +37,7 @@ def sales_cases(history, disclosures):
 
 
 def sales_projection(history, scenario, driver, years):
-    shares = history.current_shares or history.latest.shares
+    shares = history.valuation_shares
     price = history.current_price_fin
     balance = balance_anchor(history)
     filed_years = [y for y in history.years if y.filing_date and y.filing_date <= history.current_price_date]

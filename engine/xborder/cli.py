@@ -15,7 +15,7 @@ from .autoprovider import resolve_target
 from .config import Settings, resolve_peer_keys, settings_for
 from .events import events_from_candidates, save_events
 from .fx import cny_per_unit, in_cny
-from .history import central_price_payload, indexed_trajectory, peer_metrics
+from .history import capital_allocation, central_price_payload, indexed_trajectory, peer_metrics
 from .models import ReportBundle
 from .pipeline import build_bundle, load_data
 from .report import render_report
@@ -220,7 +220,8 @@ def _bundle_json(bundle: ReportBundle) -> dict:
             if bundle.target.company.is_etf
             else [peer_metrics(peer) for peer in bundle.peers]
         ),
-        "central": None if bundle.target.company.is_etf else central_price_payload(bundle.target),
+        "central": None if bundle.target.company.is_etf or not bundle.valuations else central_price_payload(bundle.target),
+        "capital_allocation": None if bundle.target.company.is_etf else capital_allocation(bundle.target),
         "trajectories": (
             None if bundle.target.company.is_etf else _trajectory_payload(bundle)
         ),

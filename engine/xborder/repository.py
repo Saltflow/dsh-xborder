@@ -394,10 +394,11 @@ class ResearchRepository:
         if raw_current_shares:
             try:
                 current_shares = float(raw_current_shares)
+                from math import isfinite
+                if not isfinite(current_shares) or current_shares <= 0:
+                    current_shares = None
             except ValueError:
                 current_shares = None
-        if not current_shares:
-            current_shares = years[-1].shares
         ttm_revenue = None
         ttm_net_income = None
         latest_yoy_revenue = None

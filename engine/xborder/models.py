@@ -294,13 +294,26 @@ class CompanyHistory:
 
     @property
     def market_cap_fin(self) -> float | None:
-        shares = self.current_shares or self.latest.shares
+        shares = self.valuation_shares
         if shares and self.current_price_fin is not None:
             return shares * self.current_price_fin
         return None
 
+    @property
+    def valuation_shares(self) -> float | None:
+        from math import isfinite
+        if self.current_shares is not None and isfinite(self.current_shares) and self.current_shares > 0:
+            return self.current_shares
+        for year in reversed(self.years):
+            if (year.period_end and year.period_end <= self.current_price_date and year.shares
+                    and isfinite(year.shares) and year.shares > 0
+                    and not any(SHARE_ANOMALY_MARKER in flag for flag in year.flags)):
+                return year.shares
+        return None
+
     def to_dict(self) -> dict[str, Any]:
         from .history_status import history_status
+        from .caveats import input_caveats
         status = history_status(self.company, self.years)
         return {
             "company": self.company.key,
@@ -311,6 +324,8 @@ class CompanyHistory:
             "current_price_date": self.current_price_date.isoformat(),
             "current_price_fin": self.current_price_fin,
             "current_shares": self.current_shares,
+            "valuation_shares": self.valuation_shares,
+            "caveats": [] if self.company.is_etf else input_caveats(self),
             "ttm_revenue": self.ttm_revenue,
             "ttm_net_income": self.ttm_net_income,
             "latest_yoy_revenue": self.latest_yoy_revenue,
@@ -440,11 +455,24 @@ class ReportBundle:
     forecast_years: int = Settings.forecast_years
 
     def __post_init__(self):
-        from .caveats import cache_caveats
-        self.caveats = list(self.caveats)
-        for item in cache_caveats(self.cache_manifest):
+        from .caveats import cache_caveats, input_caveats, source_fields
+        from .history import capital_allocation
+        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06")]
+        receipts = [] if self.target.company.is_etf else [*input_caveats(self.target), *capital_allocation(self.target)["caveats"]]
+        cash_receipts = [c for c in self.driver_model.get("caveats", []) if c.get("action") == "assume_cash"]
+        if cash_receipts:
+            receipts = [c for c in receipts if c["code"] != "A03"] + cash_receipts
+        for item in [*cache_caveats(self.cache_manifest), *[c for c in self.assumptions.diagnostics.get("caveats", []) if c.get("code") not in ("A02", "A03")], *receipts]:
             if item not in self.caveats:
                 self.caveats.append(item)
+        self.caveats = [{**c, **source_fields(c.get("source"))} for c in self.caveats]
+        refusals = [c for c in receipts if c.get("action") == "pause_valuation"]
+        if refusals:
+            reason = " ".join(c["user_text"] for c in refusals)
+            self.valuations, self.sensitivity, self.heatmap, self.cross_check = {}, [], {}, {}
+            self.valuation_basis = "unavailable"
+            self.driver_model = {"status": "unavailable", "reason": reason, "scenarios": {}}
+            self.model_failure = [reason]
 
 
 def cagr_from_values(values: Iterable[float], periods: int) -> float | None:

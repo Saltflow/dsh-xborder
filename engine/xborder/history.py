@@ -58,12 +58,38 @@ def growth_summary(history: CompanyHistory) -> dict[str, Any]:
     return summary
 
 
-def capital_allocation(history: CompanyHistory) -> dict[str, float | None]:
-    total_cfo = sum(year.cfo or 0.0 for year in history.years)
-    total_capex = sum(abs(year.capex or 0.0) for year in history.years)
-    total_fcf = sum(year.fcf or 0.0 for year in history.years)
-    total_dividends = sum(year.dividends_paid or 0.0 for year in history.years)
-    total_buybacks = sum(year.buybacks or 0.0 for year in history.years)
+def capital_allocation(history: CompanyHistory) -> dict[str, Any]:
+    from .caveats import source_fields
+    totals, coverage, caveats, originals, labels = {}, {}, [], {}, {}
+    expected = list(range(history.first.year, history.latest.year + 1))
+    for key, field, label in [("total_cfo", "cfo", "CFO"), ("total_capex", "capex", "Capex"),
+                              ("total_fcf", "fcf", "FCF"), ("total_dividends", "dividends_paid", "现金分红"),
+                              ("total_buybacks", "buybacks", "回购")]:
+        pairs = [(y.year, getattr(y, field)) for y in history.years if getattr(y, field) is not None]
+        included = [y for y, value in pairs]
+        missing = sorted(set(expected) - set(included))
+        totals[key] = sum(abs(v) if field == "capex" else v for y, v in pairs) if pairs else None
+        coverage[key] = dict(included_years=included, missing_years=missing,
+                             coverage=len(included) / len(expected), status="missing" if not pairs else "partial" if missing else "complete")
+        if missing:
+            originals[key], labels[key] = dict(pairs), label
+    complete = all(not coverage[k]["missing_years"] for k in ("total_dividends", "total_buybacks", "total_fcf"))
+    if originals:
+        missing = sorted({year for k in originals for year in coverage[k]["missing_years"]})
+        included = sorted(set(expected) - set(missing))
+        affected = [*originals, *([] if complete else ["net_payout_ratio"])]
+        text = (f"累计值覆盖 {len(included)}/{len(expected)} 年，缺 {missing}；"
+                f"受影响指标：{'、'.join(labels.values())}（按这些指标共同完整年份计）。"
+                "各项仍仅合计各自已取得年度，缺失不作零；全缺项合计为空。"
+                + ("分红、回购或FCF覆盖不全，暂停净支付比率。" if not complete else ""))
+        caveats.append(dict(code="A06", severity="warning", action="sum_available_years",
+            trigger="missing", status="partial" if any(originals.values()) else "missing", user_text=text,
+            reason="累计指标年度覆盖不全；仅合计已取得年度，缺失不作零", affected=affected,
+            original_input=originals, replacement_input={**{k: totals[k] for k in originals},
+                                                       **({} if complete else {"net_payout_ratio": None})},
+            included_years=included, missing_years=missing, coverage=len(included)/len(expected),
+            coverage_detail={k: coverage[k] for k in originals},
+            **source_fields(history.source_notes), as_of=history.latest.period_end.isoformat()))
     first, last = history.first, history.latest
 
     def share_quality_ok(year: Any) -> bool:
@@ -80,12 +106,8 @@ def capital_allocation(history: CompanyHistory) -> dict[str, float | None]:
         else None
     )
     return {
-        "total_cfo": total_cfo if total_cfo else None,
-        "total_capex": total_capex if total_capex else None,
-        "total_fcf": total_fcf if total_fcf else None,
-        "total_dividends": total_dividends if total_dividends else None,
-        "total_buybacks": total_buybacks if total_buybacks else None,
-        "net_payout_ratio": safe_div(total_dividends + total_buybacks, total_fcf),
+        **totals, "coverage": coverage, "caveats": caveats,
+        "net_payout_ratio": safe_div(totals["total_dividends"] + totals["total_buybacks"], totals["total_fcf"]) if complete else None,
         "shares_change": shares_change,
     }
 
@@ -142,7 +164,7 @@ def central_price_series(history: CompanyHistory) -> list[dict[str, Any]]:
 def central_price_payload(history: CompanyHistory) -> dict:
     points = central_price_series(history)
     latest = history.latest
-    per_share = latest.bvps if history.company.is_financial else latest.eps
+    per_share = safe_div(latest.equity if history.company.is_financial else latest.net_income, history.valuation_shares)
     rolling = rolling_median([p["multiple"] for p in points if p["year"] > latest.year - 5])
     central_fin = rolling * per_share if rolling is not None and per_share is not None else None
     central_quote = (
@@ -206,18 +228,18 @@ def peer_metrics(history: CompanyHistory) -> dict[str, Any]:
     summary = growth_summary(history)
     latest = history.latest
     ttm_eps = (
-        history.ttm_net_income / history.current_shares
-        if history.ttm_net_income and history.current_shares
+        history.ttm_net_income / history.valuation_shares
+        if history.ttm_net_income and history.valuation_shares
         else None
     )
     current_pe = (
         safe_div(history.current_price_fin, ttm_eps)
         if ttm_eps and ttm_eps > 0
-        else (safe_div(history.current_price_fin, latest.eps) if latest.eps and latest.eps > 0 else None)
+        else safe_div(history.market_cap_fin, latest.net_income) if latest.net_income and latest.net_income > 0 else None
     )
     current_pb = (
-        safe_div(history.current_price_fin, latest.bvps)
-        if latest.bvps and latest.bvps > 0
+        safe_div(history.market_cap_fin, latest.equity)
+        if latest.equity and latest.equity > 0
         else None
     )
     current_yield = (
@@ -225,6 +247,8 @@ def peer_metrics(history: CompanyHistory) -> dict[str, Any]:
         if history.current_price_fin is not None and history.current_price_fin > 0
         else None
     )
+    if not history.valuation_shares:
+        current_pe = current_pb = ttm_eps = None
     return {
         **summary,
         "name": history.company.name,
@@ -239,7 +263,7 @@ def peer_metrics(history: CompanyHistory) -> dict[str, Any]:
         "current_price_cny": in_cny(history.current_price, history.company.price_currency),
         "latest_eps": latest.eps,
         "latest_bvps": latest.bvps,
-        "current_eps": ttm_eps if ttm_eps is not None else latest.eps,
+        "current_eps": ttm_eps if ttm_eps is not None else safe_div(latest.net_income, history.valuation_shares),
         "basis": "ttm_net_income" if ttm_eps is not None else "annual_eps",
         "as_of": history.current_price_date.isoformat(),
         "current_price": history.current_price,

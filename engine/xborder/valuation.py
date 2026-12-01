@@ -52,7 +52,7 @@ def _first_available(*values: float | None) -> float:
     return next(value for value in values if value is not None)
 
 
-def _share_change(history: CompanyHistory) -> float:
+def _share_change(history: CompanyHistory) -> float | None:
     changes: list[float] = []
     for previous, current in zip(history.years, history.years[1:]):
         flagged = any(
@@ -62,10 +62,12 @@ def _share_change(history: CompanyHistory) -> float:
         if flagged:
             # Suspended: the original share field is preserved but unreliable.
             continue
-        if previous.shares and current.shares and previous.shares > 0:
+        if (current.year == previous.year + 1 and previous.shares and current.shares
+                and isfinite(previous.shares) and isfinite(current.shares)
+                and previous.shares > 0 and current.shares > 0):
             changes.append(current.shares / previous.shares - 1.0)
     if not changes:
-        return 0.0
+        return None
     return median(changes)
 
 
@@ -76,16 +78,22 @@ def derive_assumptions(
 ) -> Assumptions:
     company = history.company
     shares_change = _share_change(history)
-    buyback = -shares_change
+    buyback = -shares_change if shares_change is not None else None
     diagnostics = growth_diagnostics(
         history,
         events,
         require_revenue=company.sector != "financial",
     )
 
+    from .caveats import input_caveats, share_change_caveat
+    diagnostics["caveats"] = input_caveats(history)
+    diagnostics["share_change_observed"] = shares_change
+    if shares_change is None:
+        diagnostics["caveats"].append(share_change_caveat(history))
+
     if company.sector in ("energy", "consumer", "generic") and diagnostics.get("base_growth") is None:
         from .caveats import growth_caveat
-        diagnostics["caveats"] = [growth_caveat(history, diagnostics)]
+        diagnostics["caveats"].append(growth_caveat(history, diagnostics))
         return Assumptions(sector=company.sector, base={}, low={}, high={}, diagnostics=diagnostics)
 
     if company.sector in ("energy", "consumer", "generic"):
@@ -209,14 +217,9 @@ def derive_assumptions(
 
 
 def _safe_shares(history: CompanyHistory) -> float:
-    latest = history.latest
-    if history.current_shares:
-        return history.current_shares
-    if latest.shares:
-        return latest.shares
-    if latest.net_income and latest.eps and latest.eps > 0:
-        return latest.net_income / latest.eps
-    raise ValueError("cannot derive share count")
+    if history.valuation_shares:
+        return history.valuation_shares
+    raise ValueError("无可用股数，已暂停估价")
 
 
 def apply_overrides(
@@ -258,7 +261,9 @@ def project(
     if overrides:
         drivers.update(overrides)
     years = int(forecast_years or assumptions.fixed.get("forecast_years", 7))
-    buyback = assumptions.fixed.get("buyback", 0.0)
+    buyback = assumptions.fixed.get("buyback")
+    if buyback is None:
+        buyback = 0.0  # A05 explicit policy; the observation remains None.
     buyback_price = assumptions.fixed.get(
         "buyback_price_fin", history.current_price_fin
     )
@@ -266,6 +271,13 @@ def project(
     shares0 = _safe_shares(history)
     warnings: list[str] = []
     rows: list[ProjectionYear] = []
+    if assumptions.fixed.get("buyback") is None:
+        from .caveats import share_change_caveat
+        receipt = share_change_caveat(history)
+        receipts = assumptions.diagnostics.setdefault("caveats", [])
+        if receipt not in receipts:
+            receipts.append(receipt)
+        warnings.append(f"{receipt['user_text']} 来源：{receipt['source']}；日期：{receipt['as_of']}")
 
     if assumptions.sector == "financial":
         bvps0 = latest.bvps or (latest.equity / shares0 if latest.equity else None)
@@ -346,7 +358,9 @@ def project(
             )
 
         equity = latest.equity or (latest.bvps * shares0 if latest.bvps else 0.0)
-        cash = latest.cash or 0.0
+        if latest.cash is None:
+            raise ValueError("缺少现金余额，已暂停股权估值")
+        cash = latest.cash
         for t in range(1, years + 1):
             revenue = revenue0 * ((1.0 + growth) ** t)
             net_income = revenue * margin
@@ -840,8 +854,11 @@ def evaluate(
     yields an empty result instead of silently falling back to the generic
     projection.  Omitting ``driver_model`` keeps the legacy generic API.
     """
-    if any(item.get("code") == "A04" and item.get("action") == "pause_valuation"
-           for item in assumptions.diagnostics.get("caveats", [])):
+    from .caveats import input_caveats
+    cash_assumed = any(c.get("action") == "assume_cash" for c in (driver_model or {}).get("caveats", []))
+    if any(item.get("action") == "pause_valuation"
+           and not (item.get("code") == "A03" and cash_assumed)
+           for item in [*input_caveats(history), *assumptions.diagnostics.get("caveats", [])]):
         return {}
     if driver_model is not None and (driver_model or {}).get("status") != "ok":
         return {}
@@ -1077,6 +1094,11 @@ def sensitivity(
     of that same chain.
     """
 
+    from .caveats import input_caveats
+    cash_assumed = any(c.get("action") == "assume_cash" for c in (driver_model or {}).get("caveats", []))
+    if any(c["action"] == "pause_valuation" and not (c["code"] == "A03" and cash_assumed)
+           for c in input_caveats(history)):
+        return []
     if (driver_model or {}).get("profile") == "tech_cycle":
         return []  # Sourced scenarios cannot be silently perturbed as statement drivers.
     chain = ProjectionChain(history, assumptions, settings, driver_model, industry_panel)

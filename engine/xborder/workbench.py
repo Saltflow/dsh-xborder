@@ -492,6 +492,10 @@ def calculate(request):
 
 def _calculate_stock(request):
     bundle = restore(request["snapshot"])
+    from .caveats import input_caveats
+    if any(c["action"] == "pause_valuation" for c in input_caveats(bundle.target)):
+        bundle.workbench = prepare(bundle, request["snapshot"], request)
+        return bundle
     if request.get("dividend_input") is not None and request.get("action") != "tax_reference":
         raise ValueError("公告股息只用于独立扣税参考，不能替换预测现金流")
     if request.get("action") == "tax_reference":

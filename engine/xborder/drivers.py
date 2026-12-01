@@ -8,6 +8,7 @@ never silently replaced with another valuation model.
 from __future__ import annotations
 
 from copy import deepcopy
+import math
 from dataclasses import dataclass
 from datetime import date, timedelta
 from functools import partial
@@ -943,7 +944,7 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
         raise ValueError("采掘年度现金计划须从储量基准日起按完整年度连续预测")
     for index, row in enumerate(rows_data, 1):
         row.update(anniversary_period(quoted, index))
-    shares = history.current_shares if history.current_shares is not None else history.latest.shares
+    shares = history.valuation_shares
     if isinstance(shares, bool) or not isinstance(shares, (int, float)) or not isfinite(shares) or shares <= 0:
         raise ValueError("采掘业务估值缺少有效股本")
     basis = {"fcff_total": "fcff", "fcfe_total": "fcfe", "dps_per_share": "dps"}[data["basis"]]
@@ -1010,7 +1011,7 @@ def _project(
                                                   equity=latest.equity, cash=latest.cash)
         if balance["equity"] is not None:
             equity0 = balance["equity"]
-    shares = history.current_shares or latest.shares or 0.0
+    shares = history.valuation_shares
     if shares <= 0:
         raise ValueError("driver model needs shares")
     payout = float(assumptions.scenario(scenario).get("payout", 0.0))
@@ -1631,6 +1632,24 @@ def build_driver_model(
     project_overrides: dict | None = None,
 ) -> dict[str, Any] | None:
     requested_profile = panel["profile"]
+    from .caveats import input_caveats
+    cash_receipts = []
+    if history.latest.cash is None and requested_profile == "statement" and "available_cash_fin" in (overrides or {}):
+        cash = overrides["available_cash_fin"]
+        if not isinstance(cash, (int, float)) or not math.isfinite(cash) or cash < 0:
+            raise ValueError("可用现金假设必须是非负有限数值")
+        cash_receipts = [c for c in input_caveats(history) if c["code"] == "A03"]
+        for c in cash_receipts:
+            c.update(action="assume_cash", status="assumed", severity="warning", replacement_input=cash,
+                     reason="现金余额缺失；用户显式传入替代假设",
+                     user_text=f"用户显式假设可用现金为 {cash}，据此计算股权价值；不是已核实现金或净债务。",
+                     source="用户输入（假设）", as_of=date.today().isoformat())
+        history = deepcopy(history)
+        history.latest.cash = cash
+    refusals = [c for c in input_caveats(history) if c["action"] == "pause_valuation"]
+    if refusals:
+        return dict(profile=requested_profile, status="unavailable", scenarios={},
+                    reason=" ".join(c["user_text"] for c in refusals), caveats=refusals)
     from . import tech_cycle
     if tech_cycle.applies(history.company, panel):
         return tech_cycle.build(history, tech_cycle.HORIZON, overrides)
@@ -1751,6 +1770,7 @@ def build_driver_model(
     return {
         "profile": profile,
         "project_overrides": project_overrides or {},
+        "caveats": cash_receipts,
         "profile_label": PROFILE_DRIVER_LABELS.get(profile, profile),
         "status": "ok",
         "lookback_years": lookback,

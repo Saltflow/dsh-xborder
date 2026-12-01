@@ -501,15 +501,15 @@ def _growth_table(history: CompanyHistory) -> str:
 def _capital_table(history: CompanyHistory) -> str:
     allocation = capital_allocation(history)
     rows = [
-        ["累计 CFO", _money(allocation["total_cfo"], history.company.financial_currency)],
-        ["累计 Capex", _money(allocation["total_capex"], history.company.financial_currency)],
-        ["累计 FCF", _money(allocation["total_fcf"], history.company.financial_currency)],
-        ["累计现金分红", _money(allocation["total_dividends"], history.company.financial_currency)],
-        ["累计回购", _money(allocation["total_buybacks"], history.company.financial_currency)],
+        ["已取得年度合计 CFO", _money(allocation["total_cfo"], history.company.financial_currency)],
+        ["已取得年度合计 Capex", _money(allocation["total_capex"], history.company.financial_currency)],
+        ["已取得年度合计 FCF", _money(allocation["total_fcf"], history.company.financial_currency)],
+        ["已取得年度合计现金分红", _money(allocation["total_dividends"], history.company.financial_currency)],
+        ["已取得年度合计回购", _money(allocation["total_buybacks"], history.company.financial_currency)],
         ["(分红+回购)/FCF", _pct(allocation["net_payout_ratio"])],
         ["股本变化", _pct(allocation["shares_change"])],
     ]
-    return md_table(["项目", "金额 / 比例"], rows)
+    return md_table(["项目", "金额 / 比例"], rows) + "\n\n" + "\n\n".join(c["user_text"] for c in allocation["caveats"])
 
 
 def _attribution_table(history: CompanyHistory) -> str:
@@ -1394,7 +1394,7 @@ def _chart_data_section(bundle: ReportBundle) -> str:
     lines.append("")
     central_rows = []
     central = central_price_payload(history)
-    central_series = central["points"]
+    central_series = central["points"] if bundle.valuations else []
     for row in central_series:
         central_rows.append(
             [
