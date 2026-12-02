@@ -21,6 +21,69 @@ const workspace = payload.workbench
 const summary = host.summarize(payload)
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
+for (const mode of ['derived', 'conflict', 'missing']) {
+test(`R03 ${mode} and R05 reuse agree in JSON, report and panel`, () => {
+  const result = spawnSync(python, ['-B', '-c', `import json
+from dataclasses import replace
+from datetime import date
+from tests.test_report_batch2 import BankSource
+from tests.test_workbench import bundle
+from xborder.identity import known_company
+from xborder.industry import bank_panel
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b = bundle('bank', 'financial', True)
+_bundle_json(b)
+b.target.company = known_company('03968.HK')
+b.industry['tier2'] = bank_panel(BankSource(), b.target.company, date(2026,12,2))
+b.target.current_shares = b.target.latest.shares * 1.3
+b.target.latest.sources['shares'] = 'eastmoney:TOTAL_SHARE' if '${mode}' == 'conflict' else 'derived:equity/BPS'
+b.target.source_notes['shares_as_of'] = b.target.latest.period_end.isoformat()
+if '${mode}' == 'missing':
+    b.target.current_shares = None
+    for y in b.target.years: y.sources['shares'] = 'derived:equity/BPS'
+b = replace(b)
+print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
+    encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const data = JSON.parse(result.stdout), s = host.summarize(data.payload)
+  assert.equal(s.buyPrice !== null, mode === 'derived')
+  assert.equal(data.payload.central !== null, mode === 'derived')
+  assert.equal(Object.keys(data.payload.workbench.prices || {}).length > 0, mode === 'derived')
+  const share = data.payload.caveats.find(c => c.code === 'A02')
+  assert.equal(share.status, mode === 'derived' ? 'cross_check_unreliable' : mode)
+  const banner = harness().render('CaveatBanner', { caveats: s.caveats })
+  for (const code of ['A02', 'R05']) {
+    const c = data.payload.caveats.find(c => c.code === code)
+    assert.ok(text(banner).includes(c.user_text) && data.report.includes(c.user_text))
+    assert.ok(text(banner).includes(c.source) && text(banner).includes(c.as_of))
+  }
+})
+}
+
+test('bank tax policy remains visible in report and panel from the real JSON receipt', () => {
+  const result = spawnSync(python, ['-B', '-c', `import json
+from tests.test_workbench import bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b = bundle('bank', 'financial', True)
+print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
+    encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const data = JSON.parse(result.stdout)
+  const receipt = data.payload.caveats.find(c => c.code === 'R04')
+  const mapped = host.summarize(data.payload)
+  const banner = harness().render('CaveatBanner', { caveats: mapped.caveats })
+  for (const value of [receipt.user_text, receipt.source, receipt.as_of]) {
+    assert.ok(text(banner).includes(value))
+    assert.ok(data.report.includes(value))
+  }
+  assert.ok(receipt.user_text.includes('按 25% 税率假设估算'))
+  assert.equal(data.payload.workbench.traces.base.years[0].calculation.tax_rate, .25)
+})
+
 function harness(fetcher = async () => { throw Error('unexpected request') }) {
   const state = [], refs = [], deps = []
   let cursor = 0, effects = [], client

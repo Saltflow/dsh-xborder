@@ -192,7 +192,7 @@ class ResearchRepository:
                 flags.append(
                     f"FY{year.year}: 年报期末股本 {year.shares / 1e9:.2f}bn 与当前总股本 "
                     f"{current_shares / 1e9:.2f}bn 偏差 {deviation * 100:+.1f}%（>20%），"
-                    "但与 EPS 隐含股本一致，视为真实股本变动，未回退；"
+                    "与 EPS 隐含股本接近仍不能证明真实股本变动；保留原值，未回退；"
                     "跨期市值/每股比较需注意"
                 )
                 continue
@@ -454,7 +454,7 @@ class ResearchRepository:
                 f"当前股本 {current_shares / 1e9:.2f}bn 与最新年报期末股本 "
                 f"{years[-1].shares / 1e9:.2f}bn 相差 "
                 f"{(current_shares / years[-1].shares - 1) * 100:+.1f}%；"
-                "前瞻每股指标使用当前股本，历史EPS仍为年报口径，需注意可比性"
+                "两套股数保留原值；分母选择与暂停条件见股数口径表，历史EPS保留披露值"
             )
         if len(years) < self.settings.history_years:
             flags.append(

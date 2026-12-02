@@ -519,6 +519,7 @@ def build_bundle(
 
     event_set = load_events(target.company.key)
     assumptions = derive_assumptions(target, settings, event_set)
+    industry = build_industry_panel(target, peers, None if target.company.market == "SG" else repo.eastmoney)
     refusals = [c for c in assumptions.diagnostics.get("caveats", []) if c["action"] == "pause_valuation"]
     if "available_cash_fin" in (driver_overrides or {}):
         refusals = [c for c in refusals if c["code"] != "A03"]
@@ -529,12 +530,12 @@ def build_bundle(
             risks=risks_for(target.company), model_failure=[reason],
             diagnostics=assumptions.diagnostics, caveats=assumptions.diagnostics["caveats"],
             cache_manifest=repo.cache.manifest(), events=event_set.to_dict(),
-            driver_model={"status": "unavailable", "reason": reason, "scenarios": {}},
+            industry=industry,
+            driver_model={"profile": industry.get("profile"), "status": "unavailable", "reason": reason, "scenarios": {}},
             valuation_basis="unavailable", hurdles=settings.hurdles, forecast_years=settings.forecast_years)
     if overrides:
         assumptions = apply_overrides(assumptions, overrides)
     sg_financial = target.company.market == "SG" and target.company.is_financial
-    industry = build_industry_panel(target, peers, None if target.company.market == "SG" else repo.eastmoney)
     if sg_financial and industry.get("profile") == "generic":
         driver_model = dict(profile="generic", status="unavailable", scenarios={},
                             reason="SG 金融公司缺少可核验的金融专用模型/KPI；未使用工业 statement 路径")

@@ -5,6 +5,30 @@ from math import isfinite
 from urllib.parse import urlsplit
 
 
+def bank_tax_caveat(bundle):
+    """Disclose the existing bank policy using the actual calculation trace."""
+    if bundle.driver_model.get("profile") != "bank" or not bundle.valuations:
+        return []
+    paths = [v.projection.bridge.get("operating_path", []) for v in bundle.valuations.values()]
+    rows = [r for path in paths for r in path]
+    verified = (all(paths) and all(isinstance(r.get("tax_rate"), (int, float))
+                and isfinite(r["tax_rate"]) for r in rows))
+    rates = sorted({r["tax_rate"] for r in rows}) if verified else []
+    periods = sorted({f"{r.get('period_start') or '起日未知'} 至 {r.get('period_end') or r['year']}" for r in rows})
+    span = (f"{periods[0].split(' 至 ')[0]} 至 {periods[-1].split(' 至 ')[-1]}（逐期）" if periods else "期间未知")
+    source = "XBorder 银行简化代理固定税率政策（假设；披露版本 v1 / 2026-12-02；原始设定日期未知）"
+    reason = "银行简化利润桥采用固定研究税率，未以公司逐期有效税率或税务资料校准"
+    text = (("按 " + "/".join(f"{r:.0%}" for r in rates) + " 税率假设估算") if verified else
+            "税率轨迹缺失或无效，税率说明不可核验；未补为零或默认25%")
+    text += (f"；适用三情景预测期间：{span}。{reason}；影响税前利润还原、额外拨备压力税后额、"
+             f"利润、分红及估值。依据：{source}，不是外部事实或公司实际税率。")
+    return [dict(code="R04", severity="warning", action="disclose_tax_policy", status="assumed" if verified else "unverified",
+                 trigger="bank_fixed_tax_policy" if verified else "missing_or_invalid_trace", user_text=text, reason=reason,
+                 original_input=None, replacement_input=rates or None, source=source, as_of="2026-12-02",
+                 periods=periods, input_path="driver_model.projections.*.bridge.operating_path.*.tax_rate",
+                 affected=["税前利润还原", "额外拨备压力税后额", "预测利润", "分红", "估值"])]
+
+
 def source_fields(detail):
     """Keep the display source short without losing its original evidence."""
     value = detail
@@ -47,30 +71,15 @@ def input_caveats(history):
             affected=["资产负债表", "归母权益", "股权估值", "每股买入价"],
             original_input=receipt, replacement_input=None,
             source=f"Eastmoney {balance['template']}", as_of=receipt.get("notice_date") or "未知"))
-    shares = history.valuation_shares
-    if shares is None:
-        add("A02", "无可用且有观察日期的股数，已暂停每股估值、市值及当前PE/PB。",
-            ["每股估值", "市值", "当前PE/PB"], history.current_shares, None, "未知", "missing", source)
-    elif history.current_shares is None or not isfinite(history.current_shares) or history.current_shares <= 0:
-        period = next(y for y in reversed(history.years) if y.shares == shares and y.period_end <= history.current_price_date
-                      and not any(SHARE_ANOMALY_MARKER in f for f in y.flags))
-        as_of = period.period_end.isoformat()
-        add("A02", f"使用 {as_of} 期末股本，未核实至报价日；每股估值、市值和当前PE/PB采用该股数。",
-            ["每股估值", "市值", "当前PE/PB"], history.current_shares, shares, as_of, "substituted",
-            period.sources or source)
-    elif history.source_notes.get("shares_as_of"):
-        as_of = history.source_notes["shares_as_of"]
-        add("A02", f"使用 {as_of} 期末股本，未核实至报价日；每股估值、市值和当前PE/PB采用该股数。",
-            ["每股估值", "市值", "当前PE/PB"], history.current_shares, shares, as_of, "substituted", source)
-    else:
-        add("A02", "使用来源提供的当前股数字段，观察日期未知，未核实至报价日；影响每股估值、市值和当前PE/PB。",
-            ["每股估值", "市值", "当前PE/PB"], history.current_shares, shares, "未知", "unverified", source)
-        result[-1]["action"] = "use_reported_shares"
+    from .shares import share_caveat
+    result.append(share_caveat(history))
     if not history.company.is_financial and history.latest.cash is None:
         add("A03", "缺少现金余额，已暂停股权估值及净债务计算；未假设可用现金为0。",
             ["股权估值", "净债务"], dict(cash=None, debt=history.latest.debt), None,
             history.latest.period_end.isoformat(), "missing", history.latest.sources or source)
     for item in result:
+        if item["code"] == "A02":
+            continue
         item["trigger"] = ("invalid" if item["code"] == "A02" and history.current_shares is not None
                            and (not isfinite(history.current_shares) or history.current_shares <= 0)
                            else "missing" if item["original_input"] is None or item["code"] == "A03"

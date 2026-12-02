@@ -473,7 +473,7 @@ def test_repository_share_fallback_and_ah_alignment(tmp_path, monkeypatch):
 def test_repository_share_fallback_keeps_corroborated_share_change():
     repo = ResearchRepository(settings_for(offline=True))
     # Year-end 20bn against current 10bn, but EPS-implied shares are also 20bn:
-    # a real placement/restructuring change, not a corrupted share field.
+    # This corroborates neither the date nor an actual placement/restructuring.
     years = [
         FiscalYear(
             year=2020,
@@ -488,6 +488,7 @@ def test_repository_share_fallback_keeps_corroborated_share_change():
     flags = repo._reconcile_annual_shares(years, 10.0)
     assert years[0].shares == pytest.approx(20.0)
     assert flags and "未回退" in flags[0] and ">20%" in flags[0]
+    assert "不能证明真实股本变动" in flags[0]
 
 
 def test_repository_load_company_preserves_anomalous_share_field(

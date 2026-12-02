@@ -427,7 +427,8 @@ class EastmoneyProvider:
             )
         origin = dict(url=response.url, retrieved_at=response.retrieved_at, sha256=response.sha256,
                       stale=response.stale, refresh_failed=response.refresh_failed)
-        return [{**row, **({"_balance_source": origin} if report_name in A_BALANCES else {})}
+        return [{**row, **({"_balance_source": origin} if report_name in A_BALANCES else {}),
+                 **({"_source": origin} if report_name == A_MAIN else {})}
                 for row in rows if isinstance(row, dict)]
 
     def _a_dividends(self, code: str) -> dict[int, tuple[float, str]]:
@@ -599,7 +600,7 @@ class EastmoneyProvider:
                     flags.append(
                         f"EPS 隐含加权股本({implied_shares / 1e9:.2f}bn)与期末股本字段"
                         f"({shares / 1e9:.2f}bn)差异>3%；期末股本字段可能为股本金额或"
-                        "加权口径，市值/PE 应使用当前总股本"
+                        "加权口径；市值/PE 分母需通过股数冲突检查"
                     )
 
             sources = {
@@ -609,6 +610,11 @@ class EastmoneyProvider:
                 "bvps": "eastmoney:A-share main indicators",
                 "equity": "eastmoney:A-share balance sheet",
                 "shares": shares_source,
+                "shares_evidence": json.dumps(dict(source=f"Eastmoney {balance_template} TOTAL_PARENT_EQUITY / {A_MAIN} BPS",
+                    period_end=key, equity=equity, bps=bvps, total_share=latest_share_count,
+                    main_notice_date=str(row.get("NOTICE_DATE") or "未知")[:10],
+                    balance_notice_date=str(bal.get("NOTICE_DATE") or "未知")[:10],
+                    main_source=row.get("_source", {}), balance_source=bal.get("_balance_source", {})), ensure_ascii=False),
                 "gross_margin": gross_margin_source,
                 "cfo": "eastmoney:A-share cash-flow statement",
                 "capex": "eastmoney:A-share cash-flow statement",
@@ -662,7 +668,9 @@ class EastmoneyProvider:
 
         if not years:
             raise DataUnavailable(f"no annual A-share data for {company.key}")
-        current_shares = _first(main[-1].get("TOTAL_SHARE")) if main else None
+        share_row = max((r for r in all_main if _date(r)), key=lambda r: _date(r), default={})
+        share_period = str(share_row.get("REPORT_DATE") or "未知")[:10]
+        current_shares = _first(share_row.get("TOTAL_SHARE"))
         paired_ttm = _paired_ttm(all_main)
         ttm_revenue = paired_ttm.pop("ttm_revenue")
         ttm_net_income = paired_ttm.pop("ttm_net_income")
@@ -706,7 +714,16 @@ class EastmoneyProvider:
                 "CASH_DEPOSIT_PBC" if profile == "bank" else "MONETARYFUNDS", balance_template),
             "statement_note": "A-share annual reports via Eastmoney F10; currency CNY.",
             "current_shares": str(current_shares) if current_shares else "",
-            "shares_as_of": str(main[-1].get("REPORT_DATE") or "")[:10] if main else "",
+            "shares_as_of": share_period,  # Disclosure period, not a claim of live shares at quote time.
+            "current_shares_evidence": json.dumps(dict(source=f"Eastmoney {A_MAIN} TOTAL_SHARE ({company.key})",
+                field="TOTAL_SHARE", value=current_shares, authority="direct_disclosure",
+                observed_at=share_period, record_period=share_period,
+                notice_date=str(share_row.get("NOTICE_DATE") or "未知")[:10],
+                update_date=str(share_row.get("UPDATE_DATE") or "未知")[:10],
+                origin=share_row.get("_source", {}),
+                observations=[dict(value=_to_float(r.get("TOTAL_SHARE")), period=share_period,
+                                   source=f"Eastmoney {A_MAIN} TOTAL_SHARE", notice_date=str(r.get("NOTICE_DATE") or "未知")[:10])
+                              for r in all_main if str(r.get("REPORT_DATE") or "")[:10] == share_period]), ensure_ascii=False),
             "ttm_revenue": str(ttm_revenue) if ttm_revenue is not None else "",
             "ttm_net_income": str(ttm_net_income) if ttm_net_income is not None else "",
             **paired_ttm,

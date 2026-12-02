@@ -18,6 +18,7 @@ def test_quote_bridge_replacement_and_segment_cash(ticker):
     h = history(company)
     h.current_price_date = date(2026,11,26)
     h.current_shares = data["oil_disclosures"]["shares"]
+    h.latest.shares = h.current_shares  # Keep this cost/reserve fixture on one share scale.
     panel = dict(profile="oil_gas", tier2=data)
 
     def projection(**params):
@@ -67,6 +68,7 @@ def test_oil_cost_matches_profit_period_and_levy_is_separate(ticker):
     h.current_price_date = date(2026, 11, 26)
     actual = tier["oil_disclosures"]
     h.current_shares = actual["shares"]
+    h.latest.shares = h.current_shares  # The generic history otherwise has only 10 shares.
     model = build_driver_model(h, dict(profile="oil_gas", tier2=tier), assumptions(), 7)
     projection = model["projections"]["base"]
     oil = projection.bridge["oil_reserves"]

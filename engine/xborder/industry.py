@@ -365,15 +365,56 @@ def _annual_bank_rows(provider: Any, company: Company) -> list[dict[str, Any]]:
     return annual[-MAX_YEARS:]
 
 
-def bank_panel(provider: Any, company: Company) -> dict[str, Any]:
+def bank_panel(provider: Any, company: Company, as_of=None) -> dict[str, Any]:
+    from .identity import identity_payload, issuer_key, known_company
+    from .util import parse_date
+    source_company, reuse = company, []
     try:
-        rows = _annual_bank_rows(provider, company)
+        if company.market == "HK":
+            candidates = [known_company(key) for key in identity_payload(company).get("listings", [])
+                          if key.endswith((".SS", ".SZ"))]
+            candidates = [c for c in candidates if c and issuer_key(c) == issuer_key(company)]
+            if len(candidates) != 1:
+                raise ValueError("未核实唯一的同发行人A股经营资料映射；H股NIM年度序列不可用")
+            source_company = candidates[0]
+            if source_company.financial_currency != company.financial_currency:
+                raise ValueError("A/H财报币种不一致，经营指标口径未核实，不能复用")
+        rows = _annual_bank_rows(provider, source_company)
+        if source_company is not company:
+            code = (source_company.eastmoney or source_company.key).replace(".SS", ".SH")
+            if not rows or any(r.get("SECUCODE") != code for r in rows):
+                raise ValueError("A股经营来源返回的证券身份不匹配，不能复用")
+            if any(r.get("_source", {}).get(k) for r in rows for k in ("stale", "refresh_failed")):
+                raise ValueError("A股经营指标来源已过期或刷新失败，不能复用为当前经营证据")
+            eligible = []
+            for row in rows:
+                notice = parse_date(str(row.get("NOTICE_DATE") or "")[:10])
+                updated = parse_date(str(row.get("UPDATE_DATE") or "")[:10])
+                if as_of and notice and notice <= as_of and (not updated or updated <= as_of):
+                    eligible.append(row)
+            rows = eligible
+            if not any(_number(r.get("NET_INTEREST_MARGIN")) is not None for r in rows):
+                raise ValueError("A股来源缺少报价日前已披露且可核验日期的NIM年度序列，不能复用")
+            dates = [str(r["REPORT_DATE"])[:10] for r in rows]
+            text = (f"使用 A 股报表口径的经营指标：{company.key} 与 {source_company.key} 为同一登记发行人；"
+                    f"复用 {dates[0]} 至 {dates[-1]} 的NIM、不良率、拨贷比、资本充足率及ROE可得字段。"
+                    "H股证券代码不适用于A股F10查询；报价、币种及估值仍按所选H股独立计算，未换算A股估值填入H股。")
+            reuse = [dict(code="R05", severity="warning", action="reuse_issuer_operating_metrics", status="reused",
+                trigger="hk_listing_on_a_share_kpi_endpoint", user_text=text,
+                reason="已登记同发行人A/H关系且财报币种一致，来源证券及披露日期通过核验；仅复用经营指标",
+                original_input=company.key, replacement_input=source_company.key,
+                source="Eastmoney F10 RPT_F10_FINANCE_MAINFINADATA；发行人依据：XBorder A/H身份登记（登记日期未知）",
+                as_of=dates[-1], issuer_id=issuer_key(company),
+                observations=[{k: r.get(k) for k in ("SECUCODE", "ORG_CODE", "REPORT_DATE", "NOTICE_DATE", "UPDATE_DATE", "_source",
+                              *(field for _, _, field in BANK_FIELDS))} for r in rows],
+                affected=["NIM", "不良率", "拨贷比", "资本充足率", "ROE", "三情景经营参数"])]
     except Exception as error:  # provider/cache/network failures stay explicit
         return {
             "key": "bank",
             "label": "银行",
             "status": "unavailable",
             "reason": f"F10 主要指标不可用：{error}",
+            "selected_security": company.key, "source_security": source_company.key,
             "metrics": [],
         }
     metrics: list[dict[str, Any]] = []
@@ -390,6 +431,8 @@ def bank_panel(provider: Any, company: Company) -> dict[str, Any]:
                     "period": f"FY{str(row.get('REPORT_DATE', ''))[:4]}",
                     "year": int(str(row.get("REPORT_DATE", ""))[:4]),
                     "value": value,
+                    "period_end": str(row.get("REPORT_DATE") or "未知")[:10],
+                    "notice_date": str(row.get("NOTICE_DATE") or "未知")[:10],
                 }
             )
         stats = _stats(points)
@@ -408,6 +451,8 @@ def bank_panel(provider: Any, company: Company) -> dict[str, Any]:
         "label": "银行",
         "status": "ok" if metrics else "missing",
         "metrics": metrics,
+        "caveats": reuse,
+        "selected_security": company.key, "source_security": source_company.key,
         "notes": [
             "净息差、不良率、拨贷比、核心一级资本充足率、ROE 为 F10 主要指标口径。",
             "信用成本没有直接字段，本次不臆造；如需使用，应从利润表/贷款平均余额推导。",
@@ -624,7 +669,7 @@ def build_industry_panel(
         tier2 = _nuclear_panel(target.company)
         notes.append("核电采用上市前评估值/交易桥接，不把旧东方能源历史当作核电历史。")
     elif profile == "bank" and provider is not None:
-        tier2 = bank_panel(provider, target.company)
+        tier2 = bank_panel(provider, target.company, target.current_price_date)
     else:
         tier2 = _curated_panel(target.company, profile)
     if profile == "insurance" and provider is not None and tier2.get("insurance_disclosures"):

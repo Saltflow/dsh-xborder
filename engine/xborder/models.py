@@ -301,19 +301,15 @@ class CompanyHistory:
 
     @property
     def valuation_shares(self) -> float | None:
-        from math import isfinite
-        if self.current_shares is not None and isfinite(self.current_shares) and self.current_shares > 0:
-            return self.current_shares
-        for year in reversed(self.years):
-            if (year.period_end and year.period_end <= self.current_price_date and year.shares
-                    and isfinite(year.shares) and year.shares > 0
-                    and not any(SHARE_ANOMALY_MARKER in flag for flag in year.flags)):
-                return year.shares
-        return None
+        from .shares import share_basis
+        if not self.years:
+            return None
+        return share_basis(self)["selected_value"]
 
     def to_dict(self) -> dict[str, Any]:
         from .history_status import history_status
         from .caveats import input_caveats
+        from .shares import share_basis
         status = history_status(self.company, self.years)
         return {
             "company": self.company.key,
@@ -325,6 +321,7 @@ class CompanyHistory:
             "current_price_fin": self.current_price_fin,
             "current_shares": self.current_shares,
             "valuation_shares": self.valuation_shares,
+            "share_basis": share_basis(self) if self.years else None,
             "caveats": [] if self.company.is_etf else input_caveats(self),
             "ttm_revenue": self.ttm_revenue,
             "ttm_net_income": self.ttm_net_income,
@@ -455,7 +452,7 @@ class ReportBundle:
     forecast_years: int = Settings.forecast_years
 
     def __post_init__(self):
-        from .caveats import cache_caveats, input_caveats, source_fields
+        from .caveats import bank_tax_caveat, cache_caveats, input_caveats, source_fields
         from .history import capital_allocation
         self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07")]
         receipts = [] if self.target.company.is_etf else [*input_caveats(self.target), *capital_allocation(self.target)["caveats"]]
@@ -470,9 +467,12 @@ class ReportBundle:
         if refusals:
             reason = " ".join(c["user_text"] for c in refusals)
             self.valuations, self.sensitivity, self.heatmap, self.cross_check = {}, [], {}, {}
+            self.workbench = {}
             self.valuation_basis = "unavailable"
             self.driver_model = {"status": "unavailable", "reason": reason, "scenarios": {}}
             self.model_failure = [reason]
+        self.caveats = [c for c in self.caveats if c.get("code") != "R04"] + bank_tax_caveat(self)
+        self.caveats = [c for c in self.caveats if c.get("code") != "R05"] + self.industry.get("tier2", {}).get("caveats", [])
 
 
 def cagr_from_values(values: Iterable[float], periods: int) -> float | None:

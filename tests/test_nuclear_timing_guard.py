@@ -57,6 +57,7 @@ def test_use_interim_balance_only_after_its_disclosure_and_never_repeat_placemen
     p["tier2"]["transaction"].update(current_shares_bn=1, purchase_shares_bn=0,
         placement_shares_bn=.1, placement_listing_date="2026-06", placement_raise_cny_bn=2)
     h.current_shares = 1.1e9
+    h.latest.shares = 1e9  # Match the synthetic pre-placement scale, not the generic 10-share fixture.
     observed = dict(period_end="2026-09-30",filed="2026-10-30",source="test filing",cash=3e9,
                     debt=10e9,equity=4e9,total_equity=5e9,shares=1.1e9)
     h.interim_balances = [observed, {**observed,"period_end":"2026-11-10","filed":"2026-11-21","debt":15e9}]

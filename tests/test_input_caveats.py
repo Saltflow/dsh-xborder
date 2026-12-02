@@ -30,6 +30,7 @@ def test_period_shares_are_dated_and_never_written_as_current():
     b = bundle()
     h = b.target
     h.current_shares = None
+    h.latest.sources['shares'] = 'manual:reported period-end shares'
     assert _safe_shares(h) == h.latest.shares
     b = replace(b)
     p = exported(b, 'A02')

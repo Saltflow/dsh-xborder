@@ -585,6 +585,8 @@ def _calculate_stock(request):
         raise ValueError(driver.get("valuation_error") or "估值不适用")
     driver["dcf_paths"] = {"hurdle": {s: dcf_path(v.projection, settings.buy_hurdle) for s,v in values.items()}}
     bundle.valuations, bundle.driver_model = values, driver
+    from .caveats import bank_tax_caveat
+    bundle.caveats = [c for c in bundle.caveats if c.get("code") != "R04"] + bank_tax_caveat(bundle)
     bundle.data_notes = [n for n in bundle.data_notes if not n.startswith("行业模型不可用：")]
     bundle.model_failure = [n for n in bundle.model_failure if not n.startswith("行业模型不可用：")]
     bundle.valuation_basis = "pro_forma_nuclear" if model == "nuclear_platform" else "model"
