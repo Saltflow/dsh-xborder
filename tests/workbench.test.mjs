@@ -57,7 +57,12 @@ print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
   for (const code of ['A02', 'R05']) {
     const c = data.payload.caveats.find(c => c.code === code)
     assert.ok(text(banner).includes(c.user_text) && data.report.includes(c.user_text))
-    assert.ok(text(banner).includes(c.source) && text(banner).includes(c.as_of))
+    if (c.source_detail?.display_text) {
+      const detail = find(banner, n => n.type === 'details' && text(n).includes(c.source_detail.display_text))
+      assert.ok(detail && data.report.includes(c.source_detail.display_text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll("'", '&#x27;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')))
+      assert.ok(!detail.props.open)
+      assert.ok(!c.user_text.includes('http'))
+    } else assert.ok(text(banner).includes(c.source) && text(banner).includes(c.as_of))
   }
 })
 }

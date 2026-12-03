@@ -117,6 +117,11 @@ def banner(caveats):
     if not caveats:
         return ""
     def row(item):
+        detail = item.get("source_detail", {})
+        if item.get("code") == "A02" and isinstance(detail, dict) and detail.get("display_text"):
+            return ('<li style="margin:6px 0;overflow-wrap:anywhere">' + escape(item['user_text'])
+                    + '<details><summary>展开股数来源与口径</summary>'
+                    + escape(detail['display_text']) + '</details></li>')
         text = f"{item['user_text']} 来源：{source_fields(item.get('source'))['source']}；日期：{item['as_of']}"
         return '<li style="margin:6px 0;overflow-wrap:anywhere">' + escape(text) + '</li>'
     important = [c for c in caveats if c.get("severity") != "info"]

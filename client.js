@@ -4419,7 +4419,10 @@ window.__ModuleLoader__.load({
       const important = caveats.filter(item => item.severity !== 'info')
       const info = caveats.filter(item => item.severity === 'info')
       const row = (item, i) => h('li', { key: `${item.code}-${i}` },
-        `${item.user_text} 来源：${item.source || '未知'}；日期：${item.as_of || '未知'}`)
+        item.code === 'A02' && item.source_detail?.display_text
+          ? [item.user_text, h('details', null, h('summary', null, '展开股数来源与口径'),
+              item.source_detail.display_text)]
+          : `${item.user_text} 来源：${item.source || '未知'}；日期：${item.as_of || '未知'}`)
       return h('aside', { className: 'xb-caveats', role: 'note' },
         h('strong', null, '提示'), h('ul', null, important.slice(0, 3).map(row)),
         important.length > 3 ? h('details', null,

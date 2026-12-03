@@ -84,12 +84,26 @@ def share_caveat(history):
         elif annual["authority"] == "cross_check_only":
             text += " 权益/BPS推算或来源未核实股数只作校验，不作为估值分母。"
     source = selected["source"] if selected else source_fields(history.latest.sources or history.source_notes)["source"]
+    detail = selected.get("source_detail", selected.get("evidence", {})) if selected else history.latest.sources or history.source_notes
+    if selected is not None:
+        # Preserve the full explanation and raw evidence in the expandable receipt.
+        detail = dict(detail)
+        detail["display_text"] = (f"{text} 来源：{source}；日期：年度 {annual['as_of']}；"
+                                  f"直接披露报告期 {selected['as_of']}。原始来源："
+                                  + json.dumps(detail, ensure_ascii=False))
+        text = f"股数采用披露值 {selected['value']/1e9:.2f}bn（{selected['as_of']}）"
+        if basis["status"] == "cross_check_unreliable":
+            label = "推算值" if annual["kind"] == "推算" else "非权威校验值"
+            text += f"；{label}偏差 {abs(basis['relative_difference']):.1%} 已忽略"
+        else:
+            text += "；未核实至报价日"
+        source = "直接披露股数（来源及口径见展开明细）"
     return dict(code="A02", severity="error" if selected is None else "warning",
                 action="pause_valuation" if selected is None else "use_disclosed_shares",
                 status=basis["status"], trigger="authoritative_conflict" if basis["status"] == "conflict" else
                 "authoritative_missing" if selected is None else "derived_discrepancy" if basis["status"] == "cross_check_unreliable" else "authority_priority",
                 user_text=text, reason=basis["reason"], source=source,
-                source_detail=selected.get("source_detail", selected.get("evidence", {})) if selected else history.latest.sources or history.source_notes,
+                source_detail=detail,
                 as_of=f"年度 {annual['as_of']}；直接披露报告期 {selected['as_of'] if selected else current['as_of']}",
                 original_input=dict(period_end=annual, current=current), replacement_input=basis["selected_value"],
                 affected=["市值", "当前PE/PB", "TTM EPS", "当前中枢价", "每股估值", "IRR"],

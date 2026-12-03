@@ -44,7 +44,8 @@ def test_conclusion_shows_terminal_dependence_and_proxy_up_front(share, high):
     b.valuations['base'].hurdle_prices[.07] = pv / share
     text = _conclusion_limits(b)
     assert ('高度依赖终值' in text) == high
-    assert '代理（非专用经营模型）' in text
+    assert f"模型：{b.driver_model['profile_label']}（代理，非专用）" in text
+    assert text.count(b.driver_model['profile_label']) == 1
     report = render_report(b)
     assert text in report[:report.index('## 0')]
 

@@ -18,6 +18,32 @@ from xborder.valuation import evaluate
 from xborder.workbench import calculate, make_snapshot, prepare
 
 
+def test_share_banner_compacts_only_display_and_keeps_full_evidence():
+    import json
+    from html import escape
+    from xborder.caveats import banner
+    from xborder.shares import share_caveat
+    b = bundle()
+    b.target.current_shares = 25.219846e9
+    b.target.latest.shares = 29.308658e9
+    b.target.latest.sources['shares'] = 'derived:equity/BPS'
+    raw = dict(source='https://example.test/shares?a=1&b=2', record_period='2026-09-30',
+               field='TOTAL_SHARE', value=25.219846e9)
+    b.target.source_notes['current_shares_evidence'] = json.dumps(raw)
+    before = deepcopy(b.target)
+    c = share_caveat(b.target)
+    assert c['user_text'] == '股数采用披露值 25.22bn（2026-09-30）；推算值偏差 16.2% 已忽略'
+    assert c['replacement_input'] == 25.219846e9
+    assert c['source_detail']['value'] == raw['value']
+    assert b.target == before
+    rendered = banner([c])
+    assert c['user_text'] in rendered.split('<details>')[0]
+    assert 'http' not in rendered.split('<details>')[0]
+    for value in (raw['source'], raw['field'], '未核实至报价日', '市值', '当前PE/PB'):
+        assert value in c['source_detail']['display_text']
+        assert escape(value) in rendered.split('<details>')[1]
+
+
 @pytest.mark.parametrize('annual,degraded', [(10, False), (11, False), (11.01, True), (8.99, True)])
 def test_derived_share_threshold_never_overrides_authority(annual, degraded):
     b = bundle()
@@ -32,7 +58,7 @@ def test_derived_share_threshold_never_overrides_authority(annual, degraded):
     c = next(c for c in data['caveats'] if c['code'] == 'A02')
     assert c['replacement_input'] == 10 and c['user_text'] in render_report(replace(b))
     if degraded:
-        assert '已采用披露值' in c['user_text'] and c['trigger'] == 'derived_discrepancy'
+        assert '股数采用披露值' in c['user_text'] and c['trigger'] == 'derived_discrepancy'
 
 
 def test_missing_authority_never_uses_derived_shares():

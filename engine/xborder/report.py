@@ -929,8 +929,8 @@ def _conclusion_limits(bundle):
     label = model.get("profile_label") or "模型名称未知"
     warnings = "；".join(bundle.valuations["base"].projection.warnings)
     proxy = "代理" in label + warnings or model.get("profile") in ("bank", "statement", "insurance", "tech_cycle")
-    kind = "代理（非专用经营模型）" if proxy else "专用" if model.get("profile") in SPECS else "类型未核实"
-    return (f"> 终值占现值 {_pct(share, 2)}；模型：{kind}（{label}）；"
+    kind = "代理，非专用" if proxy else "专用" if model.get("profile") in SPECS else "类型未核实"
+    return (f"> 终值占现值 {_pct(share, 2)}；模型：{label}（{kind}）；"
             + ("高度依赖终值。" if share is not None and share > .85 else
                "终值占比不可核验。" if share is None else "终值依赖见第 5.1 节。"))
 
