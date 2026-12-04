@@ -24,7 +24,7 @@ def reconstruction_gaps(snapshot):
         gaps.append("coal: 缺PIT分矿储量/接续及三情景现金计划 coal_reserve_inputs")
     if intended == "bank":
         metrics = {m.get("key"): m.get("points", []) for m in tier.get("metrics", [])}
-        for name in ("net_interest_margin", "provision_ratio"):
+        for name in ("net_interest_margin",):
             if not metrics.get(name) or any(p.get("value") is None for p in metrics[name]):
                 gaps.append(f"bank: 缺PIT经营字段 {name}，不按0替代")
     for metric in tier.get("metrics", []):

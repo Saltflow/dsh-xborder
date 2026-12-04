@@ -124,10 +124,10 @@ def test_bank_interim_anchor_uses_same_cash_mapping_and_provenance():
     assert A_BANK_BALANCE in result[0]["source"] and "CASH_DEPOSIT_PBC" in result[0]["source"]
 
 
-@pytest.mark.parametrize("key,label", [("net_interest_margin", "NIM"), ("provision_ratio", "provision_ratio")])
+@pytest.mark.parametrize("key,label", [("nim", "NIM"), ("credit", "信用成本")])
 def test_missing_bank_kpi_has_specific_refusal(key, label):
     b = bundle("bank", "financial", True)
-    b.industry["tier2"]["metrics"] = [m for m in b.industry["tier2"]["metrics"] if m["key"] != key]
+    b.industry["tier2"]["operating_inputs"][key] = []
     model = build_driver_model(b.target, b.industry, b.assumptions, 7)
     assert model["status"] == "unavailable" and label in model["reason"]
     assert evaluate(b.target, b.assumptions, Settings(), model) == {}

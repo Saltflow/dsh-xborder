@@ -351,13 +351,15 @@ def gross_margin_panel(
     }
 
 
-def _annual_bank_rows(provider: Any, company: Company) -> list[dict[str, Any]]:
+def _annual_bank_rows(provider: Any, company: Company, quarterly=False) -> list[dict[str, Any]]:
     from .providers.eastmoney import A_MAIN
 
     secucode = company.eastmoney or company.key
     if secucode.endswith(".SS"):
         secucode = f"{secucode[:-3]}.SH"
     rows = provider._a_report(A_MAIN, secucode)
+    if quarterly:
+        return rows
     annual = [
         row
         for row in rows
@@ -381,7 +383,9 @@ def bank_panel(provider: Any, company: Company, as_of=None) -> dict[str, Any]:
             source_company = candidates[0]
             if source_company.financial_currency != company.financial_currency:
                 raise ValueError("A/H财报币种不一致，经营指标口径未核实，不能复用")
-        rows = _annual_bank_rows(provider, source_company)
+        from .bank_operating import indexed, operating_inputs
+        all_rows = list(indexed(_annual_bank_rows(provider, source_company, quarterly=True), as_of).values())
+        rows = [r for r in all_rows if str(r.get("REPORT_DATE", ""))[5:10] == "12-31"][-MAX_YEARS:]
         if source_company is not company:
             code = (source_company.eastmoney or source_company.key).replace(".SS", ".SH")
             if not rows or any(r.get("SECUCODE") != code for r in rows):
@@ -427,9 +431,9 @@ def bank_panel(provider: Any, company: Company, as_of=None) -> dict[str, Any]:
             if isinstance(row.get(field), bool) or (value is not None and not isfinite(value)):
                 value = None
             if value is None:
-                if key in ("core_tier1", "tier1"):
-                    points.append(dict(period=f"FY{str(row.get('REPORT_DATE', ''))[:4]}",
-                                       year=int(str(row["REPORT_DATE"])[:4]), value=None))
+                points.append(dict(period=f"FY{str(row.get('REPORT_DATE', ''))[:4]}",
+                                   year=int(str(row["REPORT_DATE"])[:4]), value=None,
+                                   period_end=str(row["REPORT_DATE"])[:10], field=field))
                 continue
             # F10 ratio fields are percentage points; panels store fractions.
             value = value / 100.0
@@ -456,6 +460,17 @@ def bank_panel(provider: Any, company: Company, as_of=None) -> dict[str, Any]:
             }
         )
     from .bank_capital import inputs_from_row
+    from .providers.eastmoney import A_INCOME
+    income, income_error = [], None
+    try:
+        income = provider._a_report(A_INCOME, (source_company.eastmoney or source_company.key).replace(".SS", ".SH"))
+    except Exception as error:
+        income_error = f"信用减值来源失败：{error}"
+    operating = operating_inputs(all_rows, income, as_of, income_error)
+    for key, label, points in (("credit_cost", "年化信用成本率（集团减值代理）", operating["credit"][-28:]),
+                               ("nim_quarter_proxy", "单季NIM等权近似（非披露值）", operating["nim"][-8:])):
+        metrics.append(dict(key=key, label=label, unit="%", points=points, **_stats(points),
+                            source=operating["source"], note=operating["policy"]))
     return {
         "key": "bank",
         "label": "银行",
@@ -463,10 +478,11 @@ def bank_panel(provider: Any, company: Company, as_of=None) -> dict[str, Any]:
         "metrics": metrics,
         "caveats": reuse,
         "capital_inputs": inputs_from_row(rows[-1] if rows else {}),
+        "operating_inputs": operating,
         "selected_security": company.key, "source_security": source_company.key,
         "notes": [
             "核心一级资本CET1使用HXYJBCZL；一级资本使用FIRST_ADEQUACY_RATIO，分别展示，缺失保持未知。",
-            "信用成本没有直接字段，本次不臆造；如需使用，应从利润表/贷款平均余额推导。",
+            "集团信用减值/平均贷款为信用成本代理；存款专属利息成本不可得，不以集团利息支出替代。",
         ],
     }
 

@@ -805,7 +805,7 @@ def _implied_metrics(
             ), 0.001, 1.0)
         elif profile == "bank":
             notes.append(
-                "隐含ROE：业务驱动模型由经营驱动（NIM/拨贷比等）生成 ROE，"
+                "隐含ROE：业务驱动模型由经营驱动（季度NIM/信用成本代理等）生成 ROE，"
                 "不反解单变量隐含ROE，已置空（未使用通用模型）。"
             )
         return implied_growth, implied_multiple, implied_roe, notes

@@ -33,7 +33,7 @@ from tests.test_valuation import _history as generic_history
 DRIVER_CASES = [
     ("coal", "energy", False, "price_factor", "cost_factor"),
     ("oil_gas", "energy", False, "price_factor", "cost_factor"),
-    ("bank", "financial", True, "nim", "provision_ratio"),
+    ("bank", "financial", True, "nim", "credit_cost"),
     ("insurance", "financial", True, "roe", "payout"),
     ("nuclear", "energy", False, "tariff_factor", "utilization_factor"),
     ("statement", "consumer", False, "net_margin", "revenue_growth"),

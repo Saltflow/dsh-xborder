@@ -1586,7 +1586,7 @@ def _driver_section(bundle: ReportBundle) -> str:
             "cost_cny_t": "单位成本 CNY/t",
             "combined_ratio": "COR",
             "nim": "NIM",
-            "provision_ratio": "拨贷比",
+            "credit_cost": "信用成本率（代理）",
             "utilization_hours": "利用小时",
             "tariff_cny_kwh": "电价 CNY/kWh",
         }
@@ -1658,7 +1658,7 @@ def _driver_section(bundle: ReportBundle) -> str:
             "underwriting_profit_cny_mm": "承保利润 CNY mm",
             "investment_income_cny_mm": "投资收益 CNY mm",
             "nim": "NIM",
-            "provision_ratio": "拨贷比",
+            "credit_cost": "信用成本率（代理）",
             "roe": "ROE",
             "equity_cny_mm": "权益 CNY mm",
             "utilization_hours": "利用小时",

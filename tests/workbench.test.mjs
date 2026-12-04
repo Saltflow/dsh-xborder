@@ -21,6 +21,32 @@ const workspace = payload.workbench
 const summary = host.summarize(payload)
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
+for (const missing of [null, 'credit', 'nim', 'semiannual']) {
+test(`bank operating disclosure agrees in JSON report and panel: ${missing}`, () => {
+  const result = spawnSync(python, ['-B', '-c', `import json
+from tests.test_bank_operating import receipt_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b = receipt_bundle(${missing ? `'${missing}'` : 'None'})
+print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
+    encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const data = JSON.parse(result.stdout), view = host.summarize(data.payload)
+  const rendered = text(harness().render('CaveatBanner', { caveats: view.caveats }))
+  for (const code of ['B03', 'B04']) {
+    const c = data.payload.caveats.find(c => c.code === code)
+    assert.ok(rendered.includes(c.user_text) && data.report.includes(c.user_text))
+    assert.ok(c.reason && c.source && c.as_of && c.policy)
+  }
+  assert.equal(view.buyPrice !== null, missing === null || missing === 'semiannual')
+  if (missing === 'semiannual') {
+    assert.equal(data.payload.caveats.find(c => c.code === 'B04').basis, 'semiannual')
+    assert.ok(rendered.includes('NIM 为半年频，趋势粒度较粗'))
+  } else if (missing) assert.equal(Object.keys(data.payload.workbench.prices || {}).length, 0)
+})
+}
+
 for (const missing of [false, true]) {
 test(`bank capital and dilution disclosure in report and panel, missing CET1=${missing}`, () => {
   const result = spawnSync(python, ['-B', '-c', `import json

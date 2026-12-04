@@ -40,13 +40,18 @@ def test_whole_year_cash_is_paid_on_each_quote_anniversary(profile):
     h = history(company("TEST.SS", "test", profile))
     h.current_price_date = date(2028, 2, 29)
     industry = panel(profile)
+    if profile == "bank":
+        from tests.bank_fixtures import rows
+        from xborder.bank_operating import operating_inputs
+        main, income = rows(2027)
+        industry["tier2"]["operating_inputs"] = operating_inputs(main, income, h.current_price_date)
     if profile == "coal":
         data = industry["tier2"]["coal_reserve_inputs"]
         data["reserves_as_of"] = "2028-02-29"
         for index, row in enumerate(data["annual_plan"], 1):
             row["year"] = 2028 + index
     # Keep a positive payout so the implied rate is identifiable.
-    overrides = {"provision_ratio": 0.038} if profile == "bank" else None
+    overrides = {"credit_cost": 0.038} if profile == "bank" else None
     p = build_driver_model(h, industry, assumptions(profile in ("bank", "insurance")),
                            7, overrides=overrides)["projections"]["base"]
     rows = trace(p, [.07], 1)["years"]

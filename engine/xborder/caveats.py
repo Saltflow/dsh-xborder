@@ -20,13 +20,13 @@ def bank_tax_caveat(bundle):
     reason = "银行简化利润桥采用固定研究税率，未以公司逐期有效税率或税务资料校准"
     text = (("按 " + "/".join(f"{r:.0%}" for r in rates) + " 税率假设估算") if verified else
             "税率轨迹缺失或无效，税率说明不可核验；未补为零或默认25%")
-    text += (f"；适用三情景预测期间：{span}。{reason}；影响税前利润还原、额外拨备压力税后额、"
+    text += (f"；适用三情景预测期间：{span}。{reason}；影响税前利润还原、增量信用减值税后额、"
              f"利润、分红及估值。依据：{source}，不是外部事实或公司实际税率。")
     return [dict(code="R04", severity="warning", action="disclose_tax_policy", status="assumed" if verified else "unverified",
                  trigger="bank_fixed_tax_policy" if verified else "missing_or_invalid_trace", user_text=text, reason=reason,
                  original_input=None, replacement_input=rates or None, source=source, as_of="2026-12-02",
                  periods=periods, input_path="driver_model.projections.*.bridge.operating_path.*.tax_rate",
-                 affected=["税前利润还原", "额外拨备压力税后额", "预测利润", "分红", "估值"])]
+                 affected=["税前利润还原", "增量信用减值税后额", "预测利润", "分红", "估值"])]
 
 
 def source_fields(detail):

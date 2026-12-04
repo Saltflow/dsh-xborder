@@ -60,23 +60,16 @@ PROFILE_DRIVER_LABELS = {
     "statement": "财务驱动代理（无行业 KPI）",
 }
 TAX_RATE = 0.25
-# Bank balance-sheet proxy.  拨贷比 is a stock ratio (provision balance /
-# loans), so a change in that stock only becomes a current-period credit-cost
-# flow once it is multiplied by a loan book.  The loan book is not in the Tier2
-# panel; listed Chinese banks run roughly seven times shareholders' equity in
-# loans, so this single, explicit multiple is used instead of an unobservable
-# balance sheet.  It is a proxy and is stated as such in the model warnings.
-BANK_LOANS_TO_EQUITY = 7.0
 # Drivers whose pessimistic scenario is the *higher* parameter value.  Their
 # cross-scenario labels must follow the number, not the scenario nickname.
-INVERSE_CROSS_DRIVERS = {"cost_factor", "provision_ratio", "cor"}
+INVERSE_CROSS_DRIVERS = {"cost_factor", "credit_cost", "cor"}
 CROSS_LEVEL_LABEL = {"low": "低", "base": "中", "high": "高"}
 CROSS_INVERSE_LEVEL = {"low": "high", "base": "base", "high": "low"}
 CROSS_DIMENSIONS = {
     "coal": (("price_factor", "售价"), ("cost_factor", "成本"), ("volume_growth", "销量")),
     "oil_gas": (("price_factor", "油价"), ("cost_factor", "成本"), ("volume_growth", "产量")),
     "insurance": (("roe", "集团ROE"), ("payout", "派息率")),
-    "bank": (("nim", "NIM"), ("provision_ratio", "拨贷比"), ("asset_growth", "资产增速")),
+    "bank": (("nim", "NIM"), ("credit_cost", "信用成本率"), ("asset_growth", "资产增速")),
     "nuclear": (("utilization_factor", "利用小时"), ("tariff_factor", "电价")),
     "nuclear_platform": (("utilization_factor", "利用小时"), ("tariff_factor", "电价")),
     "statement": (("revenue_growth", "收入增速"), ("net_margin", "净利率"), ("reinvestment_roe", "再投资ROE")),
@@ -231,6 +224,11 @@ def _history_summary(
     panel: dict[str, Any],
     history: CompanyHistory | None = None,
 ) -> dict[str, Any]:
+    if profile == "bank" and history is not None:
+        from .bank_operating import operating_context
+        operating = operating_context(history, panel)
+        return {"nim": {**_range_summary(operating["nim_window"]), "basis": operating["nim_basis"]},
+                "credit_cost": _range_summary(operating["annual"])}
     if profile == "statement" and history is not None:
         margins = [
             {"value": float(year.net_income) / float(year.revenue)}
@@ -260,8 +258,8 @@ def _history_summary(
         },
         "insurance": {"combined_ratio": "combined_ratio"},
         "bank": {
-            "nim": "net_interest_margin",
-            "provision_ratio": "provision_ratio",
+            "nim": "nim_quarter_proxy",
+            "credit_cost": "credit_cost",
         },
         "nuclear": {
             "utilization_hours": "utilization_hours",
@@ -521,15 +519,14 @@ def _scenario_dict(
         }
 
     if profile == "bank":
-        nim_points = _points(panel, "net_interest_margin")
-        provision_points = _points(panel, "provision_ratio")
-        if not nim_points:
-            raise ValueError("银行模型已暂停估价：缺少净息差（NIM）年度序列；未使用工业财务代理替代")
+        from .bank_operating import operating_context
+        operating = operating_context(history, panel)
+        if operating["status"] == "unavailable":
+            raise ValueError(operating["reason"])
+        nim_points = operating["nim_window"]
+        credit_points = operating["annual"]
         nim_low, nim_base, nim_high = _level_range(nim_points)
-        if provision_points:
-            prov_low, prov_base, prov_high = _level_range(provision_points)
-        else:
-            raise ValueError("银行模型已暂停估价：缺少拨贷比（provision_ratio）年度序列，未按0估算")
+        cost_low, cost_base, cost_high = _level_range(credit_points)
         asset_changes = _revenue_growth(history)
         if not asset_changes:
             raise ValueError("银行模型已暂停估价：缺少收入年度增速，不能校准资产增长代理")
@@ -538,37 +535,34 @@ def _scenario_dict(
         asset_high = _quantile(asset_changes, 0.80)
 
         def calibration(points, statistic):
-            if not points:
-                return "缺数据，回退 0"
             width = len(points)
-            return f"{width}年中位数" if statistic == "中位数" else f"{width}年{statistic}"
+            unit = ("个H1/FY累计观测（半年频）" if operating["nim_basis"] == "semiannual" else "季等权单季近似") if points is nim_points else "年集团信用成本代理"
+            return f"{width}{unit}{statistic}"
 
         def growth_calibration(statistic):
-            if not asset_changes:
-                return "缺数据，回退 0"
             return f"{len(asset_changes)}个年度增速{statistic}"
 
         return {
             "low": DriverScenario("悲观", {
                 "nim": nim_low,
-                "provision_ratio": prov_high,
+                "credit_cost": cost_high,
                 "asset_growth": asset_low,
             }, {"nim": calibration(nim_points, "P20"),
-                "provision": calibration(provision_points, "P80（更差）"),
+                "credit_cost": calibration(credit_points, "P80（更差）"),
                 "asset": growth_calibration("P20")}),
             "base": DriverScenario("基准", {
                 "nim": nim_base,
-                "provision_ratio": prov_base,
+                "credit_cost": cost_base,
                 "asset_growth": asset_base,
             }, {"nim": calibration(nim_points, "中位数"),
-                "provision": calibration(provision_points, "中位数"),
+                "credit_cost": calibration(credit_points, "中位数"),
                 "asset": growth_calibration("中位数")}),
             "high": DriverScenario("乐观", {
                 "nim": nim_high,
-                "provision_ratio": prov_low,
+                "credit_cost": cost_low,
                 "asset_growth": asset_high,
             }, {"nim": calibration(nim_points, "P80"),
-                "provision": calibration(provision_points, "P20（更好）"),
+                "credit_cost": calibration(credit_points, "P20（更好）"),
                 "asset": growth_calibration("P80")}),
         }
 
@@ -1193,45 +1187,51 @@ def _project(
 
     elif profile == "bank":
         from .bank_capital import capital_context, constrain_growth, share_receipt
+        from .bank_operating import operating_context
+        operating = operating_context(history, panel)
+        if operating["status"] == "unavailable":
+            raise ValueError(operating["reason"])
         capital = capital_context(history, panel)
         warnings.extend([capital["caveat"]["user_text"], share_receipt(history, panel)["user_text"]])
-        nim0 = _latest(panel, "net_interest_margin")
-        prov0 = _latest(panel, "provision_ratio")
-        if prov0 is None:
-            raise ValueError("银行模型已暂停估价：基期拨贷比缺失，未按0估算")
+        nim0 = operating["anchor_nim"]["value"]
+        cost0 = operating["baseline"]["value"]
         if nim0 is None or nim0 <= 0:
             raise ValueError("bank model needs a positive NIM to scale earning assets")
         if equity0 <= 0:
             raise ValueError("bank model needs positive equity")
-        loan_proxy0 = equity0 * BANK_LOANS_TO_EQUITY
+        average_loans0 = operating["baseline"]["average_loans"]
         volume_scale = 1.0
         for index in range(1, forecast_years + 1):
             period = anniversary_period(quote, index)
             driver_values = annual(source_values, index - 1)
             payout = driver_values.get("payout", payout)
             fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
-            constraint = constrain_growth(capital, driver_values["asset_growth"], payout)
+            requested_growth = driver_values["asset_growth"]
+            trend_growth = min(requested_growth, 0.0) if operating["declining"] else requested_growth
+            constraint = constrain_growth(capital, trend_growth, payout)
+            constraint.update(before_nim_growth=requested_growth, nim_consecutive_decline=operating["declining"])
             asset_growth = constraint["effective_growth"]
             if asset_growth <= -1.0:
                 raise ValueError("bank asset_growth must be greater than -100%")
             nim = driver_values["nim"]
-            provision = driver_values["provision_ratio"]
+            credit_cost = driver_values["credit_cost"]
             volume_scale *= 1.0 + asset_growth
             scale = volume_scale
             revenue = revenue0 * (nim / nim0) * scale
-            # The historical net income is already after credit cost and tax.
-            # Scale it with NIM and asset growth as an after-tax baseline,
-            # convert to pre-tax, then subtract an explicit *extra* provision
-            # stress for the provision-ratio excess over its base level.  This
-            # is a labelled proxy, not a full bank operating chain, and the tax
-            # treatment is consistent (pre-tax stress, then tax once).
+            # Remove the embedded baseline loss before applying the scenario loss.
+            # Both are group credit-loss proxies, not loan-only impairment.
             base_after_tax = net_income0 * (nim / nim0) * scale
             base_pretax = base_after_tax / (1.0 - TAX_RATE)
-            loan_proxy = loan_proxy0 * scale
-            extra_provision_pretax = max(0.0, provision - prov0) * loan_proxy
-            pretax = base_pretax - extra_provision_pretax
+            average_loans = average_loans0 * scale
+            embedded_loss_addback = cost0 * (nim / nim0) * average_loans
+            scenario_credit_loss = credit_cost * average_loans
+            incremental_credit_loss = (credit_cost - cost0 * (nim / nim0)) * average_loans
+            pretax = base_pretax - incremental_credit_loss
             net_income = pretax * (1.0 - TAX_RATE)
-            operating_path.append(dict(**period, nim=nim, provision_ratio=provision, asset_scale=scale, loan_proxy=loan_proxy, extra_provision=extra_provision_pretax, tax_rate=TAX_RATE, net_income=net_income, payout=payout, capital_constraint=constraint))
+            operating_path.append(dict(**period, nim=nim, credit_cost=credit_cost, asset_scale=scale, average_loans=average_loans,
+                scaled_baseline_net_income=base_after_tax, embedded_loss_addback=embedded_loss_addback,
+                scenario_credit_loss=scenario_credit_loss, incremental_credit_loss=incremental_credit_loss,
+                tax_rate=TAX_RATE, net_income=net_income, payout=payout, capital_constraint=constraint))
             roe = net_income / equity if equity > 0 else None
             if not bridge:
                 bridge = {
@@ -1239,14 +1239,20 @@ def _project(
                     "ordinary_shares": share_receipt(history, panel),
                     "year": period["year"],
                     "nim": nim,
-                    "provision_ratio": provision,
+                    "nim_basis": operating["nim_basis"],
+                    "credit_cost": credit_cost,
+                    "credit_baseline": operating["baseline"],
+                    "base_nim": nim0,
+                    "reported_base_net_income_cny_mm": net_income0 / 1e6,
+                    "embedded_loss_addback_cny_mm": embedded_loss_addback / 1e6,
+                    "scenario_credit_loss_cny_mm": scenario_credit_loss / 1e6,
                     "asset_growth": asset_growth,
                     "roe": roe,
                     "equity_cny_mm": equity / 1e6,
-                    "loan_proxy_cny_mm": loan_proxy / 1e6,
+                    "average_loans_cny_mm": average_loans / 1e6,
                     "base_net_income_cny_mm": base_after_tax / 1e6,
                     "base_pretax_profit_cny_mm": base_pretax / 1e6,
-                    "extra_provision_pretax_cny_mm": extra_provision_pretax / 1e6,
+                    "incremental_credit_loss_cny_mm": incremental_credit_loss / 1e6,
                     "pretax_profit_cny_mm": pretax / 1e6,
                     "tax_cny_mm": pretax * TAX_RATE / 1e6,
                     "revenue_cny_mm": revenue / 1e6,
@@ -1270,10 +1276,9 @@ def _project(
             equity += net_income * (1.0 - payout)
         warnings.append(
             "银行链为简化代理，不是完整银行经营链：以历史净利润（已含信用成本与税）为基线，"
-            "按 NIM 与资产增速缩放，换算为税前；再按 (拨贷比−基期拨贷比)×贷款代理"
-            f"（贷款代理=基期权益×{BANK_LOANS_TO_EQUITY:g}×资产增速累计，不含核销与回收）"
-            "扣减税前'额外拨备压力'，最后统一计税。拨贷比高于基期时会持续计入额外压力，"
-            "仅近似额外拨备冲击，未建贷款/存款/信用成本流量模型；允许亏损。"
+            "按 NIM 与规模缩放后，加回其中同比例缩放的基期信用减值，再扣情景信用减值，避免重复扣除。"
+            "贷款使用基期期初期末平均余额×累计规模；集团信用减值仍是代理，未分离非贷款减值、核销及回收。"
+            f"增量税率沿用研究假设{TAX_RATE:.0%}（非逐行有效税率；亏损税盾亦为假设），最后统一计税；允许亏损。"
         )
 
     elif profile in ("nuclear", "nuclear_platform"):
@@ -1669,8 +1674,9 @@ def build_driver_model(
         requested_profile = "insurance_sotp"
     if requested_profile == "bank":
         from .bank_capital import capital_context, share_receipt
+        from .bank_operating import operating_context
         capital = capital_context(history, panel)
-        cash_receipts += [capital["caveat"], share_receipt(history, panel)]
+        cash_receipts += [capital["caveat"], share_receipt(history, panel)] + operating_context(history, panel)["caveats"]
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
     projections: dict[str, Projection] = {}
     projection_context = "输入与默认参数"
@@ -1746,7 +1752,8 @@ def build_driver_model(
             for receipt in cash_receipts:
                 if receipt["code"] == "B01":
                     receipt.update(action="pause_valuation", status="unavailable", severity="error",
-                                   reason=str(error), user_text=f"银行模型已暂停估价：{error}；未保留旧价格或改用其他模型。")
+                                   reason=str(error), replacement_input=None,
+                                   user_text=f"银行模型已暂停估价：{error}；未保留旧价格或改用其他模型。")
         return {
             "profile": profile,
             "profile_label": PROFILE_DRIVER_LABELS.get(profile, profile),

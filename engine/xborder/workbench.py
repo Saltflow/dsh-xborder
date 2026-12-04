@@ -587,8 +587,8 @@ def _calculate_stock(request):
     bundle.valuations, bundle.driver_model = values, driver
     from .caveats import bank_tax_caveat
     bundle.caveats = [c for c in bundle.caveats if c.get("code") != "R04"] + bank_tax_caveat(bundle)
-    bundle.caveats = [c for c in bundle.caveats if c.get("code") not in ("B01", "B02")] + [
-        c for c in driver.get("caveats", []) if c.get("code") in ("B01", "B02")]
+    bundle.caveats = [c for c in bundle.caveats if c.get("code") not in ("B01", "B02", "B03", "B04")] + [
+        c for c in driver.get("caveats", []) if c.get("code") in ("B01", "B02", "B03", "B04")]
     bundle.data_notes = [n for n in bundle.data_notes if not n.startswith("行业模型不可用：")]
     bundle.model_failure = [n for n in bundle.model_failure if not n.startswith("行业模型不可用：")]
     bundle.valuation_basis = "pro_forma_nuclear" if model == "nuclear_platform" else "model"

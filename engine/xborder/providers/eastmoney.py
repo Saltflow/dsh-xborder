@@ -428,7 +428,7 @@ class EastmoneyProvider:
         origin = dict(url=response.url, retrieved_at=response.retrieved_at, sha256=response.sha256,
                       stale=response.stale, refresh_failed=response.refresh_failed)
         return [{**row, **({"_balance_source": origin} if report_name in A_BALANCES else {}),
-                 **({"_source": origin} if report_name == A_MAIN else {})}
+                 **({"_source": origin} if report_name in (A_MAIN, A_INCOME) else {})}
                 for row in rows if isinstance(row, dict)]
 
     def _a_dividends(self, code: str) -> dict[int, tuple[float, str]]:

@@ -120,6 +120,12 @@ class BankSource:
 
     def _a_report(self, table, security):
         self.calls.append((table, security))
+        if not self.fault:
+            from tests.bank_fixtures import rows
+            main, income = rows()
+            selected = main if table.endswith('MAINFINADATA') else income
+            return [{**r, 'SECUCODE': security, 'NET_INTEREST_MARGIN': 1.87,
+                     'HXYJBCZL': 11, 'FIRST_ADEQUACY_RATIO': 13, 'ROEJQ': 12} for r in selected]
         if self.fault == 'failure':
             raise ValueError('source unavailable')
         row = dict(SECUCODE=security, REPORT_DATE='2025-12-31', NOTICE_DATE='2026-03-28',

@@ -473,8 +473,8 @@ class ReportBundle:
             self.model_failure = [reason]
         self.caveats = [c for c in self.caveats if c.get("code") != "R04"] + bank_tax_caveat(self)
         self.caveats = [c for c in self.caveats if c.get("code") != "R05"] + self.industry.get("tier2", {}).get("caveats", [])
-        self.caveats = [c for c in self.caveats if c.get("code") not in ("B01", "B02")] + [
-            c for c in self.driver_model.get("caveats", []) if c.get("code") in ("B01", "B02")]
+        self.caveats = [c for c in self.caveats if c.get("code") not in ("B01", "B02", "B03", "B04")] + [
+            c for c in self.driver_model.get("caveats", []) if c.get("code") in ("B01", "B02", "B03", "B04")]
 
 
 def cagr_from_values(values: Iterable[float], periods: int) -> float | None:

@@ -242,12 +242,9 @@ def test_bank_calibration_labels_actual_metric_sample_and_refuses_missing_provis
     research.target.years = research.target.years[-5:]
     model = build_driver_model(research.target, research.industry, research.assumptions, 3)
     calibration = model["scenarios"]["base"]["calibration"]
-    assert calibration["nim"].startswith("7年")
+    assert calibration["nim"].startswith("4季等权单季近似")
     panel = deepcopy(research.industry)
-    panel["tier2"]["metrics"] = [
-        metric for metric in panel["tier2"]["metrics"]
-        if metric.get("key") != "provision_ratio"
-    ]
+    panel["tier2"]["operating_inputs"]["credit"] = []
     model = build_driver_model(research.target, panel, research.assumptions, 3)
     assert model["status"] == "unavailable" and model["scenarios"] == {}
-    assert "缺少拨贷比" in model["reason"] and "未按0估算" in model["reason"]
+    assert "信用成本" in model["reason"] and "不回退拨贷比或零成本" in model["reason"]

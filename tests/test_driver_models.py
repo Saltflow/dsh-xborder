@@ -7,6 +7,7 @@ from xborder.cashflow import terminal_value_at_horizon
 from xborder.drivers import build_driver_model, dcf_path, special_levy_per_bbl
 from xborder.models import Assumptions, Company, CompanyHistory, FiscalYear
 from xborder.valuation import price_for_hurdle
+from tests.bank_fixtures import inputs as bank_operating_inputs
 
 
 def company(key: str, sector: str, subsector: str) -> Company:
@@ -141,7 +142,7 @@ def panel(profile: str) -> dict:
     return {
         "profile": profile,
         "tier2": {
-            **({"capital_inputs": bank_inputs()} if profile == "bank" else {}),
+            **({"capital_inputs": bank_inputs(), "operating_inputs": bank_operating_inputs()} if profile == "bank" else {}),
             **({"coal_reserve_inputs": coal} if coal is not None else {}),
             "units": units,
             "transaction": (

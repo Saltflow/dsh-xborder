@@ -45,6 +45,8 @@ def test_complete_bank_panel_uses_bank_model(evidence):
     panel=dict(profile='bank',tier2=dict(metrics=[dict(key=k,points=[dict(period='2009',value=v)])
                                                 for k,v in [('net_interest_margin',.03),('provision_ratio',.02)]]))
     from xborder.bank_capital import inputs_from_row
+    from tests.bank_fixtures import inputs
+    panel['tier2']['operating_inputs'] = inputs(2009)
     panel['tier2']['capital_inputs'] = inputs_from_row(dict(REPORT_DATE='2009-12-31', NOTICE_DATE='2010-03-01',
         UPDATE_DATE='2010-03-01', HXYJBCZL=12, FIRST_ADEQUACY_RATIO=14, ROEJQ=15))
     b['records'].append(dict(kind='panel',source='original',known_at='2010-03-01T12:00:00+08:00',effective_date='2009-12-31',value=panel))

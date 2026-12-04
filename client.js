@@ -3091,7 +3091,7 @@ window.__ModuleLoader__.load({
           return `${key} · 集团ROE ${(bridge.roe * 100)?.toFixed?.(1) ?? '—'}% / 派息 ${(bridge.payout * 100)?.toFixed?.(1) ?? '—'}%`
         }
         if (profile === 'bank') {
-          return `${key} · NIM ${(bridge.nim * 100)?.toFixed?.(2) ?? '—'}% / 拨贷比 ${(bridge.provision_ratio * 100)?.toFixed?.(1) ?? '—'}%`
+          return `${key} · NIM ${(bridge.nim * 100)?.toFixed?.(2) ?? '—'}% / 信用成本率（代理） ${(bridge.credit_cost * 100)?.toFixed?.(1) ?? '—'}%`
         }
         if (profile === 'nuclear') {
           return `${key} · 利用小时 ${bridge.utilization_hours?.toFixed?.(0) ?? '—'} / 电价 ${bridge.tariff_cny_kwh?.toFixed?.(3) ?? '—'}`
@@ -3472,7 +3472,7 @@ window.__ModuleLoader__.load({
         underwriting_profit_cny_mm: '承保利润 CNY mm',
         investment_income_cny_mm: '投资收益 CNY mm',
         nim: 'NIM',
-        provision_ratio: '拨贷比',
+        credit_cost: '信用成本率（代理）',
         roe: 'ROE',
         equity_cny_mm: '权益 CNY mm',
         utilization_hours: '利用小时',
@@ -3493,7 +3493,7 @@ window.__ModuleLoader__.load({
         'payout',
         'combined_ratio',
         'nim',
-        'provision_ratio',
+        'credit_cost',
         'roe',
       ])
       const metricValue = (key, value) => {

@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import pytest
 from xborder.drivers import (
-    BANK_LOANS_TO_EQUITY,
     TAX_RATE,
     _nuclear_unit_months,
     _nuclear_unit_revenue_detail,
@@ -120,61 +119,58 @@ def test_bank_asset_growth_reaches_profit_eps_and_value():
 
 
 # ---------------------------------------------------------------------------
-# A04 (#4): bank can lose money; 拨贷比 is a credit-cost flow, not an ROE cut
+# A04 (#4): bank can lose money; credit loss enters the profit bridge.
 # ---------------------------------------------------------------------------
 
 
 def test_bank_roe_floor_removed_so_losses_are_reachable():
     # Old bridge: roe = 0.212 + (nim - nim0) * 2 was clipped at 2%, so a
     # depressed NIM still printed positive profit.
-    _, model = _bank_model({"nim": -0.10, "provision_ratio": 0.038, "asset_growth": 0.0})
+    _, model = _bank_model({"nim": -0.10, "credit_cost": 0.008, "asset_growth": 0.0})
     projection = model["projections"]["base"]
     assert projection.years[0].net_income < 0
     assert projection.bridge["roe"] < 0.02
 
 
 def test_bank_pressure_case_nim_zero_high_provision_is_a_loss():
-    # The exact audit probe: nim=0 and provision_ratio=0.5 printed +1.0 before.
-    _, model = _bank_model({"nim": 0.0, "provision_ratio": 0.5})
+    # The exact audit probe: nim=0 and credit_cost=0.5 printed +1.0 before.
+    _, model = _bank_model({"nim": 0.0, "credit_cost": 0.5})
     projection = model["projections"]["base"]
     assert projection.years[0].net_income < 0
     bridge = projection.bridge
-    assert bridge["extra_provision_pretax_cny_mm"] > 0
+    assert bridge["incremental_credit_loss_cny_mm"] > 0
     # Pre-tax/tax consistency: NI = (base pre-tax - extra provision) × (1-tax).
     assert bridge["net_income_cny_mm"] == pytest.approx(
-        (bridge["base_pretax_profit_cny_mm"] - bridge["extra_provision_pretax_cny_mm"])
+        (bridge["base_pretax_profit_cny_mm"] - bridge["incremental_credit_loss_cny_mm"])
         * (1.0 - TAX_RATE)
     )
     assert bridge["pretax_profit_cny_mm"] == pytest.approx(
-        bridge["base_pretax_profit_cny_mm"] - bridge["extra_provision_pretax_cny_mm"]
+        bridge["base_pretax_profit_cny_mm"] - bridge["incremental_credit_loss_cny_mm"]
     )
 
 
-def test_bank_provision_is_extra_pressure_not_a_full_credit_cost_flow():
-    # Same ratio as the reported stock and no asset growth: no extra pressure.
-    _, unchanged = _bank_model({"provision_ratio": 0.038, "asset_growth": 0.0})
-    # A sustained higher stock ratio must keep charging extra provision pressure
-    # (not just in the year the ratio changes) and lower profit.
-    _, higher = _bank_model({"provision_ratio": 0.10, "asset_growth": 0.0})
+def test_bank_credit_cost_replaces_embedded_loss_without_double_deduction():
+    # Same NIM and credit rate as the baseline: zero incremental loss.
+    _, unchanged = _bank_model({"nim": .02, "credit_cost": 0.008, "asset_growth": 0.0})
+    # A sustained higher annual loss rate lowers each forecast year's profit.
+    _, higher = _bank_model({"nim": .02, "credit_cost": 0.10, "asset_growth": 0.0})
     unchanged_bridge = unchanged["projections"]["base"].bridge
     higher_bridge = higher["projections"]["base"].bridge
 
-    assert unchanged_bridge["extra_provision_pretax_cny_mm"] == pytest.approx(
+    assert unchanged_bridge["incremental_credit_loss_cny_mm"] == pytest.approx(
         0.0, abs=1e-12
     )
-    assert higher_bridge["extra_provision_pretax_cny_mm"] > 0
+    assert higher_bridge["incremental_credit_loss_cny_mm"] > 0
     assert higher_bridge["net_income_cny_mm"] < unchanged_bridge["net_income_cny_mm"]
-    # The proxy is explicitly not the full credit-cost flow: with no asset
-    # growth the extra pressure is constant across years, so year-2 profit is
-    # lower than the un-stressed case rather than fully recovering (old bug).
+    # With constant exposure, recurring credit loss does not disappear in year 2.
     projection = higher["projections"]["base"]
     assert projection.years[1].net_income == pytest.approx(
         projection.years[0].net_income
     )
     # The old "credit cost = ratio change" bridge key is gone (relabelled).
     assert "credit_cost_cny_mm" not in higher_bridge
-    assert higher_bridge["loan_proxy_cny_mm"] == pytest.approx(
-        50.0 * BANK_LOANS_TO_EQUITY / 1e6  # base equity in the fixture is 50
+    assert higher_bridge["average_loans_cny_mm"] == pytest.approx(
+        350.0 / 1e6  # observed average loans in the synthetic fixture
     )
 
 
@@ -414,13 +410,13 @@ def test_cross_labels_follow_parameter_direction_for_inverse_drivers():
     assert high_cost["drivers"]["cost_factor"] > low_cost["drivers"]["cost_factor"]
 
     _, bank = _bank_model()
-    high_provision = bank["cross"]["base_nim_low_provision_ratio_base_asset"]
-    low_provision = bank["cross"]["base_nim_high_provision_ratio_base_asset"]
-    assert "拨贷比高" in high_provision["label"]
-    assert "拨贷比低" in low_provision["label"]
+    high_provision = bank["cross"]["base_nim_low_credit_cost_base_asset"]
+    low_provision = bank["cross"]["base_nim_high_credit_cost_base_asset"]
+    assert "信用成本率高" in high_provision["label"]
+    assert "信用成本率低" in low_provision["label"]
     assert (
-        high_provision["drivers"]["provision_ratio"]
-        > low_provision["drivers"]["provision_ratio"]
+        high_provision["drivers"]["credit_cost"]
+        > low_provision["drivers"]["credit_cost"]
     )
 
     _, insurance = _insurance_model()
