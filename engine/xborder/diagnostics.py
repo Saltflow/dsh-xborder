@@ -40,6 +40,8 @@ def _growth_series(history: CompanyHistory, field: str) -> list[float]:
     values: list[float] = []
     years = history.years
     for previous, current in zip(years, years[1:]):
+        if field == "revenue" and current.year != previous.year + 1:
+            continue
         old = getattr(previous, field)
         new = getattr(current, field)
         if old not in (None, 0) and new is not None:
@@ -189,6 +191,14 @@ def growth_diagnostics(
         organic_growth if organic_bridge.get("available") else _growth_series(history, "revenue")
     )
     annual_revenue_growth = _growth_series(history, "revenue")
+    from .growth_basis import annual_sample, recent_sample, receipt
+    growth_intervals = annual_sample(history)
+    recent_evidence = recent_sample(history)
+    interval_used = growth_intervals["basis"] == "available_interval" and not (events and (
+        events.has_restatement or events.has_unquantified_acquisition
+        or any(e.type == "accounting_change" for e in events.events)))
+    if interval_used and not organic_bridge.get("available"):
+        effective_revenue_growth = growth_intervals["values"]
     annual_eps_growth = _growth_series(history, "eps")
     reported_cagr = history.cagr("revenue")
     recent_2y_cagr = _cagr_over_last(history, "revenue", 2)
@@ -215,6 +225,15 @@ def growth_diagnostics(
     recent_growth = latest_yoy if latest_yoy is not None else recent_2y_cagr
     if recent_growth is None:
         recent_growth = latest_annual_growth
+    growth_receipts = []
+    if history.source_notes.get("revenue_observations"):
+        recent_growth = recent_evidence["value"]
+        if recent_growth is not None:
+            growth_receipts.append(receipt(history, recent_evidence))
+    if interval_used:
+        if latest_yoy is None and not history.source_notes.get("revenue_observations") and growth_intervals["points"][-1]["end"] == history.latest.period_end.isoformat():
+            recent_growth = growth_intervals["values"][-1]
+        growth_receipts.append(receipt(history, growth_intervals))
 
     gates: list[dict[str, object]] = []
     trend_break = False
@@ -304,6 +323,8 @@ def growth_diagnostics(
     status = "missing_growth" if missing_anchors else "ok" if len(history.years) >= 3 else "insufficient_history"
     return {
         "status": status,
+        "growth_basis": dict(recent=recent_evidence, historical=growth_intervals),
+        "caveats": growth_receipts,
         "reason": rationale if missing_anchors else "" if status == "ok" else "历史不足3年，增长假设置信度低",
         "missing_anchors": missing_anchors,
         "history_comparable": history_comparable,

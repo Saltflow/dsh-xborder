@@ -1,0 +1,84 @@
+"""HK F10 original-currency statement layouts, keyed by observed report type."""
+import json
+
+from ..cache import DataUnavailable
+
+# Verified against the existing F10 interface, 2026-12-04. 003 covers both
+# exchanges and brokers; 004 is the general industrial/commercial layout.
+FIELDS = {
+    "001": dict(revenue="001003999", net_income="001025002", eps="001027002",
+                equity="001009999", cash="001001001"),
+    "002": dict(revenue="002003999", net_income="002014002", eps="002027002",
+                equity="002009999", cash="002001001"),
+    "003": dict(revenue="003001999", net_income="003015002", eps="003027002",
+                equity="003025999", cash="003002010"),
+    "004": dict(revenue="004001999", net_income="004025002", eps="004027002",
+                equity="004030999", cash="004002010"),
+}
+
+
+class Statement(dict):
+    def __init__(self, values, evidence):
+        super().__init__(values)
+        self.evidence = evidence
+
+
+def evidence(statements, currency):
+    receipts = [getattr(s, "evidence", {}) for s in statements]
+    for receipt in receipts:
+        if receipt.get("status") == "ok" and receipt.get("currency") != currency:
+            raise DataUnavailable(f"港股报表币种冲突：{receipt.get('currency')} != {currency}；未换币或沿用PC金额")
+    return receipts
+
+
+def fields(income, balance):
+    prefixes = {key[:3] for key in income if len(key) == 9}
+    if len(prefixes) != 1 or next(iter(prefixes)) not in FIELDS:
+        raise DataUnavailable(f"港股报表类型未知或冲突：{sorted(prefixes)}")
+    template = next(iter(prefixes))
+    other = {key[:3] for key in balance if len(key) == 9}
+    if other and other != {template}:
+        raise DataUnavailable(f"港股三表模板冲突：利润表{template}，资产负债表{sorted(other)}")
+    mapping = FIELDS[template]
+    return template, mapping, {key: (balance if key in ("cash", "equity") else income).get(code)
+                               for key, code in mapping.items()}
+
+
+def notes(years):
+    receipts = []
+    for year in years:
+        raw = year.sources.get("statement_evidence")
+        if raw:
+            receipts.append(json.loads(raw))
+    return json.dumps(receipts, ensure_ascii=False)
+
+
+def caveat(history):
+    raw = history.source_notes.get("hk_statement_evidence")
+    if not raw:
+        return []
+    periods = json.loads(raw)
+    latest = periods[-1]
+    text = (f"港股三表采用东方财富原币字段（{history.company.financial_currency}），未使用PC换算金额；"
+            f"截至{latest['period_end']}，模板{latest['template']}。"
+            "财务明细缺项保留不可得；报表期末不是公告日期，接口未提供的公告日期标未知。"
+            "历史股数由归母利润/基本EPS推算，仅作核查；当前分母另取直接披露股数。")
+    missing = latest.get("missing", [])
+    core_missing = [key for key in ("net_income", "equity") if key in missing]
+    from ..industry import profile_for
+    if profile_for(history.company) in ("insurance", "bank") and not history.series("payout"):
+        core_missing.append("分红模型所需的披露派息依据")
+    if missing:
+        text += " 本期不可得：" + "、".join(missing) + "。"
+    for row in latest["statements"]:
+        if row and row.get("status") != "ok":
+            text += f" {row['table']}：{row.get('reason') or row['status']}。"
+    if core_missing:
+        text += " 核心字段缺失，已暂停估价：" + "、".join(core_missing) + "；不沿用上一期。"
+    return [dict(code="H01", severity="error" if core_missing else "warning",
+                 action="pause_valuation" if core_missing else "use_original_currency_statements",
+                 status="missing_core" if core_missing else "partial" if missing else "observed", trigger="hk_statement_layout",
+                 user_text=text, reason="按实际报表类型映射字段并保持公司财报原币；不混用PC换算值",
+                 source="Eastmoney F10 HK INCOME/BALANCE/CASHFLOW 原币报表",
+                 as_of=latest["period_end"], original_input=periods, replacement_input=None,
+                 affected=["三表历史", "增长校准", "每股估值"], policy="字段映射核对 2026-12-04")]

@@ -184,12 +184,8 @@ def _level_factors(points: list[dict[str, Any]]) -> tuple[float, float, float]:
 
 
 def _revenue_growth(history: CompanyHistory) -> list[float]:
-    values = [year.revenue for year in history.years if year.revenue]
-    return [
-        (current / previous - 1.0)
-        for previous, current in zip(values, values[1:])
-        if previous
-    ]
+    from .growth_basis import annual_sample
+    return annual_sample(history)["values"]
 
 
 def _volume_proxy(history: CompanyHistory, price_points: list[dict[str, Any]]) -> tuple[float, float, float]:
@@ -536,11 +532,12 @@ def _scenario_dict(
 
         def calibration(points, statistic):
             width = len(points)
-            unit = ("个H1/FY累计观测（半年频）" if operating["nim_basis"] == "semiannual" else "季等权单季近似") if points is nim_points else "年集团信用成本代理"
+            unit = {"semiannual": "个H1/FY累计观测（半年频）", "annual": "个年度NIM观测", "quarterly_approx": "季等权单季近似"}[operating["nim_basis"]] if points is nim_points else "年集团信用成本代理"
             return f"{width}{unit}{statistic}"
 
         def growth_calibration(statistic):
-            return f"{len(asset_changes)}个年度增速{statistic}"
+            from .growth_basis import annual_sample
+            return f"{len(asset_changes)}个收入增速{statistic}；basis={annual_sample(history)['basis']}（跨年缺口按实际年数年化）"
 
         return {
             "low": DriverScenario("悲观", {

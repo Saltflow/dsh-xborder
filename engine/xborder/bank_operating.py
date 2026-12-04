@@ -5,7 +5,7 @@ from .util import parse_date
 MAIN = "RPT_F10_FINANCE_MAINFINADATA"
 INCOME = "RPT_F10_FINANCE_GINCOME"
 POLICY = "XBorder 银行经营代理 v1 / 2026-12-04（研究假设）"
-NIM_POLICY = "XBorder NIM频率感知 v2 / 2026-12-04（研究假设；季度优先，半年可用）"
+NIM_POLICY = "XBorder NIM频率感知 v3 / 2026-12-04（研究假设；季度、半年、年度依次选择）"
 
 
 def obs(row, field, table=MAIN, ratio=False):
@@ -114,10 +114,17 @@ def nim_calibration(points, cutoff):
     else:
         selected = [{**p, "value": p["cumulative"]["value"], "basis": "semiannual"}
                     for p in eligible if p["as_of"][5:10] in ("06-30", "12-31")][-4:]
-        basis = "semiannual" if len(selected) >= 2 else "unavailable"
-        x = [int(p["as_of"][:4])*2 + int(p["as_of"][5:7])//6 for p in selected]
-        reason = ("季度披露不足，采用至少2个有效H1/FY累计观测校准" if basis == "semiannual" else
-                  "有效NIM不足4个连续季度且不足2个H1/FY观测；缺失、失效或全部过期，不回填未来数据")
+        half_year = len(selected) >= 2 and any(p["as_of"].endswith("06-30") for p in selected)
+        if half_year:
+            basis = "semiannual"
+            x = [int(p["as_of"][:4])*2 + int(p["as_of"][5:7])//6 for p in selected]
+            reason = "季度披露不足，采用至少2个有效H1/FY累计观测校准"
+        else:
+            selected = [{**p, "basis": "annual"} for p in selected if p["as_of"].endswith("12-31")]
+            basis = "annual" if len(selected) >= 2 else "unavailable"
+            x = [int(p["as_of"][:4]) for p in selected]
+            reason = ("季度、半年披露不足，采用至少2个有效年度NIM校准" if basis == "annual" else
+                      "有效NIM不足4个连续季度、2个H1/FY或2个年度观测；缺失、失效或全部过期，不回填未来数据")
     slope, declining = None, None
     if basis != "unavailable":
         values = [p["value"] for p in selected]
@@ -126,7 +133,7 @@ def nim_calibration(points, cutoff):
         if basis == "quarterly_approx":
             declining = all(b < a-1e-12 for a, b in zip(values, values[1:]))
     return dict(basis=basis, points=selected, slope=slope, consecutive_decline=declining,
-        slope_unit="fraction_per_quarter" if basis == "quarterly_approx" else "fraction_per_half_year" if basis == "semiannual" else None,
+        slope_unit={"quarterly_approx": "fraction_per_quarter", "semiannual": "fraction_per_half_year", "annual": "fraction_per_year"}.get(basis),
         reason=reason, excluded=excluded, policy=NIM_POLICY, max_age_days=730)
 
 
@@ -187,8 +194,9 @@ def operating_context(history, panel, quarterly=True):
         description = ("原字段为累计年化NIM；以q×累计NIM−(q−1)×上期累计NIM得到等权单季近似，"
             "假设年内平均生息资产不变，非披露单季值；未取得生息资产权重及重分类调节。" if basis == "quarterly_approx" else
             "NIM 为半年频，趋势粒度较粗；使用H1/FY披露的累计年化水平校准，不伪造Q1/Q3或独立下半年值；"
-            "半年斜率仅描述趋势，不触发单季连续下行增长约束。" if basis == "semiannual" else "NIM证据不足，已暂停估价。")
-        unit = "个百分点/季" if basis == "quarterly_approx" else "个百分点/半年"
+            "半年斜率仅描述趋势，不触发单季连续下行增长约束。" if basis == "semiannual" else
+            "NIM 为年度频，季度及半年披露不足；使用有效年度累计年化水平校准，不补造季/半年值；年度斜率不触发单季连续下行增长约束。" if basis == "annual" else "NIM证据不足，已暂停估价。")
+        unit = {"quarterly_approx": "个百分点/季", "semiannual": "个百分点/半年", "annual": "个百分点/年"}.get(basis, "")
         labels = {**ISSUE_LABELS, "stale_calibration_window": "超出730天校准窗", "invalid_nonpositive_nim": "NIM非正值"}
         excluded_reasons = "、".join(sorted({labels[p['issue']] for p in selection['excluded']})) or "无"
         text = (f"NIM校准截至{window[-1]['as_of'] if window else '未知'}；basis={basis}。{description}"

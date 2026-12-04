@@ -177,7 +177,9 @@ def test_a2_expired_cache_triggers_network_refresh(tmp_path):
 
 
 def test_a3_financial_missing_revenue_degrades_not_crashes():
+    from dataclasses import replace
     history = financial_history(missing_revenue=True)
+    history.company = replace(history.company, subsector="insurance")
     assumptions = derive_assumptions(
         history,
         __import__("xborder.config", fromlist=["Settings"]).Settings(),

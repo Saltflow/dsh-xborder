@@ -73,6 +73,8 @@ def input_caveats(history):
             source=f"Eastmoney {balance['template']}", as_of=receipt.get("notice_date") or "未知"))
     from .shares import share_caveat
     result.append(share_caveat(history))
+    from .providers.hk_statements import caveat as hk_caveat
+    result.extend(hk_caveat(history))
     if not history.company.is_financial and history.latest.cash is None:
         add("A03", "缺少现金余额，已暂停股权估值及净债务计算；未假设可用现金为0。",
             ["股权估值", "净债务"], dict(cash=None, debt=history.latest.debt), None,

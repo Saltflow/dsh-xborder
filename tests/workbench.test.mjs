@@ -1924,3 +1924,23 @@ test('markdown renderer turns table line breaks into br elements', () => {
   const tree = harness().render('MarkdownReport', { markdown, t, onDownload() {} })
   assert.equal(nodes(tree).filter(node => node.type === 'br').length, 1)
 })
+
+test('availability template and frequency receipts survive Host and actual panel rendering', () => {
+  const result = spawnSync(python, ['-X', 'utf8', '-c', `import json
+from tests.test_availability_sweep import exchange_bundle, annual_nim_bundle, interval_bundle
+from xborder.cli import _bundle_json
+print(json.dumps([_bundle_json(f()) for f in (exchange_bundle,annual_nim_bundle,interval_bundle)]))`], {
+    encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+    env: {...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1'},
+  })
+  assert.equal(result.status, 0, result.stderr)
+  for (const [i, payload] of JSON.parse(result.stdout).entries()) {
+    const code = ['H01', 'B04', 'G01'][i]
+    const expected = payload.caveats.find(c => c.code === code)
+    assert.ok(expected)
+    const summary = host.summarize(payload)
+    assert.deepEqual(summary.caveats.find(c => c.code === code), expected)
+    const panel = harness().render('CaveatBanner', {caveats: summary.caveats})
+    assert.ok(text(panel).includes(expected.user_text))
+  }
+})

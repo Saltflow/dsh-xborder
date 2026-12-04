@@ -32,14 +32,15 @@ A_INCOME = "RPT_F10_FINANCE_GINCOME"
 A_BALANCE = "RPT_F10_FINANCE_GBALANCE"
 A_BANK_BALANCE = "RPT_F10_FINANCE_BBALANCE"
 A_INSURANCE_BALANCE = "RPT_F10_FINANCE_IBALANCE"
-A_BALANCES = (A_BALANCE, A_BANK_BALANCE, A_INSURANCE_BALANCE)
+A_SECURITIES_BALANCE = "RPT_F10_FINANCE_SBALANCE"
+A_BALANCES = (A_BALANCE, A_BANK_BALANCE, A_INSURANCE_BALANCE, A_SECURITIES_BALANCE)
 A_CASHFLOW = "RPT_F10_FINANCE_GCASHFLOW"
 A_DIVIDEND = "RPT_SHAREBONUS_DET"
 
 HK_MAIN = "RPT_HKF10_FN_GMAININDICATOR"
 HK_PROFILE = "RPT_HKF10_INFO_ORGPROFILE"
-HK_INCOME = "RPT_HKF10_FN_INCOME_PC"
-HK_BALANCE = "RPT_HKF10_FN_BALANCE_PC"
+HK_INCOME = "RPT_HKF10_FN_INCOME"
+HK_BALANCE = "RPT_HKF10_FN_BALANCE"
 HK_CASHFLOW = "RPT_HKF10_FN_CASHFLOW_PC"
 
 
@@ -480,6 +481,8 @@ class EastmoneyProvider:
         from ..industry import profile_for
         profile = profile_for(company)
         balance_template = {"bank": A_BANK_BALANCE, "insurance": A_INSURANCE_BALANCE}.get(profile, A_BALANCE)
+        if any(word in company.subsector.casefold() for word in ("证券", "券商", "broker", "capital markets")):
+            balance_template = A_SECURITIES_BALANCE
         secucode = company.eastmoney or f"{company.key.split('.')[0]}.SH"
         code = secucode.split(".")[0]
         all_main = self._a_report(A_MAIN, secucode)
@@ -702,6 +705,10 @@ class EastmoneyProvider:
         comparative_start = date(years[max(0, len(years) - 2)].year, 1, 1)
         return years, {
             "provider": "eastmoney",
+            "revenue_observations": json.dumps([dict(as_of=str(r.get("REPORT_DATE"))[:10],
+                notice_date=str(r.get("NOTICE_DATE") or "未知")[:10], update_date=str(r.get("UPDATE_DATE") or "未知")[:10],
+                value=_to_float(r.get("TOTALOPERATEREVE")), source=f"Eastmoney {A_MAIN}.TOTALOPERATEREVE",
+                origin=r.get("_source", {})) for r in all_main], ensure_ascii=False),
             "balance_sheet": json.dumps(dict(template=balance_template, profile=profile,
                 periods=balance_receipts), ensure_ascii=False),
             "main_url": f"{EM_BASE}?reportName={A_MAIN}&filter=(SECUCODE=\"{secucode}\")",
@@ -754,7 +761,7 @@ class EastmoneyProvider:
         result = payload.get("result") if isinstance(payload, dict) else None
         rows = result.get("data") if isinstance(result, dict) else None
         if not rows:
-            raise DataUnavailable(f"Eastmoney HK main indicators returned no rows for {code}")
+            raise EmptyStatement(f"Eastmoney HK main indicators returned no rows for {code}")
         annual = [r for r in rows if "/FY" in str(r.get("REPORT_TYPE", ""))]
         annual.sort(key=lambda r: str(r.get("REPORT_DATE", "")))
         return annual
@@ -775,26 +782,46 @@ class EastmoneyProvider:
             "source": "F10",
             "client": "PC",
         }
-        try:
-            response = self.cache.get_json(
-                EM_BASE, params=params, headers={"Referer": EM_REFERER}
-            )
-        except DataUnavailable:
-            return {}
+        from .hk_statements import Statement
+        response = self.cache.get_json(EM_BASE, params=params, headers={"Referer": EM_REFERER})
+        if response.stale or response.refresh_failed:
+            raise DataUnavailable(f"{report_name} {code} {date_text}: stale={response.stale}, refresh_failed={response.refresh_failed}；未沿用失效三表")
         payload = response.payload
         result = payload.get("result") if isinstance(payload, dict) else None
         rows = result.get("data") if isinstance(result, dict) else None
-        if not rows:
-            return {}
-        return {
-            str(row.get("STD_ITEM_CODE")): _to_float(row.get("AMOUNT"))
-            for row in rows
-            if row.get("STD_ITEM_CODE")
-        }
+        rows = rows or []
+        currencies = {r.get("CURRENCY_CODE") for r in rows}
+        if rows and report_name != HK_CASHFLOW and (len(currencies) != 1 or not all(currencies)):
+            raise DataUnavailable(f"{report_name} {code}: 报表币种未知或冲突")
+        values = {}
+        for row in rows:
+            if row.get("SECURITY_CODE") != code or str(row.get("REPORT_DATE"))[:10] != date_text:
+                raise DataUnavailable(f"{report_name}: 证券身份或报告期冲突")
+            key, value = str(row.get("STD_ITEM_CODE")), _to_float(row.get("AMOUNT"))
+            if key in values and values[key] != value:
+                raise DataUnavailable(f"{report_name} {code} {key}: 同期字段冲突")
+            if value is not None and not isfinite(value):
+                raise DataUnavailable(f"{report_name} {code} {key}: 非有限金额")
+            values[key] = value
+        receipt = dict(table=report_name, period_end=date_text,
+            currency=next(iter(currencies)) if currencies else None,
+            status="ok" if rows else "source_failed" if payload.get("success") is False else "missing",
+            reason=payload.get("message") if not rows else "原币报表字段",
+            notice_date="未知", url=response.url,
+            retrieved_at=response.retrieved_at, sha256=response.sha256,
+            stale=response.stale, refresh_failed=response.refresh_failed)
+        if rows and report_name == HK_CASHFLOW:
+            # This PC table has no currency column and demonstrably converts
+            # non-CNY reporters. Do not infer an FX rate from another line item.
+            receipt.update(status="currency_unverified", raw_values=values,
+                           reason="现金流PC接口未披露金额币种；原币现金流接口不可得，未使用换算金额")
+            values = {}
+        return Statement(values, receipt)
 
     def _fetch_hk_financial_from_statements(
         self, company: Company, code: str
     ) -> tuple[list[FiscalYear], dict[str, str]]:
+        from .hk_statements import evidence, fields, notes
         years: list[FiscalYear] = []
         current_year = date.today().year
         for year in range(current_year - 7, current_year):
@@ -804,34 +831,9 @@ class EastmoneyProvider:
             cashflow = self._hk_statement(HK_CASHFLOW, code, period_end)
             if not income:
                 continue
-            # HK banks and insurers use different statement templates.  The
-            # old 001xxx layout is still returned for some banks; insurers
-            # such as 01339 use 002xxx (revenue/profit/equity/EPS).
-            revenue = _first(
-                income.get("002001001"),
-                income.get("002001999"),
-                income.get("001010999"),
-                income.get("001001999"),
-            )
-            net_income = _first(
-                income.get("002014002"),
-                income.get("002013999"),
-                income.get("001025002"),
-                income.get("001012999"),
-                income.get("001011999"),
-            )
-            eps = _first(
-                income.get("002027002"),
-                income.get("002027003"),
-                income.get("001027002"),
-                income.get("001027003"),
-            )
-            equity = _first(
-                balance.get("002009999"),
-                balance.get("002011999"),
-                balance.get("001009999"),
-                balance.get("001011999"),
-            )
+            receipts = evidence((income, balance, cashflow), company.financial_currency)
+            template, mapping, values = fields(income, balance)
+            revenue, net_income, eps, equity, cash = (values[k] for k in ("revenue", "net_income", "eps", "equity", "cash"))
             shares = (
                 net_income / eps
                 if net_income is not None and eps not in (None, 0)
@@ -855,12 +857,19 @@ class EastmoneyProvider:
                     bvps=bvps,
                     equity=equity,
                     shares=shares,
+                    cash=cash,
+                    cfo=cashflow.get("003999"),
+                    capex=abs(cashflow["005005"]) if cashflow.get("005005") is not None else None,
                     dps=dps,
                     dividends_paid=abs(dividends_paid) if dividends_paid is not None else None,
                     roe=net_income / equity if net_income and equity else None,
                     net_margin=net_income / revenue if net_income and revenue else None,
                     payout=dps / eps if dps is not None and eps else None,
                     sources={
+                        "statement_evidence": json.dumps(dict(period_end=period_end.isoformat(),
+                            template=template, fields=mapping, statements=receipts,
+                            missing=[k for k,v in {**values, "cfo": cashflow.get("003999"),
+                                "capex": cashflow.get("005005"), "dividends_paid": dividends_paid}.items() if v is None]), ensure_ascii=False),
                         "revenue": "eastmoney:HK income statement (operating income)",
                         "net_income": "eastmoney:HK income statement (attributable profit)",
                         "eps": "eastmoney:HK income statement (basic EPS)",
@@ -871,7 +880,7 @@ class EastmoneyProvider:
                         "roe": "derived: attributable profit / parent equity",
                     },
                     flags=[
-                        "港股银行/保险无主指标表，使用财务报表推导 EPS/BVPS/DPS；"
+                        f"港股主指标表不可得，使用{template}原币财务报表及基本EPS推导 BVPS/DPS；"
                         "DPS 可能包含上一年度末期股息",
                         "无法独立校验股数口径：报表未提供独立股份数字段，"
                         "股本由归母净利润/EPS 反推，EPS 与股数无法互相验证",
@@ -885,6 +894,7 @@ class EastmoneyProvider:
             )
         return years, {
             "provider": "eastmoney_hk_statements",
+            "hk_statement_evidence": notes(years),
             "main_url": f"{EM_BASE}?reportName={HK_INCOME}&filter=(SECURITY_CODE=\"{code}\")",
             "statement_note": (
                 "HK bank/insurer fallback: annual income/balance/cash-flow statements; "
@@ -952,10 +962,11 @@ class EastmoneyProvider:
         return years, {**notes, **self._hk_share_notes(company, code)}
 
     def _fetch_hk_history(self, company: Company) -> tuple[list[FiscalYear], dict[str, str]]:
+        from .hk_statements import evidence, fields, notes
         code = (company.eastmoney or company.key).split(".")[0].zfill(5)
         try:
             main = self._hk_main(code)
-        except DataUnavailable:
+        except EmptyStatement:
             # HK banks/insurers often have no GMAININDICATOR rows.  Their
             # statements still carry attributable profit, EPS and parent
             # equity, so derive the same per-share series from the statements.
@@ -969,10 +980,13 @@ class EastmoneyProvider:
             income = self._hk_statement(HK_INCOME, code, period_end)
             balance = self._hk_statement(HK_BALANCE, code, period_end)
             cashflow = self._hk_statement(HK_CASHFLOW, code, period_end)
+            receipts = evidence((income, balance, cashflow), company.financial_currency)
+            if income and fields(income, balance)[0] != "004":
+                return self._fetch_hk_financial_from_statements(company, code)
 
             revenue = _first(row.get("OPERATE_INCOME"), income.get("004001999"))
             net_income_total = _first(row.get("HOLDER_PROFIT"))
-            net_income = _first(income.get("004025002"), net_income_total)
+            net_income = _to_float(income.get("004025002"))
             minority = _first(income.get("004025001"))
             eps = _first(row.get("BASIC_EPS"))
             bvps = _first(row.get("BPS"))
@@ -1017,8 +1031,6 @@ class EastmoneyProvider:
                 )
 
             equity = _first(balance.get("004030999"))
-            if equity is None and bvps and shares:
-                equity = bvps * shares
             cash = _first(balance.get("004002010"))
 
             dividends_paid = _first(cashflow.get("007004"))
@@ -1115,7 +1127,8 @@ class EastmoneyProvider:
                 "cash": "eastmoney:HK balance sheet",
                 "dps": "derived: cash dividends paid / shares",
                 "dividends_paid": "eastmoney:HK cash-flow statement",
-                "payout": "derived: total cash dividends paid / attributable net income",
+                "payout": ("derived: total cash dividends paid / attributable net income" if payout_derived is not None
+                           else "eastmoney:HK main indicators DIVI_RATIO" if payout_provider is not None else "missing:payout"),
                 "roe": "eastmoney:HK main indicators (average ROE)",
             }
 
@@ -1145,7 +1158,10 @@ class EastmoneyProvider:
                         else payout_provider
                     ),
                     filing_date=_date(row, "NOTICE_DATE"),
-                    sources=sources,
+                    sources={**sources, "statement_evidence": json.dumps(dict(
+                        period_end=period_end.isoformat(), template="004", statements=receipts,
+                        missing=[k for k,v in dict(net_income=net_income, equity=equity, cash=cash,
+                            cfo=cfo, capex=capex, dividends_paid=dividends_paid).items() if v is None]), ensure_ascii=False)},
                     flags=flags,
                 )
             )
@@ -1154,6 +1170,7 @@ class EastmoneyProvider:
             raise DataUnavailable(f"no annual HK data for {company.key}")
         return years, {
             "provider": "eastmoney_hk",
+            "hk_statement_evidence": notes(years),
             "main_url": f"{EM_BASE}?reportName={HK_MAIN}&filter=(SECURITY_CODE=\"{code}\")",
             "statement_note": (
                 "HK annual reports via Eastmoney F10; financial currency is the "

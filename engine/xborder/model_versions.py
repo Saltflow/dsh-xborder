@@ -5,7 +5,7 @@ from pathlib import Path
 # Include shared arithmetic and the serializers used by each replay path.
 STOCK_MODULES = """workbench model_specs valuation paths drivers cashflow models config caveats history shares bank_capital bank_operating
 business coal_business coal_reserves coal_succession nuclear nuclear_business
-oil_reserves mineral unit_sales funding insurance_parts insurance_data diagnostics
+oil_reserves mineral unit_sales funding insurance_parts insurance_data diagnostics growth_basis providers/hk_statements
 events policy util fx roic investor_tax history_status tech_cycle tech_business tech_research tech_output""".split()
 REIT_MODULES = """reit_workbench reit_valuation reit_math reit_metrics reit_assumptions caveats
 reit_adjustments reit_growth reit_residual reit_data config workbench""".split()

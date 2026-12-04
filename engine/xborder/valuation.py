@@ -77,26 +77,32 @@ def derive_assumptions(
     events: EventSet | None = None,
 ) -> Assumptions:
     company = history.company
+    from .industry import profile_for
+    # Exchanges/brokers can be classified as financial by the provider while
+    # using the existing statement proxy. Generate that proxy's inputs too.
+    statement_financial = company.sector == "financial" and profile_for(company) not in ("bank", "insurance")
+    growth_required = company.sector != "financial" or statement_financial
+    assumption_sector = "generic" if statement_financial else company.sector
     shares_change = _share_change(history)
     buyback = -shares_change if shares_change is not None else None
     diagnostics = growth_diagnostics(
         history,
         events,
-        require_revenue=company.sector != "financial",
+        require_revenue=growth_required,
     )
 
     from .caveats import input_caveats, share_change_caveat
-    diagnostics["caveats"] = input_caveats(history)
+    diagnostics["caveats"] = [*diagnostics.get("caveats", []), *input_caveats(history)]
     diagnostics["share_change_observed"] = shares_change
     if shares_change is None:
         diagnostics["caveats"].append(share_change_caveat(history))
 
-    if company.sector in ("energy", "consumer", "generic") and diagnostics.get("base_growth") is None:
+    if growth_required and diagnostics.get("base_growth") is None:
         from .caveats import growth_caveat
         diagnostics["caveats"].append(growth_caveat(history, diagnostics))
-        return Assumptions(sector=company.sector, base={}, low={}, high={}, diagnostics=diagnostics)
+        return Assumptions(sector=assumption_sector, base={}, low={}, high={}, diagnostics=diagnostics)
 
-    if company.sector in ("energy", "consumer", "generic"):
+    if growth_required:
         raw_growth = history.cagr("revenue")
         growth_reference = f"{raw_growth:.1%}" if raw_growth is not None else "缺失"
         growth = float(diagnostics["base_growth"])
@@ -151,6 +157,15 @@ def derive_assumptions(
                                            else f"缺少现金转化率资料，使用默认研究假设 {conversion:.0%}")
         if not payout_series:
             rationale["payout"] = f"缺少历史派息率，使用默认研究假设 {payout:.0%}"
+        if history.source_notes.get("hk_statement_evidence"):
+            # The statement proxy does not consume these ancillary ratios.
+            # Do not expose invented defaults after rejecting unverified cashflow.
+            for key, missing in (("fcf_conversion", not history.series("fcf_conversion")),
+                                 ("payout", not payout_series)):
+                if missing:
+                    for scenario in (base, low, high):
+                        scenario.pop(key, None)
+                    rationale[key] = "原币现金流不可得，该指标不可得；财务代理不使用该指标，未补默认值"
         reinvestment_roe = diagnostics.get("normalized_roe")
         if reinvestment_roe is None and history.latest.equity:
             reinvestment_roe = history.latest.net_income / history.latest.equity
@@ -159,7 +174,7 @@ def derive_assumptions(
             scenario["perpetual_growth"] = PERPETUAL_GROWTH
         rationale["perpetual_growth"] = "沿用2026-11-13插件策略的2.5%长期假设，可显式覆盖；非公司指引"
         return Assumptions(
-            sector=company.sector,
+            sector=assumption_sector,
             base=base,
             low=low,
             high=high,
@@ -406,7 +421,7 @@ def project(
                     equity=equity,
                 )
             )
-    financial = history.company.sector == "financial"
+    financial = assumptions.sector == "financial"
     cash_flow_basis, net_debt, basis_warnings = resolve_cash_flow(
         history, "bank" if financial else "statement"
     )
