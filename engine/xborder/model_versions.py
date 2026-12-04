@@ -3,7 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 
 # Include shared arithmetic and the serializers used by each replay path.
-STOCK_MODULES = """workbench model_specs valuation paths drivers cashflow models config caveats history shares
+STOCK_MODULES = """workbench model_specs valuation paths drivers cashflow models config caveats history shares bank_capital
 business coal_business coal_reserves coal_succession nuclear nuclear_business
 oil_reserves mineral unit_sales funding insurance_parts insurance_data diagnostics
 events policy util fx roic investor_tax history_status tech_cycle tech_business tech_research tech_output""".split()

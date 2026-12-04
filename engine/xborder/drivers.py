@@ -1192,8 +1192,13 @@ def _project(
         )
 
     elif profile == "bank":
+        from .bank_capital import capital_context, constrain_growth, share_receipt
+        capital = capital_context(history, panel)
+        warnings.extend([capital["caveat"]["user_text"], share_receipt(history, panel)["user_text"]])
         nim0 = _latest(panel, "net_interest_margin")
-        prov0 = _latest(panel, "provision_ratio") or 0.0
+        prov0 = _latest(panel, "provision_ratio")
+        if prov0 is None:
+            raise ValueError("银行模型已暂停估价：基期拨贷比缺失，未按0估算")
         if nim0 is None or nim0 <= 0:
             raise ValueError("bank model needs a positive NIM to scale earning assets")
         if equity0 <= 0:
@@ -1205,7 +1210,8 @@ def _project(
             driver_values = annual(source_values, index - 1)
             payout = driver_values.get("payout", payout)
             fcf_conversion = driver_values.get("fcf_conversion", fcf_conversion)
-            asset_growth = driver_values["asset_growth"]
+            constraint = constrain_growth(capital, driver_values["asset_growth"], payout)
+            asset_growth = constraint["effective_growth"]
             if asset_growth <= -1.0:
                 raise ValueError("bank asset_growth must be greater than -100%")
             nim = driver_values["nim"]
@@ -1225,10 +1231,12 @@ def _project(
             extra_provision_pretax = max(0.0, provision - prov0) * loan_proxy
             pretax = base_pretax - extra_provision_pretax
             net_income = pretax * (1.0 - TAX_RATE)
-            operating_path.append(dict(**period, nim=nim, provision_ratio=provision, asset_scale=scale, loan_proxy=loan_proxy, extra_provision=extra_provision_pretax, tax_rate=TAX_RATE, net_income=net_income, payout=payout))
+            operating_path.append(dict(**period, nim=nim, provision_ratio=provision, asset_scale=scale, loan_proxy=loan_proxy, extra_provision=extra_provision_pretax, tax_rate=TAX_RATE, net_income=net_income, payout=payout, capital_constraint=constraint))
             roe = net_income / equity if equity > 0 else None
             if not bridge:
                 bridge = {
+                    "capital_constraint": capital,
+                    "ordinary_shares": share_receipt(history, panel),
                     "year": period["year"],
                     "nim": nim,
                     "provision_ratio": provision,
@@ -1659,6 +1667,10 @@ def build_driver_model(
         requested_profile = "unit_sales"
     if requested_profile == "insurance" and "insurance_disclosures" in panel.get("tier2", {}) and not panel.get("research_profile"):
         requested_profile = "insurance_sotp"
+    if requested_profile == "bank":
+        from .bank_capital import capital_context, share_receipt
+        capital = capital_context(history, panel)
+        cash_receipts += [capital["caveat"], share_receipt(history, panel)]
     profile = requested_profile if requested_profile in SUPPORTED else "statement"
     projections: dict[str, Projection] = {}
     projection_context = "输入与默认参数"
@@ -1667,6 +1679,8 @@ def build_driver_model(
         if timing_conflict:
             raise ValueError(timing_conflict)
         scenarios = _scenario_dict(profile, panel, history, assumptions)
+        if profile == "bank" and capital["status"] == "unavailable":
+            raise ValueError(capital["caveat"]["user_text"])
         if not scenarios:
             return None
         if profile in ("statement", "nuclear", "nuclear_platform"):
@@ -1728,6 +1742,11 @@ def build_driver_model(
             return dict(profile=profile, profile_label=PROFILE_DRIVER_LABELS[profile], status="unavailable",
                         reason="；".join(f["reason"] for f in failures), failed_scenarios=failures, scenarios={})
     except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
+        if profile == "bank":
+            for receipt in cash_receipts:
+                if receipt["code"] == "B01":
+                    receipt.update(action="pause_valuation", status="unavailable", severity="error",
+                                   reason=str(error), user_text=f"银行模型已暂停估价：{error}；未保留旧价格或改用其他模型。")
         return {
             "profile": profile,
             "profile_label": PROFILE_DRIVER_LABELS.get(profile, profile),
@@ -1735,6 +1754,7 @@ def build_driver_model(
             "reason": (f"{projection_context}：{type(error).__name__}: {error}"
                        if profile == "insurance_sotp" else str(error)),
             "scenarios": {},
+            "caveats": cash_receipts,
         }
     cross: dict[str, dict[str, Any]] = {}
     cross_skipped: list[str] = []

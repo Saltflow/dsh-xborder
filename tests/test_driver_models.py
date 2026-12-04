@@ -141,6 +141,7 @@ def panel(profile: str) -> dict:
     return {
         "profile": profile,
         "tier2": {
+            **({"capital_inputs": bank_inputs()} if profile == "bank" else {}),
             **({"coal_reserve_inputs": coal} if coal is not None else {}),
             "units": units,
             "transaction": (
@@ -170,6 +171,14 @@ def panel(profile: str) -> dict:
             ]
         },
     }
+
+
+def bank_inputs():
+    from xborder.bank_capital import inputs_from_row
+    inputs = inputs_from_row(dict(REPORT_DATE="2025-12-31", NOTICE_DATE="2026-03-28", UPDATE_DATE="2026-03-28",
+                                 HXYJBCZL=12, FIRST_ADEQUACY_RATIO=14, ROEJQ=15, EPSJB=1, EPSXS=1))
+    inputs["rwa_growth"] = {**inputs["roe"], "value": .03, "field": "synthetic_rwa_growth", "source": "synthetic test"}
+    return inputs
 
 
 def assumptions(financial: bool = False) -> Assumptions:

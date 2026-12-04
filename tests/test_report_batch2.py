@@ -124,7 +124,7 @@ class BankSource:
             raise ValueError('source unavailable')
         row = dict(SECUCODE=security, REPORT_DATE='2025-12-31', NOTICE_DATE='2026-03-28',
                    UPDATE_DATE='2026-03-28', NET_INTEREST_MARGIN=1.87, NONPERLOAN=1,
-                   LOAN_PROVISION_RATIO=3, FIRST_ADEQUACY_RATIO=13, ROEJQ=12)
+                   LOAN_PROVISION_RATIO=3, HXYJBCZL=11, FIRST_ADEQUACY_RATIO=13, ROEJQ=12)
         if self.fault == 'identity': row['SECUCODE'] = '000001.SZ'
         if self.fault == 'date': row['NOTICE_DATE'] = None
         if self.fault == 'future': row['NOTICE_DATE'] = '2027-01-01'

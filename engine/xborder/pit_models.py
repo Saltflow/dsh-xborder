@@ -67,6 +67,10 @@ def select_model(history, snapshot, settings):
             attempts.append(dict(model=intended, status=(model or {}).get("status", "unavailable"),
                                  reason=(model or {}).get("reason")))
             allowed = {intended, "insurance_sotp"} if intended == "insurance" else {intended}
+            if intended == "bank" and any(c.get("code") == "B01" and c.get("action") == "pause_valuation"
+                                          for c in (model or {}).get("caveats", [])):
+                return history, assumptions, panel, model, dict(model_used="bank", model_kind="specialized",
+                    downgrade_reason=None, model_attempts=attempts)
             if model and model.get("profile") not in allowed:
                 gaps.append(f"{intended}: 专用入口实际返回{model.get('profile')}，不得静默改称专用模型")
             elif model and model.get("status") in {"ok", "growth_unmodelled"}:

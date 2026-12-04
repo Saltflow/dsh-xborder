@@ -21,6 +21,34 @@ const workspace = payload.workbench
 const summary = host.summarize(payload)
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
+for (const missing of [false, true]) {
+test(`bank capital and dilution disclosure in report and panel, missing CET1=${missing}`, () => {
+  const result = spawnSync(python, ['-B', '-c', `import json
+from tests.test_bank_capital import receipt_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b = receipt_bundle(${missing ? 'True' : 'False'})
+print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
+    encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const data = JSON.parse(result.stdout), summary = host.summarize(data.payload)
+  const rendered = text(harness().render('CaveatBanner', { caveats: summary.caveats }))
+  if (!missing) {
+    assert.ok(rendered.includes('RWA 未披露，资本约束按内生资本增速近似'))
+    assert.equal(data.payload.caveats.find(c => c.code === 'B01').status, 'approximated')
+    assert.ok(data.payload.driver_model.projections.base.bridge.operating_path[0].capital_constraint.effective_growth > 0)
+  }
+  for (const code of ['B01', 'B02']) {
+    const c = data.payload.caveats.find(c => c.code === code)
+    assert.ok(rendered.includes(c.user_text) && data.report.includes(c.user_text))
+    assert.ok(rendered.includes(c.source) && rendered.includes(c.as_of))
+  }
+  assert.equal(summary.buyPrice !== null, !missing)
+  if (missing) assert.equal(Object.keys(data.payload.workbench.prices || {}).length, 0)
+})
+}
+
 for (const mode of ['derived', 'conflict', 'missing']) {
 test(`R03 ${mode} and R05 reuse agree in JSON, report and panel`, () => {
   const result = spawnSync(python, ['-B', '-c', `import json

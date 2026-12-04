@@ -1310,8 +1310,8 @@ def _missing_items(bundle: ReportBundle) -> list[str]:
         items.append("保险偿付能力、其他综合收益和资本交易可能改变可分配股息与退出时的归母权益。")
     elif (bundle.driver_model or {}).get("profile") == "bank" or bundle.target.company.subsector == "bank":
         items.append(
-            "银行的分部不良率、房地产敞口、资本充足率明细未进入模型；"
-            "这些是 ROE 假设的重要背景，但不做机械量化。"
+            "银行在RWA缺失时按内生资本增速近似约束；RWA可得时再与其增速取最小值，不因缺失强制归零。"
+            "分部不良率、房地产敞口、RWA密度及逐行监管资本要求未建立完整预测。"
         )
     if sector == "generic":
         items.append(

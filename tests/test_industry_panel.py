@@ -72,6 +72,7 @@ def make_history(
 
 
 def test_profile_routes_nuclear_and_bank():
+    assert profile_for(make_company("UNLISTED.SS", sector="financial", subsector="股份制与城商行")) == "bank"
     assert profile_for(make_company("000958.SZ")) == "nuclear_platform"
     assert (
         profile_for(

@@ -44,10 +44,17 @@ def test_complete_bank_panel_uses_bank_model(evidence):
     next(r for r in b['records'] if r['kind']=='industry')['value'].update(profile='bank',sector='financial',subsector='银行')
     panel=dict(profile='bank',tier2=dict(metrics=[dict(key=k,points=[dict(period='2009',value=v)])
                                                 for k,v in [('net_interest_margin',.03),('provision_ratio',.02)]]))
+    from xborder.bank_capital import inputs_from_row
+    panel['tier2']['capital_inputs'] = inputs_from_row(dict(REPORT_DATE='2009-12-31', NOTICE_DATE='2010-03-01',
+        UPDATE_DATE='2010-03-01', HXYJBCZL=12, FIRST_ADEQUACY_RATIO=14, ROEJQ=15))
     b['records'].append(dict(kind='panel',source='original',known_at='2010-03-01T12:00:00+08:00',effective_date='2009-12-31',value=panel))
     result=value_snapshot(b,'2010-06-15',root)
     assert result['price_7'] > 0 and result['model_used']=='bank'
     assert result['downgrade_reason'] is None
+    panel['tier2']['capital_inputs']['cet1']['value'] = None
+    refused = value_snapshot(b,'2010-06-15',root)
+    assert refused['price_7'] is None and refused['model_used'] == 'bank'
+    assert all(a['model'] != 'statement' for a in refused['model_attempts'])
 
 
 def test_model_growth_guard_does_not_trigger_fallback(evidence,monkeypatch):
