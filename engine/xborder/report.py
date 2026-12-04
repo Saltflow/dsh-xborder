@@ -192,7 +192,8 @@ def _share_basis_table(history):
         rows.append([label, fmt_shares(item["value"]), item["kind"], item["source"],
                      item["as_of"], purpose])
     return ("**股数口径**\n\n" + md_table(["口径", "股数", "原始/推算", "来源", "报告期", "用途"], rows)
-            + "\n\n" + basis["uses"]["historical"] + "。选择依据：" + basis["reason"] + "。")
+            + "\n\n" + basis["uses"]["historical"] + "。选择依据：" + basis["reason"] + "。"
+            + basis["disclosure"])
 
 
 def _starting_metrics(history: CompanyHistory) -> list[list[str]]:

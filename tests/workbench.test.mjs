@@ -21,6 +21,27 @@ const workspace = payload.workbench
 const summary = host.summarize(payload)
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
+for (const fault of ['', 'missing', 'conflict', 'partial', 'stale', 'source_failed']) {
+test(`HK_SHARES disclosure agrees in JSON report and panel: ${fault || 'direct'}`, () => {
+  const result = spawnSync(python, ['-B', '-c', `import json
+from tests.test_hk_shares import hk_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b = hk_bundle('${fault}')
+print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
+    encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const data = JSON.parse(result.stdout), view = host.summarize(data.payload)
+  const c = data.payload.caveats.find(c => c.code === 'A02')
+  const rendered = text(harness().render('CaveatBanner', { caveats: view.caveats }))
+  assert.ok(rendered.includes(c.user_text) && data.report.includes(c.user_text))
+  assert.ok(rendered.includes('HK_SHARES') && rendered.includes('观察日期未知'))
+  assert.equal(view.buyPrice !== null, !fault)
+  assert.equal(Object.keys(data.payload.workbench.prices || {}).length > 0, !fault)
+})
+}
+
 for (const missing of [null, 'credit', 'nim', 'semiannual']) {
 test(`bank operating disclosure agrees in JSON report and panel: ${missing}`, () => {
   const result = spawnSync(python, ['-B', '-c', `import json

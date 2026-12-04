@@ -229,6 +229,7 @@ def _hk_provider(tmp_path, monkeypatch, rows, statements=None):
     provider = EastmoneyProvider(Cache(tmp_path))
     statements = statements or _hk_statements()
     monkeypatch.setattr(provider, "_hk_main", lambda code: list(rows), raising=False)
+    monkeypatch.setattr(provider, "_hk_share_notes", lambda company, code: {})
 
     def fake_statement(report_name, code, period_end):
         by_date = statements.get(report_name, {})

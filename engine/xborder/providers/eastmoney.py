@@ -37,6 +37,7 @@ A_CASHFLOW = "RPT_F10_FINANCE_GCASHFLOW"
 A_DIVIDEND = "RPT_SHAREBONUS_DET"
 
 HK_MAIN = "RPT_HKF10_FN_GMAININDICATOR"
+HK_PROFILE = "RPT_HKF10_INFO_ORGPROFILE"
 HK_INCOME = "RPT_HKF10_FN_INCOME_PC"
 HK_BALANCE = "RPT_HKF10_FN_BALANCE_PC"
 HK_CASHFLOW = "RPT_HKF10_FN_CASHFLOW_PC"
@@ -891,7 +892,66 @@ class EastmoneyProvider:
             ),
         }
 
+    def _hk_share_notes(self, company: Company, code: str) -> dict[str, str]:
+        """Current listed shares, never registered capital or a historical backfill."""
+        source = f"Eastmoney {HK_PROFILE}.HK_SHARES"
+        evidence = dict(source=source, field="HK_SHARES", interface=HK_PROFILE,
+                        authority="direct_disclosure", value=None, as_of="未知",
+                        record_period="未知", status="missing", reason="缺少 HK_SHARES",
+                        scope="unknown", observations=[])
+        params = dict(reportName=HK_PROFILE, columns="ALL", filter=f'(SECUCODE="{code}.HK")',
+                      pageNumber=1, pageSize=5, source="F10", client="PC")
+        try:
+            response = self.cache.get_json(EM_BASE, params=params, headers={"Referer": EM_REFERER})
+            evidence.update(url=response.url, retrieved_at=response.retrieved_at, sha256=response.sha256,
+                            stale=response.stale, refresh_failed=response.refresh_failed)
+            payload = response.payload
+            result = payload.get("result") if isinstance(payload, dict) else None
+            rows = result.get("data") if isinstance(result, dict) else None
+            rows = [r for r in (rows or []) if isinstance(r, dict)]
+            evidence["raw_records"] = [{k: r.get(k) for k in (
+                "SECUCODE", "HK_SHARES", "REG_CAPITAL", "REG_PLACE", "REPORT_DATE", "UPDATE_DATE")} for r in rows]
+            if response.refresh_failed or response.stale:
+                evidence.update(status="source_failed" if response.refresh_failed else "stale",
+                                reason="HK_SHARES 刷新失败或缓存过期，未使用缓存股数继续估价")
+            elif not isinstance(result, dict) or payload.get("success") is False:
+                evidence.update(status="source_failed", reason="HK_SHARES 接口未返回有效结果")
+            elif any(r.get("SECUCODE") != f"{code}.HK" for r in rows):
+                evidence.update(status="conflict", reason="HK_SHARES 返回证券身份不一致")
+            elif rows:
+                values = [_to_float(r.get("HK_SHARES")) for r in rows]
+                if any(v is None or not isfinite(v) or v <= 0 for v in values) or any(isinstance(r.get("HK_SHARES"), bool) for r in rows):
+                    evidence["reason"] = "缺少有效字段 RPT_HKF10_INFO_ORGPROFILE.HK_SHARES"
+                elif len(set(values)) != 1:
+                    evidence.update(status="conflict", reason="同次公司概况返回相互冲突的 HK_SHARES")
+                else:
+                    row = rows[0]
+                    # Profile has no share observation date today. Listing/founding
+                    # dates and retrieval time must never masquerade as that date.
+                    evidence.update(value=values[0], status="ok", reason="直接披露股数优先",
+                                    scope="hk_listed_issued_shares")
+                    place = str(row.get("REG_PLACE") or "")
+                    mainland = "中国" in place and not any(x in place for x in ("香港", "澳门", "台湾"))
+                    if company.dual_listing or mainland or not place:
+                        evidence.update(status="scope_unverified", scope="h_shares_only_or_unverified",
+                                        reason="HK_SHARES 仅覆盖 H 股部分或全公司口径未核实；不能用作合并财务分母")
+        except DataUnavailable as error:
+            evidence.update(status="source_failed", reason=f"HK_SHARES 来源失败：{error}")
+        evidence["disclosure"] = (
+            "股数来自港交所披露的已发行股本（东方财富公司概况 HK_SHARES 转录，未独立复核港交所原始公告）；"
+            "字段覆盖香港上市股份，非 A 股 TOTAL_SHARE 总股本；REG_CAPITAL 是注册资本金额，不作股数。"
+            f"股数观察日期未知；抓取时间 {evidence.get('retrieved_at', '未知')}。"
+            + ("采用该披露值作为当前分母，不回填历史股数。" if evidence["status"] == "ok" else
+               f"已暂停估价：{evidence['reason']}。"))
+        return dict(current_shares=str(evidence["value"]) if evidence["status"] == "ok" else "",
+                    shares_as_of="未知", current_shares_evidence=json.dumps(evidence, ensure_ascii=False))
+
     def fetch_hk(self, company: Company) -> tuple[list[FiscalYear], dict[str, str]]:
+        code = (company.eastmoney or company.key).split(".")[0].zfill(5)
+        years, notes = self._fetch_hk_history(company)
+        return years, {**notes, **self._hk_share_notes(company, code)}
+
+    def _fetch_hk_history(self, company: Company) -> tuple[list[FiscalYear], dict[str, str]]:
         code = (company.eastmoney or company.key).split(".")[0].zfill(5)
         try:
             main = self._hk_main(code)

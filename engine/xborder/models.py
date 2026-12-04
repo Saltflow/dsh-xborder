@@ -322,6 +322,8 @@ class CompanyHistory:
             "current_shares": self.current_shares,
             "valuation_shares": self.valuation_shares,
             "share_basis": share_basis(self) if self.years else None,
+            "share_source": share_basis(self)["share_source"] if self.years else None,
+            "as_of": share_basis(self)["as_of"] if self.years else None,
             "caveats": [] if self.company.is_etf else input_caveats(self),
             "ttm_revenue": self.ttm_revenue,
             "ttm_net_income": self.ttm_net_income,
