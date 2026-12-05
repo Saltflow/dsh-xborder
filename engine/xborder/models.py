@@ -100,11 +100,20 @@ class FiscalYear:
     flags: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
+        if not self.roe_evidence and self.sources.get("net_income", "").startswith("SEC EDGAR"):
+            self.sources["roe_evidence"] = json.dumps(dict(status="unavailable", scope=None,
+                reason="legacy_sec_scope_unverified", selected=None, roe=None,
+                candidates=dict(profit=self.net_income, equity=self.equity, previous_roe=self.roe),
+                source="SEC EDGAR旧快照（原标签及URL未知）", as_of=self.period_end.isoformat(),
+                user_text=f"FY{self.year} 旧SEC快照缺少利润/权益归属配对证据，ROE不可得；须重新取数核验。",
+                affected=["历史ROE", "归一化ROE", "再投资率", "股权估值"]), ensure_ascii=False)
         if self.fcf is None and self.cfo is not None and self.capex is not None:
             self.fcf = self.cfo - abs(self.capex)
         if self.net_margin is None and self.revenue and self.net_income is not None:
             self.net_margin = self.net_income / self.revenue
-        if self.roe is None and self.equity and self.net_income is not None:
+        if self.roe_evidence and self.roe_evidence.get("status") != "paired":
+            self.roe = None
+        if self.roe is None and not self.roe_evidence and self.equity and self.net_income is not None:
             self.roe = self.net_income / self.equity
         if self.bvps is None and self.equity and self.shares:
             self.bvps = self.equity / self.shares
@@ -118,6 +127,10 @@ class FiscalYear:
             and self.net_income not in (None, 0)
         ):
             self.fcf_conversion = self.fcf / self.net_income
+
+    @property
+    def roe_evidence(self) -> dict:
+        return json.loads(self.sources.get("roe_evidence") or "{}")
 
     @property
     def label(self) -> str:
@@ -149,6 +162,7 @@ class FiscalYear:
             "dividends_paid": self.dividends_paid,
             "buybacks": self.buybacks,
             "roe": self.roe,
+            "roe_evidence": self.roe_evidence,
             "net_margin": self.net_margin,
             "gross_margin": self.gross_margin,
             "payout": self.payout,
@@ -253,8 +267,15 @@ class CompanyHistory:
         return (last[1] / first[1]) ** (1.0 / periods) - 1.0
 
     def average(self, field_name: str) -> float | None:
+        if field_name == "roe" and self.parent_roe_unavailable:
+            return None
         values = self.series(field_name)
         return sum(values) / len(values) if values else None
+
+    @property
+    def parent_roe_unavailable(self) -> bool:
+        return any(y.roe_evidence and (y.roe_evidence.get("status") != "paired"
+                   or y.roe_evidence.get("scope") != "parent") for y in self.years)
 
     def median(self, field_name: str) -> float | None:
         values = sorted(self.series(field_name))
@@ -469,12 +490,12 @@ class ReportBundle:
         debt_used = self.debt_used_by_model
         old_debt_text = {c["user_text"] for c in self.caveats if c.get("code") == "D01"}
         self.model_failure = [text for text in self.model_failure if text not in old_debt_text]
-        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07", "H01", "G01", "D01")]
+        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07", "H01", "G01", "D01", "SEC_ROE_SCOPE")]
         receipts = [] if self.target.company.is_etf else [*input_caveats(self.target, debt_used), *capital_allocation(self.target)["caveats"]]
         cash_receipts = [c for c in self.driver_model.get("caveats", []) if c.get("action") == "assume_cash"]
         if cash_receipts:
             receipts = [c for c in receipts if c["code"] != "A03"] + cash_receipts
-        for item in [*cache_caveats(self.cache_manifest), *[c for c in self.assumptions.diagnostics.get("caveats", []) if c.get("code") not in ("A02", "A03", "A07", "H01", "D01")], *receipts]:
+        for item in [*cache_caveats(self.cache_manifest), *[c for c in self.assumptions.diagnostics.get("caveats", []) if c.get("code") not in ("A02", "A03", "A07", "H01", "D01", "SEC_ROE_SCOPE")], *receipts]:
             if item not in self.caveats:
                 self.caveats.append(item)
         self.caveats = [{**c, **source_fields(c.get("source"))} for c in self.caveats]

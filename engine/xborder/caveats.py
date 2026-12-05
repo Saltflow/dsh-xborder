@@ -87,6 +87,19 @@ def input_caveats(history, debt_used=False):
                            else "unverified_date")
     from .providers.debt import debt_caveat
     result.extend(debt_caveat(history, debt_used))
+    for year in history.years:
+        evidence = year.roe_evidence
+        if not evidence:
+            continue
+        blocked = evidence.get("status") != "paired" or evidence.get("scope") != "parent"
+        text = evidence["user_text"]
+        if blocked:
+            text += " 已暂停依赖归母ROE的估价及再投资推导；不改用合并ROE、旧年ROE或默认收益率。"
+        result.append(dict(code="SEC_ROE_SCOPE", severity="error" if blocked else "info",
+            action="pause_valuation" if blocked else "disclose_roe_scope", status=evidence["status"],
+            trigger=evidence["reason"], user_text=text, reason=evidence["reason"],
+            original_input=evidence["candidates"], replacement_input=evidence["selected"],
+            source=evidence["source"], as_of=evidence["as_of"], affected=evidence["affected"]))
     return result
 
 

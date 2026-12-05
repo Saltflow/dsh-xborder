@@ -93,6 +93,9 @@ def derive_assumptions(
 
     from .caveats import input_caveats, share_change_caveat
     diagnostics["caveats"] = [*diagnostics.get("caveats", []), *input_caveats(history)]
+    if any(c["code"] == "SEC_ROE_SCOPE" and c["action"] == "pause_valuation" for c in diagnostics["caveats"]):
+        diagnostics["normalized_roe"] = None
+        return Assumptions(sector=assumption_sector, base={}, low={}, high={}, diagnostics=diagnostics)
     diagnostics["share_change_observed"] = shares_change
     if shares_change is None:
         diagnostics["caveats"].append(share_change_caveat(history))

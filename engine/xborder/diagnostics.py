@@ -212,6 +212,9 @@ def growth_diagnostics(
 
     normalized_margin = trimmed_mean(history.series("net_margin"))
     normalized_roe = trimmed_mean(history.series("roe"))
+    sec_scope_blocked = history.parent_roe_unavailable
+    if sec_scope_blocked:
+        normalized_roe = None
     normalized_fcf = trimmed_mean(history.series("fcf_conversion"))
     latest_margin = history.latest.net_margin
     previous_margin = history.years[-2].net_margin if len(history.years) >= 2 else None
@@ -293,7 +296,7 @@ def growth_diagnostics(
         normalized_margin = (history.ttm_net_income / history.ttm_revenue
                              if paired_ttm and history.ttm_revenue > 0 else latest_margin)
         current_profit = history.ttm_net_income if paired_ttm else history.latest.net_income
-        normalized_roe = (current_profit / history.latest.equity
+        normalized_roe = None if sec_scope_blocked else (current_profit / history.latest.equity
                           if history.latest.equity and current_profit is not None else history.latest.roe)
         rationale = ("历史口径不可比：不以旧CAGR/旧利润率正常化；近期增速与零增长对照，"
                      "并购未量化时仍为报告口径代理，不声称organic增长。")

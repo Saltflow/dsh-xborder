@@ -7,8 +7,10 @@ comparatives restated in later filings without mixing quarterly frames.
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import date
+from math import isfinite
 from typing import Any
 
 from ..cache import Cache, DataUnavailable, sec_contact_note
@@ -27,10 +29,59 @@ KNOWN_CIK = {
 
 FORM_TYPES = ("10-K", "20-F", "10-K/A", "20-F/A")
 
+# Taxonomy meanings, not issuer-specific routing. NetProfitLoss is deliberately
+# unclassified: its name alone does not establish attribution to the parent.
+ROE_CONCEPTS = {
+    "parent": (("NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent"),
+               ("StockholdersEquity", "EquityAttributableToOwnersOfParent")),
+    "consolidated": (("ProfitLoss",), ("StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest", "Equity")),
+}
+
+
+def _roe_pair(facts, year, period_end, currency, url):
+    candidates = {}
+    for scope, groups in ROE_CONCEPTS.items():
+        candidates[scope] = {}
+        for role, concepts in zip(("profit", "equity"), groups):
+            candidates[scope][role] = [dict(concept=tag, value=row[0], filed=row[1] or "未知",
+                end=row[2].isoformat(), currency=currency)
+                for tag in concepts if (row := SecProvider._series(facts, tag).get(year))
+                and isfinite(row[0])]
+    evidence = dict(status="unavailable", scope=None, reason="missing", candidates=candidates,
+                    source=url, as_of=period_end.isoformat(), selected=None, roe=None,
+                    affected=["历史ROE", "归一化ROE", "再投资率", "股权估值"])
+    for scope, roles in candidates.items():
+        if any(len({(r["value"], r["end"]) for r in rows}) > 1 for rows in roles.values()):
+            evidence["reason"] = "conflicting_same_scope_concepts"
+            break
+        profit, equity = roles["profit"], roles["equity"]
+        if profit and equity:
+            p, e = profit[0], equity[0]
+            if p["end"] != e["end"] or p["end"] != period_end.isoformat():
+                evidence["reason"] = "period_mismatch"
+                break
+            if e["value"] <= 0:
+                evidence["reason"] = "nonpositive_equity"
+                break
+            evidence.update(status="paired", scope=scope, reason="same_scope_same_period",
+                            selected=dict(profit=p, equity=e), roe=p["value"] / e["value"])
+            break
+    if evidence["status"] != "paired":
+        if evidence["reason"] == "missing" and any(r["profit"] for r in candidates.values()) and any(r["equity"] for r in candidates.values()):
+            evidence["reason"] = "scope_mismatch"
+        if SecProvider._series(facts, "NetProfitLoss").get(year):
+            evidence["unclassified"] = {"NetProfitLoss": SecProvider._series(facts, "NetProfitLoss")[year][0]}
+        text = f"FY{year} 利润与权益无法同口径配对（{evidence['reason']}），ROE不可得；未混配或沿用其他年份。"
+    else:
+        text = f"FY{year} ROE使用{'归母净利润/归母权益' if scope == 'parent' else '合并净利润/总权益（含少数股东）'}，分母为期末权益。"
+    evidence["user_text"] = text
+    return evidence
+
 
 def _to_float(value: Any) -> float | None:
     try:
-        return float(value)
+        number = float(value)
+        return number if isfinite(number) else None
     except (TypeError, ValueError):
         return None
 
@@ -157,6 +208,7 @@ class SecProvider:
         facts = {**ifrs, **us_gaap}
         if company.market == "US":
             facts = _annual_facts(facts, company)
+        scope_facts = _annual_facts(facts, company)
 
         revenue = self._pick(
             facts,
@@ -169,7 +221,7 @@ class SecProvider:
                 "Revenue",
             ),
         )
-        net_income = self._pick(facts, ("NetIncomeLoss", "ProfitLoss", "NetProfitLoss"))
+        net_income = self._pick(scope_facts, ("NetIncomeLoss", "ProfitLossAttributableToOwnersOfParent", "ProfitLoss", "NetProfitLoss"))
         eps = self._pick(
             facts,
             (
@@ -178,7 +230,8 @@ class SecProvider:
                 "EarningsPerShareBasic",
             ),
         )
-        equity = self._pick(facts, ("StockholdersEquity", "Equity", "EquityAttributableToOwnersOfParent"))
+        equity = self._pick(scope_facts, ("StockholdersEquity", "EquityAttributableToOwnersOfParent", "Equity",
+                                  "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"))
         shares = self._pick(
             facts,
             (
@@ -258,6 +311,12 @@ class SecProvider:
 
             shares_value = shares.get(year, (None, "", period_end))[0]
             net_income_value = net_income.get(year, (None, "", period_end))[0]
+            equity_value = equity.get(year, (None, "", period_end))[0]
+            roe_evidence = _roe_pair(scope_facts, year, period_end, company.financial_currency,
+                                     SEC_FACTS.format(cik=cik))
+            if roe_evidence["selected"]:
+                net_income_value = roe_evidence["selected"]["profit"]["value"]
+                equity_value = roe_evidence["selected"]["equity"]["value"]
             eps_value = eps.get(year, (None, "", period_end))[0]
             if shares_value is None and net_income_value and eps_value:
                 shares_value = net_income_value / eps_value
@@ -279,9 +338,11 @@ class SecProvider:
                 )
                 if value and value[1]
             ]
+            if roe_evidence["selected"]:
+                filed_dates += [r["filed"] for r in roe_evidence["selected"].values() if r["filed"] != "未知"]
             filing_date = parse_date(max(filed_dates)) if filed_dates else None
 
-            flags: list[str] = []
+            flags: list[str] = [roe_evidence["user_text"]]
             if dps_note:
                 flags.append(dps_note)
             if company.sector == "financial":
@@ -297,7 +358,7 @@ class SecProvider:
                     revenue=revenue.get(year, (None, "", period_end))[0],
                     net_income=net_income_value,
                     eps=eps_value,
-                    equity=equity.get(year, (None, "", period_end))[0],
+                    equity=equity_value,
                     shares=shares_value,
                     cfo=cfo.get(year, (None, "", period_end))[0],
                     capex=(
@@ -314,13 +375,7 @@ class SecProvider:
                         if year in buybacks and buybacks[year][0] is not None
                         else None
                     ),
-                    roe=(
-                        net_income_value / equity[year][0]
-                        if net_income_value is not None
-                        and year in equity
-                        and equity[year][0]
-                        else None
-                    ),
+                    roe=roe_evidence["roe"],
                     net_margin=(
                         net_income_value / revenue[year][0]
                         if net_income_value is not None
@@ -343,7 +398,8 @@ class SecProvider:
                         "cfo": "SEC EDGAR companyfacts (annual FY frame)",
                         "capex": "SEC EDGAR companyfacts (annual FY frame)",
                         "dps": "SEC EDGAR companyfacts (declared DPS or dividends paid / shares)",
-                        "roe": "derived: net income / ending equity",
+                        "roe": roe_evidence["user_text"],
+                        "roe_evidence": json.dumps(roe_evidence, ensure_ascii=False),
                     },
                     flags=flags,
                 )

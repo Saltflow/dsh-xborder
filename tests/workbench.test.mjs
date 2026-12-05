@@ -21,6 +21,27 @@ const workspace = payload.workbench
 const summary = host.summarize(payload)
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
+for (const scope of ['parent', 'consolidated', 'rejected']) {
+test(`SEC ROE scope survives report, summary and panel: ${scope}`, () => {
+  const result = spawnSync(python, ['-B', '-c', `import json
+from tests.test_sec_roe_scope import scope_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b = scope_bundle('${scope}')
+print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
+    encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const data = JSON.parse(result.stdout), view = host.summarize(data.payload)
+  const c = data.payload.caveats.find(c => c.code === 'SEC_ROE_SCOPE')
+  const rendered = text(harness().render('CaveatBanner', { caveats: view.caveats }))
+  assert.ok(rendered.includes(c.user_text) && data.report.includes(c.user_text))
+  assert.ok(c.reason && c.source && c.as_of)
+  assert.equal(view.buyPrice !== null, scope === 'parent')
+  assert.equal(Object.keys(data.payload.workbench.prices || {}).length > 0, scope === 'parent')
+})
+}
+
 for (const [missing, kind, stopped, excluded] of [[false, "statement", false], [true, "statement", false], [true, "coal", true], [false, "statement", false, true], [false, "coal", false, true]]) {
 test(`debt receipt agrees in JSON report summary and panel: missing=${missing}, model=${kind}, excluded=${!!excluded}`, () => {
   const result = spawnSync(python, ['-B', '-c', `import json
