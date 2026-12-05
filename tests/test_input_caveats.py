@@ -74,7 +74,7 @@ def test_cash_missing_is_not_zero_and_financial_dps_is_exempt():
     assert evaluate(h, b.assumptions, Settings(), b.driver_model) == {}
     p = exported(replace(b), 'A03')
     assert not p['valuations'] and p['central'] is None
-    assert resolve_cash_flow(h, 'bank')[:2] == ('dps', 0.0)
+    assert resolve_cash_flow(h, 'bank')[:2] == ('dps', None)
     h.latest.cash = 0
     assert resolve_cash_flow(h, 'coal')[1] == 10
     assert not any(c['code'] == 'A03' for c in input_caveats(h))

@@ -21,6 +21,33 @@ const workspace = payload.workbench
 const summary = host.summarize(payload)
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
+for (const [missing, kind, stopped, excluded] of [[false, "statement", false], [true, "statement", false], [true, "coal", true], [false, "statement", false, true], [false, "coal", false, true]]) {
+test(`debt receipt agrees in JSON report summary and panel: missing=${missing}, model=${kind}, excluded=${!!excluded}`, () => {
+  const result = spawnSync(python, ['-B', '-c', `import json
+from tests.test_debt_evidence import debt_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b = debt_bundle(${missing ? 'True' : 'False'}, '${kind}', excluded=${excluded ? 'True' : 'False'})
+print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
+    encoding: 'utf8', env: { ...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1' },
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const data = JSON.parse(result.stdout), view = host.summarize(data.payload)
+  const c = data.payload.caveats.find(c => c.code === 'D01')
+  const rendered = text(harness().render('CaveatBanner', { caveats: view.caveats }))
+  assert.ok(rendered.includes(c.user_text) && data.report.includes(c.user_text))
+  assert.ok(c.reason && c.source && c.as_of && c.replacement_input === null)
+  assert.equal(data.payload.debt_used_by_model, kind === "coal")
+  assert.equal(data.payload.debt_status, missing ? "unavailable" : "known")
+  if (excluded) {
+    assert.ok(c.original_input.excluded.some(x => x.name === '应付票据' && x.amount === 20 && x.reason))
+    assert.ok(rendered.includes('排除科目：应付票据[004011001]=20') && rendered.includes('低估债务'))
+  }
+  assert.equal(view.buyPrice !== null, !stopped)
+  assert.equal(Object.keys(data.payload.workbench.prices || {}).length > 0, !stopped)
+})
+}
+
 for (const fault of ['', 'missing', 'conflict', 'partial', 'stale', 'source_failed']) {
 test(`HK_SHARES disclosure agrees in JSON report and panel: ${fault || 'direct'}`, () => {
   const result = spawnSync(python, ['-B', '-c', `import json

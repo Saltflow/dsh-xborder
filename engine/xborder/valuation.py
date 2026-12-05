@@ -458,6 +458,8 @@ def price_for_hurdle(projection: Projection, hurdle: float) -> float | None:
     if not years:
         return None
     fcff = projection.cash_flow_basis == "fcff"
+    if fcff and (projection.net_debt is None or not isfinite(projection.net_debt)):
+        return None
     flows = [cash_flow_value(projection, year) for year in years]
     if any(flow is None or not isfinite(flow) for flow in flows):
         return None
@@ -870,10 +872,14 @@ def evaluate(
     projection.  Omitting ``driver_model`` keeps the legacy generic API.
     """
     from .caveats import input_caveats
+    from .providers.debt import debt_used_by_model
+    debt_used = (debt_used_by_model(driver_model, industry_panel) if driver_model is not None
+                 else assumptions.sector != "financial")
     cash_assumed = any(c.get("action") == "assume_cash" for c in (driver_model or {}).get("caveats", []))
     if any(item.get("action") == "pause_valuation"
            and not (item.get("code") == "A03" and cash_assumed)
-           for item in [*input_caveats(history), *assumptions.diagnostics.get("caveats", [])]):
+           for item in [*input_caveats(history, debt_used),
+                        *[c for c in assumptions.diagnostics.get("caveats", []) if c.get("code") != "D01"]]):
         return {}
     if driver_model is not None and (driver_model or {}).get("status") != "ok":
         return {}
@@ -1110,9 +1116,12 @@ def sensitivity(
     """
 
     from .caveats import input_caveats
+    from .providers.debt import debt_used_by_model
+    debt_used = (debt_used_by_model(driver_model, industry_panel) if driver_model is not None
+                 else assumptions.sector != "financial")
     cash_assumed = any(c.get("action") == "assume_cash" for c in (driver_model or {}).get("caveats", []))
     if any(c["action"] == "pause_valuation" and not (c["code"] == "A03" and cash_assumed)
-           for c in input_caveats(history)):
+           for c in input_caveats(history, debt_used)):
         return []
     if (driver_model or {}).get("profile") == "tech_cycle":
         return []  # Sourced scenarios cannot be silently perturbed as statement drivers.

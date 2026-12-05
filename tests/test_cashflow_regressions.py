@@ -21,21 +21,12 @@ from tests.test_valuation import _history
 from tests.test_valuation_consistency import _industry, _mock_repo
 
 
-def test_oil_missing_debt_tail_scales_with_shares():
+def test_oil_missing_debt_refuses_instead_of_switching_to_dps():
     h = history(company("TEST.SS", "energy", "oil_gas"), 4e11, 1e11)
-    a = assumptions()
-    m = build_driver_model(h, panel("oil_gas"), a, 7)
-    p = m["projections"]["base"]
-    assert p.cash_flow_basis == "dps"
-    assert p.reserve_tail_years > 0
-    assert p.reserve_tail_cash_flow == p.years[-1].dps > 0
-    h2 = deepcopy(h)
-    h2.current_shares *= 10
-    for year in h2.years:
-        year.shares *= 10
-    p2 = build_driver_model(h2, panel("oil_gas"), a, 7)["projections"]["base"]
-    assert price_for_hurdle(p2, 0.07) == pytest.approx(price_for_hurdle(p, 0.07) / 10)
-    assert dcf_path(p, 0.07)[0]["value"] == pytest.approx(price_for_hurdle(p, 0.07))
+    h.latest.debt = None
+    model = build_driver_model(h, panel("oil_gas"), assumptions(), 7)
+    assert model["status"] == "unavailable" and not model.get("projections")
+    assert "DPS" in model["reason"]
 
 
 def test_debt_changes_value_without_changing_model():

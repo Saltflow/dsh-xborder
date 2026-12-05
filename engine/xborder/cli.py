@@ -135,7 +135,10 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         "hurdles": bundle.hurdles,
         "forecast_years": bundle.forecast_years,
         "generated_at": bundle.generated_at.isoformat(),
-        "target": bundle.target.to_dict(),
+        "debt_status": (bundle.target.latest.to_dict()["debt_status"].removeprefix("debt_")
+                        if bundle.target.years else "unavailable"),
+        "debt_used_by_model": bundle.debt_used_by_model,
+        "target": bundle.target.to_dict(debt_used=bundle.debt_used_by_model),
         "peers": [peer.to_dict() for peer in bundle.peers],
         "assumptions": {
             "sector": bundle.assumptions.sector,

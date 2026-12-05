@@ -493,7 +493,12 @@ def calculate(request):
 def _calculate_stock(request):
     bundle = restore(request["snapshot"])
     from .caveats import input_caveats
-    if any(c["action"] == "pause_valuation" for c in input_caveats(bundle.target)):
+    from .providers.debt import debt_used_by_model
+    selected_debt_used = debt_used_by_model(panel=selected_panel(bundle, request["model_id"]),
+                                           project_overrides=request.get("project_inputs"))
+    if any(c["action"] == "pause_valuation" for c in input_caveats(bundle.target, selected_debt_used)):
+        bundle.driver_model = {"profile": request["model_id"], "debt_used_by_model": selected_debt_used}
+        bundle.__post_init__()
         bundle.workbench = prepare(bundle, request["snapshot"], request)
         return bundle
     if request.get("dividend_input") is not None and request.get("action") != "tax_reference":
@@ -585,6 +590,7 @@ def _calculate_stock(request):
         raise ValueError(driver.get("valuation_error") or "估值不适用")
     driver["dcf_paths"] = {"hurdle": {s: dcf_path(v.projection, settings.buy_hurdle) for s,v in values.items()}}
     bundle.valuations, bundle.driver_model = values, driver
+    bundle.__post_init__()
     from .caveats import bank_tax_caveat
     bundle.caveats = [c for c in bundle.caveats if c.get("code") != "R04"] + bank_tax_caveat(bundle)
     bundle.caveats = [c for c in bundle.caveats if c.get("code") not in ("B01", "B02", "B03", "B04")] + [

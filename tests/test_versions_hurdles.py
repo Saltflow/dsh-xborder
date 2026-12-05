@@ -51,7 +51,7 @@ def test_versions_hash_only_model_dependencies(monkeypatch):
     files["xborder/reit_math.py"] += b"formula change"
     assert fingerprint("stock", ".") == stock
     assert fingerprint("reit", ".") != reit
-    for name in ("valuation", "paths", "drivers", "model_specs", "funding", "insurance_parts"):
+    for name in ("valuation", "paths", "drivers", "model_specs", "funding", "insurance_parts", "providers/debt"):
         previous = fingerprint("stock", ".")
         files[f"xborder/{name}.py"] += b"changed"
         assert fingerprint("stock", ".") != previous

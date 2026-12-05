@@ -50,9 +50,8 @@ def source_fields(detail):
     return dict(source=text, **({"source_detail": detail} if detail != text else {}))
 
 
-def input_caveats(history):
+def input_caveats(history, debt_used=False):
     """Receipts shared by live acquisition, snapshots, reports and panels."""
-    from .models import SHARE_ANOMALY_MARKER
     result = []
     def add(code, text, affected, original, replacement, as_of, status, source):
         result.append(dict(code=code, severity="error" if status == "missing" else "warning",
@@ -86,6 +85,8 @@ def input_caveats(history):
                            and (not isfinite(history.current_shares) or history.current_shares <= 0)
                            else "missing" if item["original_input"] is None or item["code"] == "A03"
                            else "unverified_date")
+    from .providers.debt import debt_caveat
+    result.extend(debt_caveat(history, debt_used))
     return result
 
 

@@ -117,6 +117,8 @@ def test_bank_interim_anchor_uses_same_cash_mapping_and_provenance():
     from datetime import date
     row = dict(REPORT_DATE="2026-09-30", NOTICE_DATE="2026-10-31", CASH_DEPOSIT_PBC=20,
                TOTAL_PARENT_EQUITY=100, TOTAL_EQUITY=110, BOND_PAYABLE=30)
+    from xborder.providers.debt import TEMPLATES
+    row = dict.fromkeys(TEMPLATES["BBALANCE"], None) | row | dict(TOTAL_LIABILITIES=30)
     result = json.loads(_interim_balances({"2026-09-30": row}, date(2025, 12, 31),
         {"2026-09-30": dict(BPS=10, TOTAL_SHARE=10)}, "CASH_DEPOSIT_PBC", A_BANK_BALANCE))
     assert result[0]["cash"] == 20 and result[0]["equity"] == 100

@@ -76,6 +76,13 @@ def exchange_bundle(missing=None):
                 HK_BALANCE: {"003025999": 100, "003002010": 30}, HK_CASHFLOW: {}}[table]
         if end.year == date.today().year-1:
             result.pop(FIELDS["003"].get(missing), None)
+        if table == HK_BALANCE:
+            from xborder.providers.hk_statements import Statement
+            rows = [dict(STD_ITEM_CODE=c, ITEM_NAME=n, AMOUNT=v) for c, n, v in (
+                ("003007010", "银行贷款及透支", 10), ("003007999", "流动负债合计", 10),
+                ("003015999", "非流动负债合计", 0))]
+            return Statement(result, dict(status="ok", complete=True, currency="CNY",
+                table=table, period_end=end.isoformat()), rows)
         return result
     provider._hk_statement = statement
     b.target.years, source = provider._fetch_hk_financial_from_statements(b.target.company, "00388")

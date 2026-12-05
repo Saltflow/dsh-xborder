@@ -591,6 +591,8 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int 
     """Ex-payment value at each forecast date, including the model's terminal value."""
     years = valuation_years(projection)
     count = len(years)
+    if projection.cash_flow_basis == "fcff" and (projection.net_debt is None or not math.isfinite(projection.net_debt)):
+        return []
     if count == 0 or rate <= -1:
         return []
     terminal = terminal_value_at_horizon(projection, rate)
@@ -941,7 +943,8 @@ def _coal_projection(history, scenario, driver, forecast_years, panel):
     if isinstance(shares, bool) or not isinstance(shares, (int, float)) or not isfinite(shares) or shares <= 0:
         raise ValueError("采掘业务估值缺少有效股本")
     basis = {"fcff_total": "fcff", "fcfe_total": "fcfe", "dps_per_share": "dps"}[data["basis"]]
-    net_debt = 0.0
+    from .cashflow import balance_net_debt
+    net_debt = balance_net_debt(history)
     if basis == "fcff":
         debt, cash = history.latest.debt, history.latest.cash
         if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(v) or v < 0 for v in (debt, cash)):
@@ -1000,7 +1003,7 @@ def _project(
         quote = history.current_price_date
         if quote is None or latest.period_end > quote or (latest.filing_date and latest.filing_date > quote):
             raise ValueError("全年经营代理需要报价日及当时可用的年度报表")
-        balance = balance_anchor(history) or dict(period_end=latest.period_end.isoformat(),
+        balance = balance_anchor(history, require_debt=False) or dict(period_end=latest.period_end.isoformat(),
                                                   equity=latest.equity, cash=latest.cash)
         if balance["equity"] is not None:
             equity0 = balance["equity"]
@@ -1570,11 +1573,12 @@ def _project(
             end_year=rows[-1].year,
         )
         warnings.append(f"融资假设发行价={bridge['funding_summary']['issue_price_fin']:g}财报币/股（默认调用时所选证券现价，可覆盖；非估值反推价）。不同A/H报价作融资价时可能产生不同摊薄，应使用相同发行价比较业务价值。")
+    from .cashflow import balance_net_debt
     if nuclear_cash is not None:
         bridge.pop("perpetual_growth", None)
-        cash_flow_basis, net_debt, terminal_mode = "fcfe", 0.0, "nuclear_lifecycle"
+        cash_flow_basis, net_debt, terminal_mode = "fcfe", balance_net_debt(history), "nuclear_lifecycle"
     elif profile == "statement":
-        cash_flow_basis, net_debt = "fcfe", 0.0
+        cash_flow_basis, net_debt = "fcfe", balance_net_debt(history)
     else:
         cash_flow_basis, net_debt, basis_warnings = resolve_cash_flow(history, profile)
         warnings.extend(basis_warnings)
@@ -1658,13 +1662,19 @@ def build_driver_model(
                      source="用户输入（假设）", as_of=date.today().isoformat())
         history = deepcopy(history)
         history.latest.cash = cash
-    refusals = [c for c in input_caveats(history) if c["action"] == "pause_valuation"]
+    from .providers.debt import debt_used_by_model
+    debt_used = debt_used_by_model(panel=panel, project_overrides=project_overrides)
+    refusals = [c for c in input_caveats(history, debt_used) if c["action"] == "pause_valuation"]
     if refusals:
-        return dict(profile=requested_profile, status="unavailable", scenarios={},
+        return dict(profile=requested_profile, status="unavailable", scenarios={}, debt_used_by_model=debt_used,
                     reason=" ".join(c["user_text"] for c in refusals), caveats=refusals)
     from . import tech_cycle
     if tech_cycle.applies(history.company, panel):
-        return tech_cycle.build(history, tech_cycle.HORIZON, overrides)
+        from .cashflow import balance_net_debt
+        model = tech_cycle.build(history, tech_cycle.HORIZON, overrides)
+        for projection in model.get("projections", {}).values():
+            projection.net_debt = balance_net_debt(history)
+        return model
     if requested_profile == "baijiu" and panel.get("tier2", {}).get("unit_sales_facts") and not panel.get("research_profile"):
         requested_profile = "unit_sales"
     if requested_profile == "insurance" and "insurance_disclosures" in panel.get("tier2", {}) and not panel.get("research_profile"):
@@ -1689,7 +1699,7 @@ def build_driver_model(
         if profile in ("statement", "nuclear", "nuclear_platform"):
             for item in scenarios.values():
                 item.drivers["issue_price_fin"] = history.current_price_fin
-                anchor = balance_anchor(history) if history.current_price_date else None
+                anchor = balance_anchor(history, require_debt=profile != "statement") if history.current_price_date else None
                 item.drivers["available_cash_fin"] = anchor["cash"] if anchor else history.latest.cash
                 if profile != "statement":
                     policy = {**references()["policy"], **(panel.get("tier2", {}).get("cashflow_policy") or {})}
@@ -1736,6 +1746,9 @@ def build_driver_model(
                 projections[scenario] = project(
                     history, profile, scenario, driver, assumptions, forecast_years, scenario_panel,
                 )
+                if projections[scenario].cash_flow_basis != "fcff":
+                    from .cashflow import balance_net_debt
+                    projections[scenario].net_debt = balance_net_debt(history)
             except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
                 if profile != "insurance_sotp":
                     raise
@@ -1753,6 +1766,7 @@ def build_driver_model(
                                    user_text=f"银行模型已暂停估价：{error}；未保留旧价格或改用其他模型。")
         return {
             "profile": profile,
+            "debt_used_by_model": debt_used,
             "profile_label": PROFILE_DRIVER_LABELS.get(profile, profile),
             "status": "unavailable",
             "reason": (f"{projection_context}：{type(error).__name__}: {error}"
@@ -1779,6 +1793,9 @@ def build_driver_model(
             # down; only that scenario is dropped and reported.
             cross_skipped.append(f"交叉情景「{label}」计算失败，已跳过：{error}")
             continue
+        if projection.cash_flow_basis != "fcff":
+            from .cashflow import balance_net_debt
+            projection.net_debt = balance_net_debt(history)
         cross[name] = {
             "label": label,
             "drivers": driver.drivers,

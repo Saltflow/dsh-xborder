@@ -50,7 +50,7 @@ def history(c: Company, revenue: float = 100.0, ni: float = 10.0) -> CompanyHist
                 investment_income_cash=0.0 if c.subsector in ("核电", "nuclear") else None,
                 total_equity=50.0 if c.subsector in ("核电", "nuclear") else None,
                 cash=0.5e9 if c.subsector in ("核电", "nuclear") else 0.0,
-                debt=2e9 if c.subsector in ("核电", "nuclear") else None,
+                debt=2e9 if c.subsector in ("核电", "nuclear") else 0.0,
             )
         )
     return CompanyHistory(
@@ -375,7 +375,7 @@ def test_nuclear_negative_equity_keeps_financing_cash_flows():
     assert model and model["status"] == "ok"
     projection = model["projections"]["base"]
     assert projection.cash_flow_basis == "fcfe"
-    assert projection.net_debt == 0
+    assert projection.net_debt == h.latest.debt - h.latest.cash
     assert projection.bridge["cash_flow_schedule"][0]["interest"] >= 1e12 * 0.0223
     assert projection.bridge["funding_summary"]["equity_raised"] > 0
     assert projection.years[-1].shares > h.current_shares

@@ -68,8 +68,8 @@ def test_whole_year_cash_is_paid_on_each_quote_anniversary(profile):
 
 def test_rolling_opening_uses_only_published_balances_and_identifies_the_proxy():
     h = history(company("TEST.SS", "consumer", "test"))
-    h.interim_balances = [dict(period_end="2026-06-30", filed="2026-08-01", equity=65, cash=3),
-                          dict(period_end="2026-09-30", filed="2026-11-11", equity=80, cash=9)]
+    h.interim_balances = [dict(period_end="2026-06-30", filed="2026-08-01", equity=65, cash=3, debt=0),
+                          dict(period_end="2026-09-30", filed="2026-11-11", equity=80, cash=9, debt=0)]
     p = statement(h)
     first = p.bridge["annual_path"][0]
     assert (first["opening_equity"], first["opening_cash"]) == (65, 3)

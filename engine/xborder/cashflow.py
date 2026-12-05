@@ -16,23 +16,29 @@ from .util import anniversary
 FINANCIAL_PROFILES = frozenset({"bank", "insurance"})
 
 
+def balance_net_debt(history):
+    debt, cash = history.latest.debt, history.latest.cash
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(v) or v < 0 for v in (debt, cash)):
+        return None
+    return debt - cash
+
+
 def resolve_cash_flow(
     history: CompanyHistory, profile: str
-) -> tuple[str, float, list[str]]:
+) -> tuple[str, float | None, list[str]]:
     """Return ``(cash_flow_basis, net_debt, warnings)``."""
 
     warnings: list[str] = []
     if profile in FINANCIAL_PROFILES:
-        return "dps", 0.0, warnings
+        return "dps", balance_net_debt(history), warnings
     debt = history.latest.debt
     cash = history.latest.cash
     if debt is not None and cash is None:
         raise ValueError("缺少现金余额，已暂停股权估值及净债务计算；未假设可用现金为0")
     if debt is None:
-        warnings.append(
-            "有息负债不可得，无法把 FCFF 企业价值调整为股权价值；按数据可用性使用 DPS（终值按所选资产模型计算）"
-        )
-        return "dps", 0.0, warnings
+        raise ValueError("有息负债不可得，已暂停估价及净债务计算；未假设为0或切换DPS")
+    if balance_net_debt(history) is None:
+        raise ValueError("现金或有息负债无效，已暂停估价及净债务计算")
     # Signed: a net-cash balance sheet must increase equity value, not be
     # silently floored to zero.  Negative values are shown as net cash.
     net_debt = float(debt) - float(cash)

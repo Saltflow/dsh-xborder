@@ -93,11 +93,17 @@ def project_return(unit: dict[str, Any]) -> dict[str, Any]:
             "reason": "项目独立完整生命周期现金流；不等同公司股价隐含收益率"}
 
 
-def balance_anchor(history):
+def balance_anchor(history, *, require_debt=True):
     quoted = history.current_price_date.isoformat()
-    return max((b for b in history.interim_balances
+    anchor = max((b for b in history.interim_balances
                 if history.latest.period_end.isoformat() < b["period_end"] <= b["filed"] <= quoted),
                key=lambda b: b["period_end"], default=None)
+    if anchor and require_debt and anchor.get("debt") is None:
+        raise ValueError(f"{anchor['period_end']}中期有息负债不可得，已暂停估价；未退回旧期债务。"
+                         + anchor.get("debt_evidence", {}).get("reason", ""))
+    if anchor and not require_debt and any(anchor.get(k) is None for k in ("cash", "equity")):
+        raise ValueError(f"{anchor['period_end']}中期现金或权益不可得，已暂停估价；未退回旧期余额。")
+    return anchor
 
 
 def month_boundary(d):

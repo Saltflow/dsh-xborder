@@ -18,9 +18,10 @@ FIELDS = {
 
 
 class Statement(dict):
-    def __init__(self, values, evidence):
+    def __init__(self, values, evidence, rows=None):
         super().__init__(values)
         self.evidence = evidence
+        self.rows = rows or []
 
 
 def evidence(statements, currency):

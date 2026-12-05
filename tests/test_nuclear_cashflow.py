@@ -29,7 +29,7 @@ def base(**kwargs):
 
 def test_complete_lifecycle_is_discounted_and_beam_uses_same_chain():
     p = base()
-    assert p.cash_flow_basis == "fcfe" and p.net_debt == 0
+    assert p.cash_flow_basis == "fcfe" and p.net_debt == 1.5e9
     assert len(p.years) == 7 and len(p.cash_flow_tail) > 30
     assert terminal_value_at_horizon(p, 0.07) == 0
     expected = sum(

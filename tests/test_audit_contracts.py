@@ -94,6 +94,7 @@ def generic_history() -> CompanyHistory:
                 shares=10.0,
                 cfo=net_income,
                 capex=0.0,
+                debt=0.0,  # Explicit debt-free arithmetic fixture.
                 cash=0.0,  # Explicit synthetic balance for arithmetic tests.
                 dps=0.0,
                 roe=net_income / (100 + index * 10),

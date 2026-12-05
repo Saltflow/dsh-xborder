@@ -8,6 +8,7 @@ rate shared across all forecast and comparison periods.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Iterable
@@ -141,6 +142,9 @@ class FiscalYear:
             "fcf": self.fcf,
             "cash": self.cash,
             "debt": self.debt,
+            "net_debt": self.debt - self.cash if self.debt is not None and self.cash is not None else None,
+            "debt_status": json.loads(self.sources.get("debt_evidence") or "{}").get("status",
+                "debt_known" if self.debt is not None else "debt_unavailable"),
             "dps": self.dps,
             "dividends_paid": self.dividends_paid,
             "buybacks": self.buybacks,
@@ -306,7 +310,7 @@ class CompanyHistory:
             return None
         return share_basis(self)["selected_value"]
 
-    def to_dict(self) -> dict[str, Any]:
+    def to_dict(self, *, debt_used=False) -> dict[str, Any]:
         from .history_status import history_status
         from .caveats import input_caveats
         from .shares import share_basis
@@ -324,7 +328,7 @@ class CompanyHistory:
             "share_basis": share_basis(self) if self.years else None,
             "share_source": share_basis(self)["share_source"] if self.years else None,
             "as_of": share_basis(self)["as_of"] if self.years else None,
-            "caveats": [] if self.company.is_etf else input_caveats(self),
+            "caveats": [] if self.company.is_etf else input_caveats(self, debt_used),
             "ttm_revenue": self.ttm_revenue,
             "ttm_net_income": self.ttm_net_income,
             "latest_yoy_revenue": self.latest_yoy_revenue,
@@ -388,7 +392,7 @@ class Projection:
     # "fcff" for non-financial companies (enterprise cash flow, net debt
     # deducted), "dps" for financials / data-limited companies.
     cash_flow_basis: str = "dps"
-    net_debt: float = 0.0
+    net_debt: float | None = None
     # "perpetual" (Gordon terminal) or "exhaustible" (finite reserve tail).
     terminal_mode: str = "perpetual"
     cash_flow_tail: list[ProjectionYear] = field(default_factory=list)
@@ -453,15 +457,24 @@ class ReportBundle:
     hurdles: dict = field(default_factory=lambda: Settings().hurdles)
     forecast_years: int = Settings.forecast_years
 
+    @property
+    def debt_used_by_model(self):
+        from .providers.debt import debt_used_by_model
+        model = self.driver_model or {"projections": {k: v.projection for k, v in self.valuations.items()}}
+        return debt_used_by_model(model, self.industry)
+
     def __post_init__(self):
         from .caveats import bank_tax_caveat, cache_caveats, input_caveats, source_fields
         from .history import capital_allocation
-        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07", "H01", "G01")]
-        receipts = [] if self.target.company.is_etf else [*input_caveats(self.target), *capital_allocation(self.target)["caveats"]]
+        debt_used = self.debt_used_by_model
+        old_debt_text = {c["user_text"] for c in self.caveats if c.get("code") == "D01"}
+        self.model_failure = [text for text in self.model_failure if text not in old_debt_text]
+        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07", "H01", "G01", "D01")]
+        receipts = [] if self.target.company.is_etf else [*input_caveats(self.target, debt_used), *capital_allocation(self.target)["caveats"]]
         cash_receipts = [c for c in self.driver_model.get("caveats", []) if c.get("action") == "assume_cash"]
         if cash_receipts:
             receipts = [c for c in receipts if c["code"] != "A03"] + cash_receipts
-        for item in [*cache_caveats(self.cache_manifest), *[c for c in self.assumptions.diagnostics.get("caveats", []) if c.get("code") not in ("A02", "A03", "A07", "H01")], *receipts]:
+        for item in [*cache_caveats(self.cache_manifest), *[c for c in self.assumptions.diagnostics.get("caveats", []) if c.get("code") not in ("A02", "A03", "A07", "H01", "D01")], *receipts]:
             if item not in self.caveats:
                 self.caveats.append(item)
         self.caveats = [{**c, **source_fields(c.get("source"))} for c in self.caveats]
@@ -471,7 +484,8 @@ class ReportBundle:
             self.valuations, self.sensitivity, self.heatmap, self.cross_check = {}, [], {}, {}
             self.workbench = {}
             self.valuation_basis = "unavailable"
-            self.driver_model = {"status": "unavailable", "reason": reason, "scenarios": {}}
+            self.driver_model = {"profile": self.driver_model.get("profile") or self.industry.get("profile"),
+                                 "debt_used_by_model": debt_used, "status": "unavailable", "reason": reason, "scenarios": {}}
             self.model_failure = [reason]
         self.caveats = [c for c in self.caveats if c.get("code") != "R04"] + bank_tax_caveat(self)
         self.caveats = [c for c in self.caveats if c.get("code") != "R05"] + self.industry.get("tier2", {}).get("caveats", [])

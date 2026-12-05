@@ -21,8 +21,10 @@ from typing import Any
 from ..cache import Cache, DataUnavailable
 from ..models import Company, FiscalYear
 from ..util import parse_date
+from .debt import GENERAL, long_debt, wide_debt
 
 logger = logging.getLogger(__name__)
+_DEBT_COLUMNS = GENERAL  # Retain the historical reconstruction import contract.
 
 EM_BASE = "https://datacenter.eastmoney.com/securities/api/data/v1/get"
 EM_REFERER = "https://data.eastmoney.com/"
@@ -98,10 +100,6 @@ def _sum(*values: Any) -> float | None:
     return sum(numbers) if numbers else None
 
 
-_DEBT_COLUMNS = ("SHORT_LOAN", "LONG_LOAN", "BOND_PAYABLE", "SHORT_BOND_PAYABLE",
-                 "NONCURRENT_LIAB_1YEAR", "LEASE_LIAB")
-
-
 def _period_end_shares(indicators, balance):
     """Only use a latest-count observation historically when reported BVPS supports it."""
     equity = _to_float(balance.get("TOTAL_PARENT_EQUITY"))
@@ -122,14 +120,15 @@ def _interim_balances(balance, annual_end, main, cash_column="MONETARYFUNDS", te
         end, filed, updated = (_date(row, k) for k in ("REPORT_DATE", "NOTICE_DATE", "UPDATE_DATE"))
         if end is None or end <= annual_end or filed is None:
             continue
-        debt = _sum(*(row.get(k) for k in _DEBT_COLUMNS))
+        debt_evidence = wide_debt(row, template)
+        debt = debt_evidence["value"]
         cash, equity, total = (_to_float(row.get(k)) for k in
             (cash_column, "TOTAL_PARENT_EQUITY", "TOTAL_EQUITY"))
         shares, shares_source = _period_end_shares(main.get(end.isoformat(), {}), row)
-        if None not in (cash, debt, equity, total, shares) and cash >= 0 and debt >= 0 and 0 < equity <= total and shares > 0:
+        if debt is None or (None not in (cash, debt, equity, total, shares) and cash >= 0 and debt >= 0 and 0 < equity <= total and shares > 0):
             anchors.append(dict(period_end=end.isoformat(), filed=max(filed,updated or filed).isoformat(),
                 cash=cash, debt=debt, equity=equity, total_equity=total, shares=shares, shares_source=shares_source,
-                source=f"东财F10 {template} {row.get('SECUCODE','')} 合并资产负债表；现金字段 {cash_column}"))
+                debt_evidence=debt_evidence, source=f"东财F10 {template} {row.get('SECUCODE','')} 合并资产负债表；现金字段 {cash_column}"))
     return json.dumps(anchors,ensure_ascii=False)
 
 
@@ -595,7 +594,8 @@ class EastmoneyProvider:
                     "折旧摊销、销售或减值需按公司逐项核对，不可按统一规则推广；"
                     "本次未完成 A/H 成本项目逐项对账，毛利率尚未完全调节一致，不可直接横比。"
                 )
-            debt = _sum(*(bal.get(k) for k in _DEBT_COLUMNS))
+            debt_evidence = wide_debt(bal, balance_template, evidence["reason"] if evidence["status"] != "ok" else "")
+            debt = debt_evidence["value"]
 
             if dps_note and "derived" in dps_note:
                 flags.append(dps_note)
@@ -635,6 +635,7 @@ class EastmoneyProvider:
                 sources[field] = (f"Eastmoney {balance_template}:{column}; 报告期 {key}; "
                                   f"披露 {evidence['notice_date']}; 更新 {evidence['update_date']}")
             sources["balance_sheet"] = json.dumps(evidence, ensure_ascii=False)
+            sources["debt_evidence"] = json.dumps(debt_evidence, ensure_ascii=False)
 
             years.append(
                 FiscalYear(
@@ -816,7 +817,17 @@ class EastmoneyProvider:
             receipt.update(status="currency_unverified", raw_values=values,
                            reason="现金流PC接口未披露金额币种；原币现金流接口不可得，未使用换算金额")
             values = {}
-        return Statement(values, receipt)
+        receipt["complete"] = bool(rows) and result.get("pages") == 1 and result.get("count") == len(rows)
+        return Statement(values, receipt, rows)
+
+    def _hk_balance(self, code, period_end):
+        from .hk_statements import Statement
+        try:
+            return self._hk_statement(HK_BALANCE, code, period_end)
+        except DataUnavailable as error:
+            return Statement({}, dict(table=HK_BALANCE, period_end=period_end.isoformat(),
+                status="source_failed", reason=str(error), complete=False,
+                notice_date="未知", url=EM_BASE, retrieved_at="未知"))
 
     def _fetch_hk_financial_from_statements(
         self, company: Company, code: str
@@ -827,11 +838,12 @@ class EastmoneyProvider:
         for year in range(current_year - 7, current_year):
             period_end = date(year, 12, 31)
             income = self._hk_statement(HK_INCOME, code, period_end)
-            balance = self._hk_statement(HK_BALANCE, code, period_end)
+            balance = self._hk_balance(code, period_end)
             cashflow = self._hk_statement(HK_CASHFLOW, code, period_end)
             if not income:
                 continue
             receipts = evidence((income, balance, cashflow), company.financial_currency)
+            debt_evidence = long_debt(balance)
             template, mapping, values = fields(income, balance)
             revenue, net_income, eps, equity, cash = (values[k] for k in ("revenue", "net_income", "eps", "equity", "cash"))
             shares = (
@@ -858,6 +870,7 @@ class EastmoneyProvider:
                     equity=equity,
                     shares=shares,
                     cash=cash,
+                    debt=debt_evidence["value"],
                     cfo=cashflow.get("003999"),
                     capex=abs(cashflow["005005"]) if cashflow.get("005005") is not None else None,
                     dps=dps,
@@ -866,6 +879,7 @@ class EastmoneyProvider:
                     net_margin=net_income / revenue if net_income and revenue else None,
                     payout=dps / eps if dps is not None and eps else None,
                     sources={
+                        "debt_evidence": json.dumps(debt_evidence, ensure_ascii=False),
                         "statement_evidence": json.dumps(dict(period_end=period_end.isoformat(),
                             template=template, fields=mapping, statements=receipts,
                             missing=[k for k,v in {**values, "cfo": cashflow.get("003999"),
@@ -978,9 +992,10 @@ class EastmoneyProvider:
             if period_end is None:
                 continue
             income = self._hk_statement(HK_INCOME, code, period_end)
-            balance = self._hk_statement(HK_BALANCE, code, period_end)
+            balance = self._hk_balance(code, period_end)
             cashflow = self._hk_statement(HK_CASHFLOW, code, period_end)
             receipts = evidence((income, balance, cashflow), company.financial_currency)
+            debt_evidence = long_debt(balance)
             if income and fields(income, balance)[0] != "004":
                 return self._fetch_hk_financial_from_statements(company, code)
 
@@ -1146,7 +1161,7 @@ class EastmoneyProvider:
                     cfo=cfo,
                     capex=capex,
                     cash=cash,
-                    debt=None,
+                    debt=debt_evidence["value"],
                     dps=dps,
                     dividends_paid=dividends_paid,
                     roe=roe_pct / 100.0 if roe_pct is not None else None,
@@ -1158,7 +1173,7 @@ class EastmoneyProvider:
                         else payout_provider
                     ),
                     filing_date=_date(row, "NOTICE_DATE"),
-                    sources={**sources, "statement_evidence": json.dumps(dict(
+                    sources={**sources, "debt_evidence": json.dumps(debt_evidence, ensure_ascii=False), "statement_evidence": json.dumps(dict(
                         period_end=period_end.isoformat(), template="004", statements=receipts,
                         missing=[k for k,v in dict(net_income=net_income, equity=equity, cash=cash,
                             cfo=cfo, capex=capex, dividends_paid=dividends_paid).items() if v is None]), ensure_ascii=False)},

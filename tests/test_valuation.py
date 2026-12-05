@@ -48,6 +48,7 @@ def _history(sector: str) -> CompanyHistory:
                 bvps=10.0 + index,
                 equity=(10.0 + index) * 10.0,
                 shares=10.0,
+                debt=0.0,  # Explicit debt-free arithmetic fixture.
                 cash=0.0,  # Explicit synthetic balance, not missing cash.
                 cfo=20.0,
                 capex=0.0,
@@ -106,8 +107,10 @@ def test_energy_projection_and_hurdle_price():
     assert projection.years[0].dps == pytest.approx(1.0)
     assert projection.perpetual_growth == pytest.approx(0.025)
 
-    terminal = 1.0 * (1.025) / (0.07 - 0.025)
-    expected = sum(1.0 / (1.07**t) for t in range(1, 8)) + terminal / (1.07**7)
+    # Explicit debt-free FCFF uses FCF/share=2, not DPS=1 after a missing-debt switch.
+    assert projection.cash_flow_basis == "fcff"
+    terminal = 2.0 * (1.025) / (0.07 - 0.025)
+    expected = sum(2.0 / (1.07**t) for t in range(1, 8)) + terminal / (1.07**7)
     assert price_for_hurdle(projection, 0.07) == pytest.approx(expected, rel=1e-9)
     assert solve_irr(expected, projection) == pytest.approx(0.07, abs=1e-6)
 

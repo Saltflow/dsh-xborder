@@ -1002,7 +1002,7 @@ def _terminal_details(bundle: ReportBundle) -> tuple[str, str]:
                 [f"{horizon} 年末剩余储量", f"{projection.reserve_end_mmboe:,.0f} mmboe" if projection.reserve_end_mmboe is not None else "—", "显式期后仍需开采的储量"],
                 ["剩余储量年金（每股）" if projection.cash_flow_basis == "dps" else "剩余储量年金（公司总额）", tail_format(projection.reserve_tail_cash_flow, bundle.target.company.financial_currency) if projection.reserve_tail_cash_flow is not None else "—", f"尾期按末期条件的年化采矿现金，剩余开采 {projection.reserve_tail_years:.1f} 年"],
                 [f"{buy} 储量终值（每股）" if projection.cash_flow_basis == "dps" else f"{buy} 储量终值（公司总额）", tail_format(terminal, bundle.target.company.financial_currency) if terminal is not None else "—", "剩余储量年金在预测期末的现值"],
-                ["净债务" if projection.net_debt >= 0 else "净现金", _money(abs(projection.net_debt), bundle.target.company.financial_currency) if projection.net_debt else "—", "有息负债 - 现金；净现金加回股权价值"],
+                ["净债务" if projection.net_debt is None or projection.net_debt >= 0 else "净现金", _money(abs(projection.net_debt), bundle.target.company.financial_currency) if projection.net_debt is not None else "不可得", "有息负债 - 现金；仅FCFF调整股权价值，DPS不重复扣除"],
                 ["当前价隐含折现率", _current_irr(base), "按同一有限储量 DCF 反解"],
             ],
         )
