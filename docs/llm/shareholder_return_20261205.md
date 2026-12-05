@@ -1,5 +1,7 @@
 # 五家互联网公司的股东回报：FY2019–FY2025七年窗口
-研究日：2026-12-05；版本v3。金额除另注外均为亿元人民币。仅更新本文，不commit。
+研究日：2026-12-05；版本v4。金额除另注外均为亿元人民币。仅更新本文，commit由用户提交。
+
+**正常化主口径见第8节：腾讯57.5%（参数范围51.6%–58.1%），网易44.3%†（43.6%–44.5%，仅条件算术）；百度、快手完整比例可用年份不足3年，正常化不可得；知乎全部亏损，不适用。** 这里是利润支付比例，不是按股价计算的年收益率。以下七年累计金额及比例保留作历史对照，不作为正常化主值。
 
 **腾讯七年现金分红加007008回购近似累计4,013.68265亿元，盈利年累计比例33.44%；网易FY2020–2025六年条件比例66.66%，FY2019回购方向异常，不能给完整七年总比例；百度七年仅回购/归母净利47.99%。快手FY2023–2025三个盈利年已识别回报小计/归母净利26.38%，完整累计比例仍缺证；知乎上市后五年均归母亏损，支付比例不适用。** 不将不同可比年数、仅回购、部分小计和完整合计混排。
 
@@ -255,5 +257,111 @@ FY2019–FY2020明确排除；上市年度2021并非完整上市交易年。
 
 验收边界：正常事件逐笔DPS×股数×同日FX复算；HK_SHARES触发、原输入未知、政策日期及影响输出同步披露；缺失分红/回购、正向007008、无有效股数/FX均拒绝对应完整合计；亏损年B分子分母同时剔除；空B无比例；上市前不进入A/B；†贯穿表格、结论与JSON。没有连接面板，本次不声称UI验收。
 静默兜底检查：本次文档链路未把无记录补零、未取正向流入的绝对值、未跨期借回购或汇率、未将实物分派计为现金。前版“无分红记录的0*”改为不可得，独立回购仍展示；网易既有异常仍未解决，新增2019方向冲突亦未被隐去。本文不修改生产模型，不宣称存量实现已通过审计。
-工作目录E:/CodeBases/dsh-plugins/packages/xborder，分支main，基准HEAD c3f4fdc3145bbdeb906f47d567287669cfee7176。仅此文档为交付修改；既有根目录.acl-reports/保留，未暂存、commit或push。
-本轮验证：npm run check（由npm test执行）、npm test及npm run pack:check均通过，实际使用npm.cmd入口。Python 1,396项通过（原日志保留60条warnings），Node 124项通过、0失败；继续使用包内Python、XBORDER_TEST_PYTHON及既有pytest_local临时basetemp插件，不改测试文件。独立核对35个年度原字段、36笔事件的同日FX与股数乘积、15组A/B/亏损汇总、35行可见年度表及JSON，缺失/正向流入/上市前/非正利润边界通过；美元汇率返回别名已核对并披露。发行109文件，名称、private、发行清单不变，文档及临时证据不入包；git diff --check通过。以上不代表历史收息股数、实际付款、网易异常解除或UI运行验收。
+v3历史交付：工作目录E:/CodeBases/dsh-plugins/packages/xborder，分支main，基准HEAD c3f4fdc3145bbdeb906f47d567287669cfee7176。仅此文档为交付修改；既有根目录.acl-reports/保留，未暂存、commit或push。
+v3历史验证：npm run check（由npm test执行）、npm test及npm run pack:check均通过，实际使用npm.cmd入口。Python 1,396项通过（原日志保留60条warnings），Node 124项通过、0失败；继续使用包内Python、XBORDER_TEST_PYTHON及既有pytest_local临时basetemp插件，不改测试文件。独立核对35个年度原字段、36笔事件的同日FX与股数乘积、15组A/B/亏损汇总、35行可见年度表及JSON，缺失/正向流入/上市前/非正利润边界通过；美元汇率返回别名已核对并披露。发行109文件，名称、private、发行清单不变，文档及临时证据不入包；git diff --check通过。以上不代表历史收息股数、实际付款、网易异常解除或UI运行验收。
+
+## 8. 正常化回报：时间加权众数
+
+本节为「正常化现金回报比较v1／2026-12-05」研究统计规则，替换主摘要的历史累计支付口径；不更改生产模型或既有估值。输入只取第7节JSON中的年度完整`ratio_pct`，使用未舍入值。**腾讯33.44%原本是累计回报/累计利润，不是七年简单平均；七个年度比例的简单均值实际为32.73%。** 不以想得到的高低值选参数。
+
+### 8.1 方法与失败边界
+
+1. 窗口仍为FY2019–FY2025；上市前排除，归母净利须严格大于0，分红与回购两项须有值。缺失不补零，亏损及零利润年记录但不进入比例序列；不拿仅回购或已知小计替代完整比例。网易继续沿用原文的条件序列及†，没有解除来源异常。
+2. 统一`T=2025`，权重`w_t=0.5^((2025−t)/H)`。主参数`H=2年`，敏感性`H∈{1,2,3}`。H=2时FY2019至FY2025权重依次为0.125、0.176777、0.25、0.353553、0.5、0.707107、1；实际计算不舍入。缺年按真实年份距离衰减，不把剩余年份重新编号。
+3. 比例以百分数数值计算（51.57%记51.57，带宽单位pp）。加权分位数为按比例升序后，累计权重首次达到总权重q倍的观测值，即经验分布逆函数，无插值；`IQR=Q75−Q25`。每个H分别计算`b_auto=max(3pp,0.3×IQR)`，另交叉计算固定`b=2pp、5pp`，共9组。
+4. `f(x)=Σ[w_t/(b√(2π))×exp(−(x−r_t)^2/(2b²))]`，b是高斯标准差；同组共同常数不影响峰值。网格从`floor(10×min(r))/10`到`ceil(10×max(r))/10`，步长0.1pp，取全局最大值；精确并列取较小x。不截断100%以上比例、不裁剪样本。正权高斯混合峰值在样本极值之间，端点向外取整覆盖该范围。
+5. 主值为H=2及自适应b的众数；区间取9个众数的最小/最大，**只是参数敏感性范围，不是置信区间或未来收益承诺**。H=2兼顾近期权重与多年信息；3pp下限避免过窄带宽。不为提高腾讯结果而缩短窗口或删除早年。
+6. 同列H=2加权中位数、加权均值`Σ(wr)/Σw`，以及**固定FY2023–FY2025**三年简单均值；后三年任一年缺完整比例就留空，不借更早年份。
+7. 上市后有记录的利润全部≤0：`not_applicable_nonpositive_profit`；否则完整有效年份<3：`unavailable_lt3`。主值、范围、带宽及对照统计均为null，不让1年结果冒充正常化。利润未知不判定亏损；如果正常化为0且存在正折价，不做除零，指标记不可计算并说明无正回报。
+
+### 8.2 主值与对照
+
+所有比例均为`(现金分红近似+007008回购)/归母净利`。腾讯仍受当前HK_SHARES近似历史收息股数、回购范围未核实及不含实物分派的限制；网易另外受†来源异常限制。输入抓取日2026-12-05，实际股数观察日未知，财务期间为FY2019–FY2025，不是2026年全年实测支付率。
+
+| 公司 | 完整比例可用年 | 正常化主值 | 9组范围 | 主H / b（pp） | 加权中位数 | 加权均值 | 最近3年简单均值 | 状态及影响 |
+|---|---|---:|---|---|---:|---:|---:|---|
+| 腾讯 | 2019–2025（7） | **57.5%** | 51.6%–58.1% | 2 / 10.526 | 51.57% | 45.84% | 59.76% | 现金近似；不是历史实际支付额验真 |
+| 网易† | 2020–2025（6） | **44.3%†** | 43.6%–44.5%† | 2 / 8.992 | 45.09%† | 62.45%† | 52.01%† | 条件算术，已核实正常化值仍不可得；2019正向流入拒绝 |
+| 百度 | 无（0） | 不可得 | 不可得 | 未执行 / 不可得 | 不可得 | 不可得 | 不可得 | 2019–2025分红未知，不拿仅回购序列代替 |
+| 快手 | 2025（1） | 不可得 | 不可得 | 未执行 / 不可得 | 不可得 | 不可得 | 不可得 | 2021–2022亏损；2023–2024分红未知；2025单年23.95%不够3年 |
+| 知乎 | 无（0） | 不适用 | 不适用 | 未执行 / 不适用 | 不适用 | 不适用 | 不适用 | 2021–2025全亏损；保留原回购记录，不解释为零回报 |
+
+政策主H统一为2；“未执行”是证据闸门失败，不是换参数。百度仅回购值与快手已知小计均不得进入完整序列。快手、知乎2019–2020上市前另行排除，见第3及7节。
+
+| 公司 | H（年） | 加权IQR（pp） | b_auto（pp） | 自适应b众数 | b=2pp众数 | b=5pp众数 |
+|---|---:|---:|---:|---:|---:|---:|
+| 腾讯 | 1 | 17.3676 | 5.2103 | 52.4% | 51.6% | 52.3% |
+| 腾讯 | 2 | 35.0860 | 10.5258 | **57.5%** | 51.6% | 53.2% |
+| 腾讯 | 3 | 35.0860 | 10.5258 | 58.1% | 51.6% | 53.8% |
+| 网易† | 1 | 24.3495 | 7.3049 | 43.7%† | 43.6%† | 43.6%† |
+| 网易† | 2 | 29.9741 | 8.9922 | **44.3%†** | 43.8%† | 43.9%† |
+| 网易† | 3 | 29.9741 | 8.9922 | 44.5%† | 43.9%† | 44.0%† |
+
+腾讯H=2的Q25=23.6997%、Q75=58.7857%，所以b明显大于3pp；它平滑近期51.57%、58.79%、68.94%三个点。固定2pp时峰值集中在最新51.57%附近，说明57.5%有带宽依赖。网易高位早年值抬高均值，近期43%–45%形成密集峰；范围较窄不能证明来源可靠。两家样本都少，众数不自动代表长期支付能力。
+
+### 8.3 正常化回报 vs 当前折价（既有快照）
+
+折价按`d=1−P/V`，正数为低于基准，负数为高于基准；**不是上涨空间`V/P−1`**。价格单位HKD/所选证券股。“当前”只指既有研究比较快照，未刷新报价；腾讯、网易、快手P观察日2026-12-04，百度、知乎P由用户市值÷股数推算、观察日未知，不冒充12月5日实时价。
+
+腾讯按指定678.78，网易取[最新季度条件实验第8.4节](internet_trial_20261205.md)204.9045，均为7%财务代理条件值，完整业务价格仍未通过准入。快手按指定15.43，来源为同文第9节S2清算分配折现15.4314的指定舍入；持续经营趋势价仍拒绝，不用15.43掩盖原失败。
+
+百度“最新”按仓库[资产拆分第4节](baidu_zhihu_breakdown_20261205.md)扣假设费用基准62.7481作**另列静态参考**；未找到可核实的最新7%买入价，该字段仍为空。知乎采用同文扣假设费用清算基准15.2169，费用前15.5006不是净值。两家均假设t=0结算，**不是7%折现价格**；原资产对账差额、费用比例假设、0.85研究汇率及实际可执行清算价null全部沿用，不把静态参考升级成正式买入价。
+
+| 公司 | 比较现价P | 比较基准V / 类型 | 正常化比例 | 折价d | 指定公式d/比例（非真实年数） | 9组对应指标范围 |
+|---|---:|---|---|---:|---|---|
+| 腾讯 | 334.40 | 678.78 / 7%财务代理条件值 | 57.5% | **50.74%** | **0.88** | 0.87–0.98 |
+| 网易† | 162.80 | 204.9045 / 7%财务代理条件值 | 44.3%† | **20.55%** | **0.46†** | 0.46–0.47† |
+| 百度 | 76.433092 | 62.7481 / 最新静态清算参考；7%价不可得 | 不可得 | **−21.81%（相对静态参考）** | 不可得；无正折价 | 不可得 |
+| 快手 | 20.82 | 15.43 / 7%清算分配条件值 | 不可得 | **−34.93%** | 不可得；无正折价 | 不可得 |
+| 知乎 | 7.591837 | 15.2169 / 静态清算基准；非7%价 | 不适用 | **50.11%（相对静态基准）** | 不适用 | 不适用 |
+
+百度P=`1690.7/22.12`，知乎P=`18.6/2.45`；计算用未舍入商值及指定V。正折价指标范围为`[d/p_max,d/p_min]`。负折价不生成负回本年数；空比例不补0或沿用旧正常比例。静态清算与持续经营代理不混排投资排名。
+
+**0.88与0.46不能叫回本年数：** p的分母是年度归母净利，d的分母是估值V；p不是每年回报金额/V，也不是每年回报金额/股价。股息收益率的分母是股价，参见[Fidelity公式说明](https://www.fidelity.com/learning-center/trading-investing/dividend-yield)。用户指定商值`d/p`保留为对照指标，机器字段`discount_payout_index`，`actual_years=null`。
+
+若作固定利润、固定支付、忽略时间价值的公司层面现金覆盖演算，令同股数同币种年度EPS为E，则`(V−P)/(p×E)=d/[p×(E/V)]`才有“年”的含义；仍需可持续E及回购到所持股份权益的桥接。本次不新增盈利模型，不默认`E/V=100%`，也不把7%折现门槛当E/V。分红与回购不保证市场折价同步缩小，静态商值也不等于实际回本承诺。
+
+### 8.4 结论
+
+- **腾讯有历史现金回报支撑。** 正常化57.5%及范围51.6%–58.1%高于旧累计33.44%，更贴近近期强度；指定指标0.88（0.87–0.98）支持回报具有实质规模的判断，不能声称0.88年填平50.74%折价；真实覆盖年数待盈利与每股现金桥验证。
+- **网易仅有条件支持。** 指标约0.46，但007008异常未解决，不能把44.3%当已核实持续回报或认定半年内收敛。“回报可填平”的正式判定仍为证据不足。
+- **百度、快手不是本基准下的正折价案例。** 现价分别高于静态清算参考21.81%及清算分配折现值34.93%，完整正常化比例又不可得。解释现价需要额外持续经营价值、经营改善、资产变现条件或重估的证据；不能凭缺数据断言回报永久填不平，也不能拿仅回购比例证明可填平。
+- **知乎约50.11%的静态资产折价不能用盈利支付比例衡量兑现。** 五年均亏损，已有回购不等于零回报，也不形成可持续正利润支付率。兑现路径包括资产处置/现金释放、经营扭亏或重估；不能简化成“只靠增长”，也不能把清算假设当实际可分现金。
+
+因此不强行二分“已证实回报可填平”与“永远填不平”：腾讯有历史回报支持，网易是待核条件候选；其余完整比例缺失或不适用，且百度/快手在所选参照下没有正折价。未给可持续年度现金和目标期限时，不作永久可行/不可行判定。
+
+### 8.5 机器结果与验收
+
+以下结果与第7节原始JSON联用。`source_rows`定位原输入及排除原因，统计为百分数、b单位pp；`verified_rate_pct=null`保留股数近似及回购范围缺口。条件状态不等于验真成功，失败状态不输出旧正常数值。参数是研究规则，未替换输入、未新增代理序列。
+
+```json
+{
+  "policy":{"name":"正常化现金回报比较","version":"v1","date":"2026-12-05","kind":"research_statistic","T":2025,"H_main":2,"H_grid":[1,2,3],"bandwidth_rule":"max(3pp,0.3*weighted_IQR)","fixed_bandwidths_pp":[2,5],"grid_pp":0.1,"quantile":"inverse_weighted_empirical_cdf_no_interpolation","tie":"smaller_x","min_complete_years":3,"recent3_years":[2023,2024,2025],"scope":"document_only","ui_connected":false,"replacement_input":null},
+  "source":{"source_rows":"section7.companies[].rows","source_date":"2026-12-05","financial_period":"FY2019-FY2025","share_observation_date":null,"canonical_json_sha256":"3d0d081a0ca186fb386e12e737e8f237e1951272af135fedd44ec7a428e8ead6","refresh_attempted":false,"affected_outputs":["normalized_rate","sensitivity","comparison_statistics","discount_payout_index","conclusions"],"visible_message":"使用既有年度现金近似序列；网易条件异常保留；缺失不补零；指定商值非真实回本年数。"},
+  "companies":[
+    {"code":"00700","name":"腾讯","status":"approximate_HK_SHARES","included_years":[2019,2020,2021,2022,2023,2024,2025],"excluded_years":[],"n":7,"main_pct":57.5,"range_pct":[51.6,58.1],"H":2,"b_pp":10.525803830522667,"weighted_median_pct":51.568876245570394,"weighted_mean_pct":45.84351746242078,"recent3_mean_pct":59.76366839165916,"verified_rate_pct":null},
+    {"code":"09999","name":"网易","status":"conditional_source_anomaly","included_years":[2020,2021,2022,2023,2024,2025],"excluded_years":[{"year":2019,"reason":"missing_component"}],"n":6,"main_pct":44.3,"range_pct":[43.6,44.5],"H":2,"b_pp":8.99223844169216,"weighted_median_pct":45.085735552995644,"weighted_mean_pct":62.45213027920149,"recent3_mean_pct":52.00873797256789,"verified_rate_pct":null},
+    {"code":"09888","name":"百度","status":"unavailable_lt3","included_years":[],"excluded_years":[{"year":2019,"reason":"missing_component"},{"year":2020,"reason":"missing_component"},{"year":2021,"reason":"missing_component"},{"year":2022,"reason":"missing_component"},{"year":2023,"reason":"missing_component"},{"year":2024,"reason":"missing_component"},{"year":2025,"reason":"missing_component"}],"n":0,"main_pct":null,"range_pct":null,"H":null,"b_pp":null,"weighted_median_pct":null,"weighted_mean_pct":null,"recent3_mean_pct":null,"verified_rate_pct":null},
+    {"code":"01024","name":"快手","status":"unavailable_lt3","included_years":[2025],"excluded_years":[{"year":2019,"reason":"prelisting_unavailable"},{"year":2020,"reason":"prelisting_unavailable"},{"year":2021,"reason":"nonpositive_profit"},{"year":2022,"reason":"nonpositive_profit"},{"year":2023,"reason":"missing_component"},{"year":2024,"reason":"missing_component"}],"n":1,"main_pct":null,"range_pct":null,"H":null,"b_pp":null,"weighted_median_pct":null,"weighted_mean_pct":null,"recent3_mean_pct":null,"verified_rate_pct":null},
+    {"code":"02390","name":"知乎","status":"not_applicable_nonpositive_profit","included_years":[],"excluded_years":[{"year":2019,"reason":"prelisting_unavailable"},{"year":2020,"reason":"prelisting_unavailable"},{"year":2021,"reason":"nonpositive_profit"},{"year":2022,"reason":"nonpositive_profit"},{"year":2023,"reason":"nonpositive_profit"},{"year":2024,"reason":"nonpositive_profit"},{"year":2025,"reason":"nonpositive_profit"}],"n":0,"main_pct":null,"range_pct":null,"H":null,"b_pp":null,"weighted_median_pct":null,"weighted_mean_pct":null,"recent3_mean_pct":null,"verified_rate_pct":null}
+  ],
+  "sensitivity_columns":["H","b_auto_pp","mode_auto_pct","mode_b2_pct","mode_b5_pct"],
+  "sensitivity":{"00700":[[1,5.210270759925309,52.4,51.6,52.3],[2,10.525803830522667,57.5,51.6,53.2],[3,10.525803830522667,58.1,51.6,53.8]],"09999":[[1,7.304857147464702,43.7,43.6,43.6],[2,8.99223844169216,44.3,43.8,43.9],[3,8.99223844169216,44.5,43.9,44.0]],"09888":[],"01024":[],"02390":[]},
+  "comparison_policy":{"date":"2026-12-05","currency":"HKD","formula":"1-P/V","indicator":"discount_fraction/(main_pct/100)","negative_discount":"no_positive_discount_no_negative_years","zero_rate":"no_positive_return_do_not_divide","missing_rate":"null_no_replacement","actual_years_status":"insufficient_sustainable_EPS_and_cash_bridge","static_source":"baidu_zhihu_breakdown_20261205.md:section4;conditional_fee_policy_v1_2026-12-05;t=0","proxy_source":"internet_trial_20261205.md:section8.4","kuaishou_source":"internet_trial_20261205.md:section9.S2","valuation_fx":"0.85_CNY_per_HKD_research_assumption_2026-11-12"},
+  "comparison":[
+    {"code":"00700","P":334.4,"quote_date":"2026-12-04","V":678.78,"valuation_kind":"7pct_financial_proxy_conditional","formal_buy_price":null,"discount_pct":50.735142461475,"discount_payout_index":0.8823503036778261,"index_range":[0.8732382523489672,0.9832391949898256],"actual_years":null,"rate_status":"approximate_HK_SHARES"},
+    {"code":"09999","P":162.8,"quote_date":"2026-12-04","V":204.9045,"valuation_kind":"7pct_financial_proxy_conditional","formal_buy_price":null,"discount_pct":20.54835301323299,"discount_payout_index":0.46384544047930004,"index_range":[0.4617607418704043,0.47129250030350894],"actual_years":null,"rate_status":"conditional_source_anomaly"},
+    {"code":"09888","P":76.43309222423146,"quote_date":null,"V":62.7481,"valuation_kind":"static_liquidation_after_assumed_fees_reference_only","formal_buy_price":null,"discount_pct":-21.80941291326981,"discount_payout_index":null,"index_range":null,"actual_years":null,"rate_status":"unavailable_lt3","latest_7pct_price":null,"quote_source":"user_market_cap/shares_recorded_2026-12-05;1690.7/22.12"},
+    {"code":"01024","P":20.82,"quote_date":"2026-12-04","V":15.43,"valuation_kind":"7pct_liquidation_distribution_S2_user_rounded","formal_buy_price":null,"discount_pct":-34.93195074530136,"discount_payout_index":null,"index_range":null,"actual_years":null,"rate_status":"unavailable_lt3","going_concern_price":null},
+    {"code":"02390","P":7.591836734693878,"quote_date":null,"V":15.2169,"valuation_kind":"static_liquidation_after_assumed_fees","formal_buy_price":null,"discount_pct":50.10917641113579,"discount_payout_index":null,"index_range":null,"actual_years":null,"rate_status":"not_applicable_nonpositive_profit","latest_7pct_price":null,"quote_source":"user_market_cap/shares_recorded_2026-12-05;18.6/2.45"}
+  ]
+}
+```
+
+复算：第7节JSON→按8.1过滤→未舍入比例及各H权重→逆经验分位数→9次全网格高斯密度求峰→对照统计和折价。输入SHA-256按`json.dumps(source,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode('utf-8')`生成，不包含第8节派生JSON。
+
+静默兜底检查：未填补分红、亏损或上市前年份，未用百度仅回购/快手小计代替完整回报，未把网易异常转成功，未把旧报价说成实时价，未把静态价伪装成7%价或覆盖快手持续经营失败，未给d/p附虚假回本期限。影响仅为本文摘要、第8节表格、JSON与结论；生产链路未触及，不宣称已修复或已审计。未连接面板，不宣称UI验收。
+
+v4验收（2026-12-05）：独立NumPy密度求值使用比主计算更宽的网格，核对18个峰值、分位数/均值、9组范围及折价指标；表格与JSON核对通过。6个边界用例覆盖全亏损、未知利润不得冒充亏损、少于3年、真实零回报、超过100%不裁剪、最近3年缺失不借更早年；原35个年度及36笔事件JSON与HEAD完全一致。证据在[临时复算目录](../../.tmp/normalized_return_20261205/)，不提交、不发行。
+v4全量检查：`npm.cmd --prefix ../.. run check`、`npm.cmd --prefix ../.. test`、`npm.cmd --prefix ../.. run pack:check`均退出0；Python **1,396 passed、60 warnings**，Node **124 passed、0 failed**，保持v3基线。设置XBORDER_TEST_PYTHON为包内.venv；沿用临时pytest插件方式仅将basetemp定向本次独立目录，未改测试或断言。npm版本更新提示不是测试失败。109个XBorder发行文件与HEAD逐一比对一致（只归一化CRLF/LF）；名称、private及发行清单不变。其他board检查仅证明语法与包完整性；本次离线统计复算不证明来源异常解除、实际现金兑现或UI验收。
+v4交付：工作目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，基准HEAD `5744d8b2f4a7919baf0f7628d547b1f63d857d11`；只修改本文，保留根目录既有`.acl-reports/`。未暂存、commit或push，由用户提交；无生产代码改动、无旧代码恢复。
