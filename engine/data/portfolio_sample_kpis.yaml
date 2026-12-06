@@ -1,0 +1,14 @@
+# 示例配置，非用户真实持仓。证券及权重仅用于复现研究示例。
+schema: 1
+name: 示例组合
+description: 示例配置，非用户真实持仓
+initial_capital: 1000000
+dividend_withdrawal_fraction: 0.5
+securities:
+  "01088": {name: 中国神华, market: H, lot: 500, weight: 0.20, cluster: energy, secid: "116.01088", yahoo: "1088.HK", listed: "2005-06-15"}
+  "600036": {name: 招商银行, market: A, lot: 100, weight: 0.10, cluster: finance, secid: "1.600036", yahoo: "600036.SS", listed: "2002-04-09"}
+  "01339": {name: 中国人保, market: H, lot: 1000, weight: 0.15, cluster: finance, secid: "116.01339", yahoo: "1339.HK", listed: "2012-12-07"}
+  "600519": {name: 贵州茅台, market: A, lot: 100, weight: 0.10, cluster: consumer, secid: "1.600519", yahoo: "600519.SS", listed: "2001-08-27"}
+  "000333": {name: 美的集团, market: A, lot: 100, weight: 0.15, cluster: export, secid: "0.000333", yahoo: "000333.SZ", listed: "2013-09-18"}
+  "01816": {name: 中广核电力, market: H, lot: 1000, weight: 0.20, cluster: energy, secid: "116.01816", yahoo: "1816.HK", listed: "2014-12-10"}
+  "300394": {name: 天孚通信, market: A, lot: 100, weight: 0.10, cluster: export, secid: "0.300394", yahoo: "300394.SZ", listed: "2015-02-17"}

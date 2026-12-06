@@ -5,13 +5,15 @@ from copy import deepcopy
 from datetime import date, timedelta
 from math import floor
 
-from .portfolio_data import SECURITIES, Ineligible, digest, number, validate
+from .portfolio_data import PORTFOLIO, SECURITIES, Ineligible, digest, number, validate
 from .portfolio_tax import charges, dividend_rate, investor_return, performance
 
 
 class Ledger:
-    def __init__(self, bundle, start, end, weights=None, capital=1_000_000.):
-        self.weights = weights or {s: x["weight"] for s, x in SECURITIES.items()}
+    def __init__(self, bundle, start, end, weights=None, capital=None):
+        self.weights = {s: x["weight"] for s, x in SECURITIES.items()} if weights is None else weights
+        capital = PORTFOLIO["initial_capital"] if capital is None else capital
+        self.withdrawal_fraction = PORTFOLIO["dividend_withdrawal_fraction"]
         for value in self.weights.values():
             number(value, "weight", positive=True)
         if abs(sum(self.weights.values()) - 1) > 1e-10:
@@ -89,7 +91,7 @@ class Ledger:
                 raise Ineligible("tax reserve understated; do not rewrite past withdrawals")
             if c["taxable"]:
                 year = int(day[:4])
-                self.pool[year] = self.pool.get(year, 0.) + max(0., delta) * .5
+                self.pool[year] = self.pool.get(year, 0.) + max(0., delta) * self.withdrawal_fraction
             c["available"] = available
 
     def actions(self, row):
@@ -318,14 +320,16 @@ class Ledger:
                                            stressed_exit_days=2 * exit_days if exit_days is not None else None))
         summary = dict(status="条件回测" if self.bundle.get("allow_assumptions") else "已测（描述性）", label="固定配比历史回测", start=self.start, end=self.end,
                        input_sha256=digest(self.bundle), capital=self.capital, weights=self.weights,
+                       portfolio_name=PORTFOLIO["name"], portfolio_note=PORTFOLIO["description"],
+                       dividend_withdrawal_fraction=self.withdrawal_fraction,
                        **performance(self.daily, start=self.start), final_assets=self.daily[-1]["assets"],
                        investor_xirr=investor_return(self.daily, self.capital),
                        withdrawals=self.withdrawn, dividend_cash_received=self.dividends, dividend_tax_paid=self.taxes,
                        costs=self.costs, risk_counts={k: sum(e["kind"] == k for e in self.events) for k in ("forced_sale", "delisting", "impairment_60", "drawdown_50")},
-                       concentration="用户主动放弃集中度约束；只展示暴露，不限制仓位",
+                       concentration="固定配比研究不设集中度约束；只展示暴露，不限制仓位",
                        pending_tax=self.reserve, pending_withdrawal=self.earmarked())
         return dict(summary=summary, daily=self.daily, fills=self.fills, positions=self.positions, events=self.events)
 
 
-def replay(bundle, start, end, weights=None, capital=1_000_000.):
+def replay(bundle, start, end, weights=None, capital=None):
     return Ledger(bundle, start, end, weights, capital).run()

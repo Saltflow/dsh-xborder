@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 import pytest
 from xborder.portfolio import replay
-from xborder.portfolio_data import EVIDENCE, SECURITIES, Ineligible, dates, probe
+from xborder.portfolio_data import DEFAULT_PORTFOLIO, load_portfolio, EVIDENCE, Ineligible, dates, probe
 from xborder.portfolio_report import benchmark, evaluate, write_results
 from xborder.portfolio_tax import (
     charges,
@@ -14,6 +14,8 @@ from xborder.portfolio_tax import (
     stamp,
 )
 
+
+SECURITIES = load_portfolio(DEFAULT_PORTFOLIO)["securities"]
 
 def fixture(start="2016-07-01", end="2016-07-10", price=100.):
     days = []
@@ -286,15 +288,15 @@ def test_quotes_in_wrong_dividend_currency_are_not_auto_converted():
         run(b, {"01088": 1.})
 
 
-def test_seven_year_three_way_replay_keeps_user_weights_without_caps():
+def test_seven_year_three_way_replay_keeps_sample_weights_without_caps():
     b = fixture("2015-07-01", "2022-07-01")
     results = evaluate(b, windows=[2015])
     fixed, equal = results["2015-2022-fixed"], results["2015-2022-equal"]
     assert fixed["summary"]["status"] == equal["summary"]["status"] == "已测（描述性）"
-    assert fixed["summary"]["weights"]["01816"] == .20
-    assert equal["summary"]["weights"]["01816"] == 1 / 7
-    assert fixed["daily"][0]["top_five"] == pytest.approx(.8, abs=.001)
-    assert fixed["daily"][0]["energy"] == pytest.approx(.4, abs=.001)
+    assert fixed["summary"]["weights"] == {s: spec["weight"] for s, spec in SECURITIES.items()}
+    assert equal["summary"]["weights"]["01816"] == 1 / len(SECURITIES)
+    assert fixed["daily"][0]["top_five"] == pytest.approx(sum(sorted((s["weight"] for s in SECURITIES.values()), reverse=True)[:5]), abs=.001)
+    assert fixed["daily"][0]["energy"] == pytest.approx(sum(s["weight"] for s in SECURITIES.values() if s["cluster"] == "energy"), abs=.001)
     assert fixed["summary"]["withdrawals"] == 0
     assert fixed["summary"]["cagr"] < 0  # flat prices, real positive costs
     assert fixed["summary"]["risk_counts"] == dict(forced_sale=0, delisting=0, impairment_60=0, drawdown_50=0)
@@ -315,9 +317,9 @@ def test_empty_provider_responses_are_retained_as_failures_not_no_events(monkeyp
     monkeypatch.setattr("xborder.portfolio_data.requests.get", lambda *a, **kw: EmptyResponse())
     result = probe(tmp_path)
     assert result["status"] == "不可评价"
-    assert len(result["receipts"]) == 18
+    assert len(result["receipts"]) == sum(2 + (s["market"] == "A") for s in SECURITIES.values())
     assert all(r["status"] == "unavailable" for r in result["receipts"])
-    assert len(list(tmp_path.glob("*.body"))) == 18
+    assert len(list(tmp_path.glob("*.body"))) == sum(2 + (s["market"] == "A") for s in SECURITIES.values())
 
 
 def test_window_cannot_silently_start_after_a_missing_first_session():

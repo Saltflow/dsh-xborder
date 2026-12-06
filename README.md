@@ -350,7 +350,22 @@ npm pack --dry-run
 在 monorepo 根目录另执行 `npm run check`、`npm test`、`npm run pack:check`。
 根测试脚本默认使用包内虚拟环境，也接受 `XBORDER_TEST_PYTHON`。离线回归及打包检查不等于在线数据、真实 DSH 或 UI 验收。
 
-## 许可、数据来源与免责声明
+## 示例组合配置
+
+固定配比回测默认读取 `engine/data/portfolio_sample_kpis.yaml`，名称为“示例组合”：**示例配置，非用户真实持仓**。证券、权重、本金和股息提款比例用于复现示例，不代表投资建议。文件名沿用既有 `engine/data/*_kpis.yaml` 打包范围，包名、private 和 files 清单不变。
+
+在包根复制该文件为已忽略的 `engine/data/portfolio.local.yaml` 后编辑；证券代码与上市日期须保留引号，权重合计为 1。命令示例：
+
+```powershell
+$env:PYTHONPATH = 'engine'
+.venv/Scripts/python.exe -m xborder.portfolio_report --portfolio-config engine/data/portfolio.local.yaml --out .tmp/portfolio-local
+```
+
+也可设置 `XBORDER_PORTFOLIO_CONFIG`。选择顺序为 CLI `--portfolio-config` > 环境变量 > 默认示例；路径相对当前工作目录。自定义配置必须完整，文件缺失、格式错误或权重不合法会报错，不回退到示例。Python 调用方在单次回测/探测前调用 `configure_portfolio(path)`（省略路径时同样读取环境变量）；不要在并发回测中切换进程级配置。
+
+上述无行情输入的命令只生成缺口报告并返回 2；加入已核验的 `--input` 才可评价。输出目录保存实际配置、配置哈希及研究结果，个人输出应留在已忽略目录。文档取消跟踪不清除既有 Git 历史。
+
+## 数据来源与免责声明
 
 XBorder 代码按 [MIT License](LICENSE) 提供。第三方公告、行情、财务数据及手工数据摘录不随 MIT 授权；**仅供研究**，使用与再分发须遵守数据提供方条款并自行核实授权。项目不授予这些数据的再分发权。
 
@@ -359,3 +374,5 @@ XBorder 代码按 [MIT License](LICENSE) 提供。第三方公告、行情、财
 `engine/data/manual/` 的 CSV / YAML 为研究摘录或标注；其旁的 README 记录逐文件来源。当前 CSV 来源包括 DBS 2020 年报（SGX 托管）、华夏基金披露及东方财富托管的基金报告；系统推断分类仍需核实。此许可边界同样适用于安装归档中的数据。缓存和完整原始报告不属于源码交付。
 
 情景估值和研究输出不构成投资建议，不保证准确性、完整性或收益；使用者须独立核实资料、假设和适用性，并自行作出投资决策。
+
+数据来自东方财富、SEC、Yahoo 等公开接口及公开披露，仅用于研究示例，不构成投资建议，也不构成对上游数据的再分发授权。统一说明见仓库 [DATA_NOTICE.md](../../docs/DATA_NOTICE.md)（安装归档可查阅[在线版本](https://github.com/Saltflow/dsh-plugins/blob/main/docs/DATA_NOTICE.md)）；本节同时保留归档内可读的完整边界。

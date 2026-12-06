@@ -16,3 +16,10 @@ engine/data/snapshots/
 engine/reports/
 
 *.egg-info/
+
+# 个人研究配置，不公开
+docs/llm/portfolio_backtest_round2_20261129.md
+docs/llm/portfolio_backtest_round3_20261129.md
+docs/llm/design_validation_portfolio_20261129.md
+docs/llm/pit_validation_round[456]_20261130.md
+engine/data/portfolio.local.yaml

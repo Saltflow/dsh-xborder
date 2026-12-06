@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from .portfolio import replay
-from .portfolio_data import SECURITIES, Ineligible, dates, digest, number, probe
+from .portfolio_data import PORTFOLIO, SECURITIES, configure_portfolio, Ineligible, dates, digest, number, probe
 from .portfolio_tax import performance
 
 
@@ -81,7 +81,7 @@ def evaluate(bundle, windows=None):
                 else:
                     weights = {s: 1 / len(SECURITIES) for s in SECURITIES} if mode == "equal" else None
                     value = replay(bundle, start, end, weights)
-                    value["summary"]["label"] = "同池七只等权历史回测" if mode == "equal" else "固定配比历史回测"
+                    value["summary"]["label"] = "同池等权历史回测" if mode == "equal" else "固定配比历史回测"
                 results[f"{year}-{year+7}-{mode}"] = value
             except (Ineligible, KeyError, TypeError, ValueError, OverflowError) as exc:
                 results[f"{year}-{year+7}-{mode}"] = unavailable(mode, start, end, f"{type(exc).__name__}: {exc}")
@@ -121,9 +121,10 @@ def write_results(results, output, manifest, evidence_gaps=None):
                     writer = csv.DictWriter(stream, fields)
                     writer.writeheader()
                     writer.writerows(rows)
-    lines = ["# 固定配比历史回测", "", "用户主动放弃集中度约束：目标单票最高20%、前五80%、能源集群40%；实际漂移另见日表。",
-             "无估值筛选、无优化、无杠杆；零收益现金。初始100万元包含费用。",
-             "股息到账后预留税款及50%提款额，下一年首个可提款交易日提取；其余于季度复核再投资。",
+    lines = ["# 固定配比历史回测", "", f"组合：{PORTFOLIO['name']}；{PORTFOLIO['description']}。",
+             "固定配比研究不设集中度约束；目标权重见 portfolio_manifest.json，实际漂移另见日表。",
+             f"无估值筛选、无优化、无杠杆；零收益现金。初始{PORTFOLIO['initial_capital']:,.2f}元包含费用。",
+             f"股息到账后预留税款及{PORTFOLIO['dividend_withdrawal_fraction']:.2%}提款额，下一年首个可提款交易日提取；其余于季度复核再投资。",
              "净值按提款注销份额；期末按市值计价，不强制清仓。市场指数是税前机会成本，不是可投资净收益。",
              "十四年窗口不可做；以下各项只报告已有证据。程序测试不是实际资料验收。", "",
              "| 窗口/对照 | 状态 | 年化 | 最大回撤 | 卡玛 | 累计提款 | 期末资产 | 目标年化 | 达标 |", "|---|---|---:|---:|---:|---:|---:|---:|---|"]
@@ -158,28 +159,34 @@ def write_results(results, output, manifest, evidence_gaps=None):
 
 def main():
     parser = argparse.ArgumentParser(description="固定配比历史回测；不接估值或优化")
+    parser.add_argument("--portfolio-config", type=Path, help="组合 YAML；优先于 XBORDER_PORTFOLIO_CONFIG，否则使用示例组合")
     parser.add_argument("--input", type=Path, help="已核验的规范化日度JSON；无输入时只生成缺口报告")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--probe", action="store_true", help="手动抓取七只原始候选数据，不自动认证")
+    parser.add_argument("--probe", action="store_true", help="手动抓取配置证券的原始候选数据，不自动认证")
     parser.add_argument("--raw", type=Path, help="将已有原始抓取目录转换为条件回测输入")
     parser.add_argument("--max-stale-sessions", type=int, default=60)
     args = parser.parse_args()
-    audit = probe(args.out / "raw") if args.probe else None
+    try:
+        configure_portfolio(args.portfolio_config)
+    except Ineligible as exc:
+        parser.error(str(exc))
     if args.input and (args.raw or args.probe):
         parser.error("--input cannot be combined with --raw/--probe")
     if args.max_stale_sessions < 1:
         parser.error("max stale sessions must be positive")
+    audit = probe(args.out / "raw") if args.probe else None
     if args.raw or args.probe:
         from .portfolio_history import build_bundle
         bundle = build_bundle(args.raw or args.out / "raw", args.out, max_stale=args.max_stale_sessions)
     else:
         bundle = json.loads(args.input.read_text(encoding="utf-8")) if args.input else {}
     results = evaluate(bundle)
-    manifest = dict(label="固定配比历史回测", securities=SECURITIES, initial_capital=1_000_000,
+    manifest = dict(label="固定配比历史回测", securities=SECURITIES, initial_capital=PORTFOLIO["initial_capital"],
+                    portfolio_config=PORTFOLIO, portfolio_config_sha256=digest(PORTFOLIO),
                     concentration_limits=False, valuation_filter=False, optimizer=False,
                     benchmark_weights=dict(A=.45, H=.55), input_sha256=digest(bundle), input_file=str(args.input) if args.input else None,
                     engine_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(Path(__file__).parent.glob("portfolio*.py"))},
-                    assumptions=dict(commission_each_side=.001, cash_return=0., dividend_withdrawal_fraction=.5, reinvestment="quarterly", withdrawal="next_year_first_transferable_day"),
+                    assumptions=dict(commission_each_side=.001, cash_return=0., dividend_withdrawal_fraction=PORTFOLIO["dividend_withdrawal_fraction"], reinvestment="quarterly", withdrawal="next_year_first_transferable_day"),
                     data_audit="raw/data_audit.json" if audit or (args.out / "raw/data_audit.json").exists() else None,
                     note="当前指定池的条件历史回测；离线测试不等于真实资料验收")
     manifest.update(raw_directory=str(args.raw) if args.raw else None, max_stale_sessions=args.max_stale_sessions,
@@ -187,7 +194,7 @@ def main():
                     evidence_levels=sorted({g["level"] for g in bundle.get("evidence_gaps", [])}))
     write_results(results, args.out, manifest, bundle.get("evidence_gaps"))
     passed = sum(v["summary"]["cagr"] is not None for v in results.values())
-    print(f"{args.out}: {passed}/{len(results)} 项已计算，条件假设与未完成项见报告")
+    print(f"{PORTFOLIO['name']}：{PORTFOLIO['description']}。{args.out}: {passed}/{len(results)} 项已计算，条件假设与未完成项见报告")
     return 0 if passed == len(results) else 2
 
 

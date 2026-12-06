@@ -279,7 +279,7 @@ No-price sessions have explicit diagnostics rather than fabricated zero prices.
                      fx_sell=rate * (.999 if market == "H" else 1) if rate else None,
                      fx_asof=day if market == "A" else fx_day, fx_stale_days=0 if market == "A" else fx_age,
                      fx_stale_sessions=0 if market == "A" else fx_sessions,
-                     lot=100 if market == "A" else (500 if symbol == "01088" else 1000),
+                     lot=spec["lot"],
                      buyable=tradeable, sellable=tradeable, eligible=True,
                      volume=fresh["volume"] if fresh else 0.,
                      adv20=sum(past_volume[symbol][-20:]) / len(past_volume[symbol][-20:]) if past_volume[symbol] else 0.,
@@ -338,7 +338,7 @@ def build_bundle(raw_directory, output, through="2026-11-27", max_stale=60):
     evidence(gaps, "A/H", "ALL", "terminal_settlement", "资料终点以后的交收日仅按工作日外推；窗口内不提前入账")
     evidence(gaps, "A", "ALL", "bonus_shares", "送转股于除权日入账；未独立还原红股可交易日和碎股分配；不足整手继续持有")
     evidence(gaps, "H", "ALL", "connect", "按A/H共同开市日交易，假设窗口内名单资格持续；未还原节前额外关闭、额度与组合费")
-    evidence(gaps, "A/H", "ALL", "fees_lots", "0.1%摩擦另加已列法定费用；H手数固定500/1000，未独立核对手数变更和券商附加费")
+    evidence(gaps, "A/H", "ALL", "fees_lots", "0.1%摩擦另加已列法定费用；手数使用组合配置，未独立核对历史手数变更和券商附加费")
     start = max(min(v) for v in prices.values())
     days = merge_calendars(prices, calendars, fx, actions, start, through, gaps, max_stale)
     coverage = {s: {field: dict(status="conditional", source="raw response receipts + evidence_gaps.csv", **{"from": start}, through=through) for field in EVIDENCE} for s in SECURITIES}
@@ -354,14 +354,15 @@ def build_bundle(raw_directory, output, through="2026-11-27", max_stale=60):
     a = {r["tradeDate"][:4] + "-" + r["tradeDate"][4:6] + "-" + r["tradeDate"][6:8]: float(r["close"]) for r in aux.get("a-tri", {}).get("data", []) if r.get("close")}
     hdata = aux.get("h-tri", {}).get("data", [])
     h = {r["date"]: float(r["close"]) for block in hdata if block.get("indexCode") == "10072.00" and "Gross Total Return" in block.get("indexName", "") for r in block.get("valueHistory", [])}
-    if a and h:
+    h_symbol = next((s for s, spec in SECURITIES.items() if spec["market"] == "H"), None)
+    if a and h and h_symbol:
         begin = max(min(a), min(h), start)
         rows, last_a, last_h = [], None, None
         for row in days:
             day = row["date"]
             last_a, last_h = a.get(day, last_a), h.get(day, last_h)
             if day >= begin and last_a and last_h:
-                rows.append(dict(date=day, a_tri=last_a, h_tri=last_h, h_fx=row["quotes"]["01088"]["fx"]))
+                rows.append(dict(date=day, a_tri=last_a, h_tri=last_h, h_fx=row["quotes"][h_symbol]["fx"]))
         bundle["benchmark"] = dict(basis="gross_total_return", source=[CSI_URL, HSI_URL], **{"from": begin}, through=through, days=rows)
     evidence(gaps, "A", "H00300", "benchmark", f"官方全收益覆盖{min(a) if a else None}至{max(a) if a else None}", level="observed" if a else "unavailable")
     evidence(gaps, "H", "10072.00", "benchmark", f"官方HSCEI Gross TRI公开接口覆盖{min(h) if h else None}至{max(h) if h else None}；不能用价格指数或ETF代替缺失段", level="unavailable" if not h or min(h) > "2015-07-01" else "observed")

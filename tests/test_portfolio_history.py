@@ -2,7 +2,7 @@
 from copy import deepcopy
 
 import pytest
-from xborder.portfolio_data import SECURITIES, Ineligible, validate
+from xborder.portfolio_data import DEFAULT_PORTFOLIO, load_portfolio, Ineligible, validate
 from xborder.portfolio_history import (
     merge_calendars,
     normalize_actions,
@@ -13,6 +13,8 @@ from xborder.portfolio_history import (
 
 from tests.test_portfolio import action, fixture, run
 
+
+SECURITIES = load_portfolio(DEFAULT_PORTFOLIO)["securities"]
 
 def market_data():
     a = {"2016-07-01", "2016-07-04", "2016-07-05", "2016-07-06", "2016-07-07", "2016-07-08"}

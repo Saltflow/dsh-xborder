@@ -2,29 +2,24 @@
 
 Provider downloads are candidates, never automatically certified account data.
 All monetary quotes are unadjusted; FX is CNY per quote-currency unit.
+默认组合为示例配置，非用户真实持仓；CLI 可选择独立的本地 YAML。
 """
 from __future__ import annotations
 
 import csv
 import hashlib
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import requests
+import yaml
 
 from .cache import DEFAULT_UA
 
-SECURITIES = {
-    "01088": dict(name="中国神华", market="H", weight=.20, cluster="energy", secid="116.01088", yahoo="1088.HK", listed="2005-06-15"),
-    "600036": dict(name="招商银行", market="A", weight=.10, cluster="finance", secid="1.600036", yahoo="600036.SS", listed="2002-04-09"),
-    "01339": dict(name="中国人保", market="H", weight=.15, cluster="finance", secid="116.01339", yahoo="1339.HK", listed="2012-12-07"),
-    "600519": dict(name="贵州茅台", market="A", weight=.10, cluster="consumer", secid="1.600519", yahoo="600519.SS", listed="2001-08-27"),
-    "000333": dict(name="美的集团", market="A", weight=.15, cluster="export", secid="0.000333", yahoo="000333.SZ", listed="2013-09-18"),
-    "01816": dict(name="中广核电力", market="H", weight=.20, cluster="energy", secid="116.01816", yahoo="1816.HK", listed="2014-12-10"),
-    "300394": dict(name="天孚通信", market="A", weight=.10, cluster="export", secid="0.300394", yahoo="300394.SZ", listed="2015-02-17"),
-}
+DEFAULT_PORTFOLIO = Path(__file__).resolve().parents[1] / "data" / "portfolio_sample_kpis.yaml"
 EVIDENCE = ("prices", "calendar", "actions", "connect", "execution", "fees", "fx", "forced_events")
 
 
@@ -50,6 +45,58 @@ def number(value, label, minimum=0, positive=False):
     if value < minimum or (positive and value == 0):
         raise Ineligible(f"{label}: out of range")
     return value
+
+
+def load_portfolio(path=None):
+    """Read explicit path > XBORDER_PORTFOLIO_CONFIG > 示例组合, without fallback."""
+    source = Path(path if path is not None else os.environ.get("XBORDER_PORTFOLIO_CONFIG", DEFAULT_PORTFOLIO))
+    try:
+        config = yaml.safe_load(source.read_text(encoding="utf-8"))
+        if not isinstance(config, dict) or config.get("schema") != 1:
+            raise Ineligible("portfolio schema=1 required")
+        for key in ("name", "description"):
+            if not isinstance(config.get(key), str) or not config[key].strip():
+                raise Ineligible(f"portfolio {key} required")
+        number(config.get("initial_capital"), "initial_capital", positive=True)
+        fraction = number(config.get("dividend_withdrawal_fraction"), "dividend_withdrawal_fraction")
+        if fraction > 1:
+            raise Ineligible("dividend_withdrawal_fraction must be <= 1")
+        securities = config.get("securities")
+        if not isinstance(securities, dict) or not securities:
+            raise Ineligible("nonempty securities mapping required")
+        for symbol, spec in securities.items():
+            if not isinstance(symbol, str) or not symbol or not isinstance(spec, dict):
+                raise Ineligible("security keys must be quoted strings with metadata")
+            for key in ("name", "cluster", "secid", "yahoo", "listed"):
+                if not isinstance(spec.get(key), str) or not spec[key].strip():
+                    raise Ineligible(f"{symbol}/{key}: nonempty string required")
+            if spec.get("market") not in {"A", "H"}:
+                raise Ineligible(f"{symbol}: market must be A or H")
+            date.fromisoformat(spec["listed"])
+            number(spec.get("weight"), f"{symbol}/weight", positive=True)
+            lot = number(spec.get("lot"), f"{symbol}/lot", positive=True)
+            if lot != int(lot):
+                raise Ineligible(f"{symbol}/lot: integer required")
+        if abs(sum(s["weight"] for s in securities.values()) - 1) > 1e-10:
+            raise Ineligible("portfolio weights must sum to one")
+    except (OSError, yaml.YAMLError, ValueError, TypeError) as exc:
+        raise Ineligible(f"portfolio config {source}: {exc}") from exc
+    return config
+
+
+# Keep imported mapping identities stable for the single-run manual CLI.
+PORTFOLIO = load_portfolio(DEFAULT_PORTFOLIO)
+SECURITIES = PORTFOLIO["securities"]
+
+
+def configure_portfolio(path=None):
+    """Select configuration before starting a replay/probe; invalid input stops it."""
+    config = load_portfolio(path)
+    SECURITIES.clear()
+    SECURITIES.update(config["securities"])
+    PORTFOLIO.clear()
+    PORTFOLIO.update(config, securities=SECURITIES)
+    return PORTFOLIO
 
 
 def validate(bundle, start, end, symbols):

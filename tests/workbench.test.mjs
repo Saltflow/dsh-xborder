@@ -932,7 +932,8 @@ print(json.dumps(dict(bundle=_bundle_json(b),report=render_report(b))))`],{encod
     const css=view.client.__test.CSS
     assert.match(css,/\.xb-tech \.xb-table th, \.xb-tech \.xb-table td \{ font-size: 13px/)
     fs.mkdirSync('.tmp',{recursive:true})
-    fs.writeFileSync(`.tmp/tech-panel-${code}.html`,`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${mapped.name} 科技面板静态验收快照</title><style>${css}
+    const snapshotDirectory = fs.mkdtempSync('.tmp/tech-panel-run-')
+    fs.writeFileSync(path.join(snapshotDirectory, `tech-panel-${code}.html`),`<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${mapped.name} 科技面板静态验收快照</title><style>${css}
 html{height:auto;min-height:0}body{box-sizing:border-box;margin:24px auto;padding:0 24px;max-width:1200px;font:14px/1.6 system-ui,sans-serif;color:#1f2329;background:#fff}
 @media(max-width:480px){body{padding:0 12px;margin:12px auto}}@media print{body{margin:0;color:#111;background:white}}</style><body><p>${directory?'已保存的真实数据':'合成测试数据'}；报价 ${mapped.asOf}。静态只读快照，编辑与重算已禁用。</p>${body}</body></html>`,'utf8')
   }
