@@ -1,5 +1,7 @@
 # 百度、知乎资产拆分与静态清算／净现金估值
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 日期：2026-12-05。金额除特别注明外均为**亿元人民币**，股数为亿股。仅交付研究文档，不修改模型、资料链、API或面板，不commit。
 
 **按给定账面数及研究汇率，百度宽口径净现金1,190.9亿元，市值/净现金1.2067倍，市值/归母净资产0.5255倍；知乎分别为41.1亿元、0.3847倍、0.4441倍。** 百度按用户要求的简化EV为246.195亿元，EV/TTM归母为2.8728倍。知乎0.38倍说明市值低于账面金融资产净额，不能直接证明现金可分、折价会收敛或清算无风险。
@@ -244,7 +246,7 @@ else:
 
 ## 9. 验证与交付记录
 
-工作目录`E:/CodeBases/dsh-plugins/packages/xborder`；分支`main`；起始及结束HEAD `09bc7e7a6d89f66b3d127fd0331c3bb509c77f57`。本次仅新增本文，原有根目录`.acl-reports/`保持不动，不暂存、不commit、不push。
+工作目录`<repo>/packages/xborder`；分支`main`；起始及结束HEAD `09bc7e7a6d89f66b3d127fd0331c3bb509c77f57`。本次仅新增本文，原有根目录`.acl-reports/`保持不动，不暂存、不commit、不push。
 
 根脚本`npm run check`、`npm test`、`npm run pack:check`最终均退出0；Python **1396 passed / 60 warnings**，Node **124 passed / 0 failed / 0 skipped**，保持快手文档记录的全量基线。使用包内现有Python环境，并设置`XBORDER_TEST_PYTHON`；npm缓存只写包内本轮临时目录。
 

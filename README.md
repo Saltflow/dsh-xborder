@@ -10,6 +10,12 @@
 
 **不需要使用 CLI。** CLI 只是 Host 半内部调用的研究引擎入口。
 
+## 安装前提
+
+- DSH（DeepSeek Harness）宿主提供 Web UI、Host 路由及 bundle 安装能力；此插件不能独立启动完整 DSH 界面。
+- Python 3.10+，安装 `engine/requirements.txt`；源码测试、打包及可选 Codex 工作台需要 Node.js 18+ 和 npm。
+- 安装位置应为包含 `package.json` 的 XBorder 包目录。安装命令及绝对路径获取方法见 [PUBLISHING.md](PUBLISHING.md)。
+
 ## 使用
 
 1. 打开 DSH Web UI。
@@ -238,10 +244,10 @@ ETF 指数估值历史需要 `pandas`、`openpyxl`（中证指数代码列表，
 
 数据缓存默认写到 `~/.cache/xborder-research`，不写进插件包。
 
-## 私有 Git 分发 / 本地安装
+## 源码分发 / 本地安装
 
-通过私有 GitHub 仓库或本地 tarball 分发，不需要注册或登录 npm。
-`private: true` 禁止将此包发布到 npm registry；GitHub 仓库可见性需单独设置为 Private。
+通过 Git 源码或本地 tarball 分发，不需要注册或登录 npm。
+本次开源范围仅为 XBorder，不包含 monorepo 的其他插件。`private: true` 保留，禁止发布到 npm registry；它与源码许可及远端仓库可见性是独立事项。
 
 ```bash
 cd packages/xborder             # 从 dsh-plugins 仓库根目录进入包
@@ -252,7 +258,7 @@ npm run pack                    # 生成 dist/dsh-xborder-1.4.0.tgz
 - `npm pack` 生成的是可安装的 npm tarball，内含 `index.js`、`client.js`、`engine/`、
   locale、icon 和 README。
 - 包名为 `dsh-xborder`，仅用于 Git 或本地安装。
-- 私有源码位于 [dsh-plugins/packages/xborder](https://github.com/Saltflow/dsh-plugins/tree/main/packages/xborder)，访问者需具有仓库权限。
+- monorepo 源码位于 [dsh-plugins/packages/xborder](https://github.com/Saltflow/dsh-plugins/tree/main/packages/xborder)；远端访问仍取决于仓库权限，本准备工作不改变远端可见性。
 - DSH 安装目录应指向 `packages/xborder` 的绝对路径，或安装该包生成的 tarball；monorepo 根目录不是插件包。
 - 本地开发 Python 环境为本包 `.venv`；运行仓库根目录测试时会自动选用它。原 standalone 不再作为安装、打包或测试根。
 
@@ -324,3 +330,32 @@ codex plugin add xborder@saltflow-local
 构建阶段下载并校验固定版本的 React 运行库。生成的 marketplace 目录可整体移动到其他机器安装，运行时从本地加载页面资产。重新构建时使用 `--out <新目录>`。市场资料按研究请求读取，已有 recipe 可离线重算。
 
 本机双端调试可用 `python scripts/build_codex_plugin.py --dev --out dist/codex-dev` 生成绑定当前源码目录的 Codex 包，DSH 使用同一目录的 link 依赖。Python 改动在下次研究或重算时读取，前端修改后刷新页面，Host 修改后重启对应工作台。对外分发使用默认构建。
+
+## 开发与测试
+
+以下命令在 XBorder 包根执行；Windows 用 `.venv/Scripts/python.exe`，其他平台改为 `.venv/bin/python`：
+
+```powershell
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r engine/requirements.txt
+New-Item -ItemType Directory -Force .tmp | Out-Null
+$env:XBORDER_TEST_PYTHON = (Resolve-Path .venv/Scripts/python.exe).Path
+.venv/Scripts/python.exe -X utf8 -m pytest --basetemp=.tmp/pytest -o addopts= -q
+node --check index.js
+node --check client.js
+node --test tests/workbench.test.mjs
+npm pack --dry-run
+```
+
+在 monorepo 根目录另执行 `npm run check`、`npm test`、`npm run pack:check`。
+根测试脚本默认使用包内虚拟环境，也接受 `XBORDER_TEST_PYTHON`。离线回归及打包检查不等于在线数据、真实 DSH 或 UI 验收。
+
+## 许可、数据来源与免责声明
+
+XBorder 代码按 [MIT License](LICENSE) 提供。第三方公告、行情、财务数据及手工数据摘录不随 MIT 授权；**仅供研究**，使用与再分发须遵守数据提供方条款并自行核实授权。项目不授予这些数据的再分发权。
+
+现有数据来源包括东方财富、Yahoo Finance、SEC、SGX/发行人披露，以及指数资料中的中证指数和韭圈儿；具体来源、日期及口径以输出证据字段和种子文件中的 URL / 注释为准。公开可访问不等于允许任意抓取、商用或转发。接口、覆盖和条款可能变化；数据可能缺失、延迟或过期。
+
+`engine/data/manual/` 的 CSV / YAML 为研究摘录或标注；其旁的 README 记录逐文件来源。当前 CSV 来源包括 DBS 2020 年报（SGX 托管）、华夏基金披露及东方财富托管的基金报告；系统推断分类仍需核实。此许可边界同样适用于安装归档中的数据。缓存和完整原始报告不属于源码交付。
+
+情景估值和研究输出不构成投资建议，不保证准确性、完整性或收益；使用者须独立核实资料、假设和适用性，并自行作出投资决策。

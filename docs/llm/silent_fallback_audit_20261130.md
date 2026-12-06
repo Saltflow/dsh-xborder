@@ -1,5 +1,7 @@
 # XBorder 静默兜底只读审计
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 任务日期：2026-11-30；完成日期：2026-12-01。按任务约定保留文件名日期。
 
 审计基线：`cac46552be33bfb7fe1653196b8d15d5a53ca6fc` 的本地工作区，权威根为 `packages/xborder`。审计前已有两份公司行动设计文档的未提交修改；本轮不改它们，也不改实现或提交代码。
@@ -150,7 +152,7 @@
 - 原AGENTS内容保持为完整前缀；两份既有公司行动设计稿的SHA-256须与审计开始时一致。
 - 文档证据检查：确认引用文件存在、行号有效；核对新增规则覆盖定义、八类禁止项、四项披露、五项准入、验收及前瞻边界。
 - `npm run check`：通过，三个工作区包的JS语法与包配置检查通过。
-- `npm run pack:check`：首次因默认 `C:\Users\one\AppData\Local\npm-cache` 不可写而报EPERM；仅将 `npm_config_cache` 指向包内 `.tmp/npm-audit-cache` 后重新运行通过，未改打包脚本或文件清单。
+- `npm run pack:check`：首次因默认 `<user-home>/AppData/Local/npm-cache` 不可写而报EPERM；仅将 `npm_config_cache` 指向包内 `.tmp/npm-audit-cache` 后重新运行通过，未改打包脚本或文件清单。
 - `npm test`：标准入口未通过；pytest清理既有 `.tmp/pytest` 时遇 `PermissionError: [WinError 5]`，结果为1024 passed、122 errors、182 warnings，Node阶段未执行。保留该失败，不以替代运行宣称标准入口已通过，也未更改旧目录权限。
 - 单独使用新临时目录运行同套Python测试：`.venv/Scripts/python.exe -X utf8 -m pytest --basetemp=.tmp/pytest-silent-fallback-audit-20261201 -o addopts= -q`，**1146 passed、60 warnings**；警告来自BeautifulSoup/lxml弃用提示。
 - 单独运行 `node --test tests/workbench.test.mjs`（`XBORDER_TEST_PYTHON`为包内venv）：**94 passed**。未新增/修改测试。

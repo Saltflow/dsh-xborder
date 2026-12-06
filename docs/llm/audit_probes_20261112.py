@@ -1,8 +1,20 @@
 """Offline diagnostic probes only. Uses labelled synthetic fixtures; no repairs."""
 import sys,json
+import argparse
+import os
 from pathlib import Path
 from copy import deepcopy
 from dataclasses import replace
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--input-dir', default=os.environ.get('XBORDER_AUDIT_INPUT_DIR'),
+                    help='Evidence directory; or set XBORDER_AUDIT_INPUT_DIR')
+args = parser.parse_args()
+if not args.input_dir:
+ parser.error('set --input-dir or XBORDER_AUDIT_INPUT_DIR; no default evidence directory')
+INPUT = Path(args.input_dir).expanduser().resolve()
+for name in ('maotai.json', 'cgn.json', 'cnooc-a.json'):
+ if not (INPUT / name).is_file():
+  parser.error(f'missing evidence file: {INPUT / name}')
 ROOT=Path(__file__).resolve().parents[2]
 sys.path[:0]=[str(ROOT/'engine'),str(ROOT)]
 from tests.test_driver_models import company,history,panel,assumptions
@@ -47,6 +59,6 @@ out['driver_failure_fallback']={'driver_status':bad['status'],'still_prices':res
 coal=model('coal');out['cross_cost_labels']=[{'label':x['label'],'cost_factor':x['drivers'].get('cost_factor')} for x in coal['cross'].values() if '成本' in x['label']]
 c=known_company('600938.SS');out['stale_business_priority']={'original':profile_for(c),'changed_industry_bank':profile_for(replace(c,subsector='银行',sector='financial'))}
 for kind in ['maotai','cgn','cnooc-a']:
- b=json.loads((Path('E:/CodeBases/trade_eyes_keeper/.tmp/xborder-correctness')/(kind+'.json')).read_text(encoding='utf8'))
+ b=json.loads((INPUT/(kind+'.json')).read_text(encoding='utf8'))
  out['real_cached_'+kind]={'headline_quote':b['valuations']['base']['buy_price_quote'],'fx':b['target']['fx_current'],'headline_fin':b['valuations']['base']['hurdle_prices'].get('0.07'),'heatmap_center_fin':b['heatmap']['values'][3][3]}
 print(json.dumps(out,ensure_ascii=False,indent=2,default=str))

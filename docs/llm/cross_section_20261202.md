@@ -1,5 +1,7 @@
 # 种子证券横向估值对照｜2026-12-02
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 ## 结论与适用范围
 
 **21 只证券均已真实运行并生成 Markdown/JSON，退出码均为 0；18 只有数值，3 只暂停。按基准 7% 数值比较，8 只买入价高于现价，8 只现价高于买入价，另 2 只只估了部分股息现值，不能据此判整家公司高估。** 此处“可买”仅表示满足本次模型数值门槛；报告审计发现的口径和披露问题见 [报告审计](report_review_20261202.md)，没有将这些结果认定为已通过投资决策验收。
@@ -98,9 +100,9 @@ KO 为2026-12-01观察价，其余为2026-12-02；不能仅凭跨市场日期不
 
 ## 复核、边界与复现
 
-- 权威目录：`E:\CodeBases\dsh-plugins\packages\xborder`；分支 `main`，HEAD `28568a87c9c5169417d6762f4e0e05da2bf9d147`。模型版本（有工作台结果者）`3631e7c4945cfa50`。运行时间 2026-12-02T20:38:49.286229+08:00 至 2026-12-02T20:40:59.203135+08:00。
-- 当前系统没有独立 xborder 命令，使用相同引擎模块入口；已安装 Codex 插件的 dev-source.txt 仍指向已删除的 E:\CodeBases\dsh-xborder，未使用它，也未修改安装配置。
-- 按研究技能复用缓存，将 `C:\Users\one\.cache\xborder-research` 的 2466 个 JSON 文件复制到 `.tmp/report_review_20261202/cache`，设置 `XBORDER_CACHE_DIR` 指向副本。不是纯离线回放：不传 --offline/--refresh，过期缓存由引擎正常更新。没有手工覆盖参数、伪造缺失数据或重跑失败请求。
+- 权威目录：`<repo>/packages/xborder`；分支 `main`，HEAD `28568a87c9c5169417d6762f4e0e05da2bf9d147`。模型版本（有工作台结果者）`3631e7c4945cfa50`。运行时间 2026-12-02T20:38:49.286229+08:00 至 2026-12-02T20:40:59.203135+08:00。
+- 当前系统没有独立 xborder 命令，使用相同引擎模块入口；已安装 Codex 插件的 dev-source.txt 仍指向已删除的 <legacy-workspace>/dsh-xborder，未使用它，也未修改安装配置。
+- 按研究技能复用缓存，将 `<user-home>/.cache/xborder-research` 的 2466 个 JSON 文件复制到 `.tmp/report_review_20261202/cache`，设置 `XBORDER_CACHE_DIR` 指向副本。不是纯离线回放：不传 --offline/--refresh，过期缓存由引擎正常更新。没有手工覆盖参数、伪造缺失数据或重跑失败请求。
 - 命令模板：`PYTHONPATH=engine`，`.venv/Scripts/python.exe -X utf8 -m xborder report <code> --out .tmp/report_review_20261202/<stem>.md --json .tmp/report_review_20261202/<stem>.json`。`--json` 必须带文件路径。
 - [运行收据](../../.tmp/report_review_20261202/receipt.json)记录逐只命令、起止时间、退出码及 MD/JSON/stdout/stderr 的SHA-256；[list原文](../../.tmp/report_review_20261202/list.stdout.txt)保留种子池来源；[数值复核记录](../../.tmp/report_review_20261202/summary.json)保留提取字段和逐项结果。原始证据在被忽略的 .tmp 中，本次未提交研究缓存。
 - 54个情景的投影口径字段一致；153个工作台 hurdle 价格与 JSON 一致，153个由逐年现金现值、期后现值与净现金调整重新加总的价格一致；48个带 distance 字段的情景百分比算术一致。科技模型没有 workbench.traces，未把它计入153项；其中3个7% DCF路径首点另行核对。数值一致不证明假设适当或报告标签正确。54行情景价格表及131处报告百分比展示也已核对，见 [报告文字数值核对](../../.tmp/report_review_20261202/markdown_checks.json)。市场标签取本次报告“市场 / 代码”行；JSON的target.market是历史行情数组，不能当市场分类。

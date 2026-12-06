@@ -1,4 +1,6 @@
 # 五家互联网公司的股东回报：FY2019–FY2025七年窗口
+
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
 研究日：2026-12-05；版本v4。金额除另注外均为亿元人民币。仅更新本文，commit由用户提交。
 
 **正常化主口径见第8节：腾讯57.5%（参数范围51.6%–58.1%），网易44.3%†（43.6%–44.5%，仅条件算术）；百度、快手完整比例可用年份不足3年，正常化不可得；知乎全部亏损，不适用。** 这里是利润支付比例，不是按股价计算的年收益率。以下七年累计金额及比例保留作历史对照，不作为正常化主值。
@@ -257,7 +259,7 @@ FY2019–FY2020明确排除；上市年度2021并非完整上市交易年。
 
 验收边界：正常事件逐笔DPS×股数×同日FX复算；HK_SHARES触发、原输入未知、政策日期及影响输出同步披露；缺失分红/回购、正向007008、无有效股数/FX均拒绝对应完整合计；亏损年B分子分母同时剔除；空B无比例；上市前不进入A/B；†贯穿表格、结论与JSON。没有连接面板，本次不声称UI验收。
 静默兜底检查：本次文档链路未把无记录补零、未取正向流入的绝对值、未跨期借回购或汇率、未将实物分派计为现金。前版“无分红记录的0*”改为不可得，独立回购仍展示；网易既有异常仍未解决，新增2019方向冲突亦未被隐去。本文不修改生产模型，不宣称存量实现已通过审计。
-v3历史交付：工作目录E:/CodeBases/dsh-plugins/packages/xborder，分支main，基准HEAD c3f4fdc3145bbdeb906f47d567287669cfee7176。仅此文档为交付修改；既有根目录.acl-reports/保留，未暂存、commit或push。
+v3历史交付：工作目录<repo>/packages/xborder，分支main，基准HEAD c3f4fdc3145bbdeb906f47d567287669cfee7176。仅此文档为交付修改；既有根目录.acl-reports/保留，未暂存、commit或push。
 v3历史验证：npm run check（由npm test执行）、npm test及npm run pack:check均通过，实际使用npm.cmd入口。Python 1,396项通过（原日志保留60条warnings），Node 124项通过、0失败；继续使用包内Python、XBORDER_TEST_PYTHON及既有pytest_local临时basetemp插件，不改测试文件。独立核对35个年度原字段、36笔事件的同日FX与股数乘积、15组A/B/亏损汇总、35行可见年度表及JSON，缺失/正向流入/上市前/非正利润边界通过；美元汇率返回别名已核对并披露。发行109文件，名称、private、发行清单不变，文档及临时证据不入包；git diff --check通过。以上不代表历史收息股数、实际付款、网易异常解除或UI运行验收。
 
 ## 8. 正常化回报：时间加权众数
@@ -364,4 +366,4 @@ v3历史验证：npm run check（由npm test执行）、npm test及npm run pack:
 
 v4验收（2026-12-05）：独立NumPy密度求值使用比主计算更宽的网格，核对18个峰值、分位数/均值、9组范围及折价指标；表格与JSON核对通过。6个边界用例覆盖全亏损、未知利润不得冒充亏损、少于3年、真实零回报、超过100%不裁剪、最近3年缺失不借更早年；原35个年度及36笔事件JSON与HEAD完全一致。证据在[临时复算目录](../../.tmp/normalized_return_20261205/)，不提交、不发行。
 v4全量检查：`npm.cmd --prefix ../.. run check`、`npm.cmd --prefix ../.. test`、`npm.cmd --prefix ../.. run pack:check`均退出0；Python **1,396 passed、60 warnings**，Node **124 passed、0 failed**，保持v3基线。设置XBORDER_TEST_PYTHON为包内.venv；沿用临时pytest插件方式仅将basetemp定向本次独立目录，未改测试或断言。npm版本更新提示不是测试失败。109个XBorder发行文件与HEAD逐一比对一致（只归一化CRLF/LF）；名称、private及发行清单不变。其他board检查仅证明语法与包完整性；本次离线统计复算不证明来源异常解除、实际现金兑现或UI验收。
-v4交付：工作目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，基准HEAD `5744d8b2f4a7919baf0f7628d547b1f63d857d11`；只修改本文，保留根目录既有`.acl-reports/`。未暂存、commit或push，由用户提交；无生产代码改动、无旧代码恢复。
+v4交付：工作目录`<repo>/packages/xborder`，分支`main`，基准HEAD `5744d8b2f4a7919baf0f7628d547b1f63d857d11`；只修改本文，保留根目录既有`.acl-reports/`。未暂存、commit或push，由用户提交；无生产代码改动、无旧代码恢复。

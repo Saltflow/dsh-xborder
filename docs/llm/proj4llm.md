@@ -1,6 +1,8 @@
 ## 当前开发入口（2026-11-28 路径迁移）
 
-统一仓库为 `E:\CodeBases\dsh-plugins`，插件源码/安装/打包根为 `packages/xborder`，Python 为本包 `.venv/Scripts/python.exe`。不再使用本地 standalone；收拢与内容保留证据见 [迁移记录](../../../../docs/xborder-standalone-retirement-20261128.md)。下文旧目录、远端及分发命令仅为历史记录，不能作为当前安装指引。
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
+统一仓库为 `<repo>`，插件源码/安装/打包根为 `packages/xborder`，Python 为本包 `.venv/Scripts/python.exe`。不再使用本地 standalone；收拢与内容保留证据见 [迁移记录](../../../../docs/xborder-standalone-retirement-20261128.md)。下文旧目录、远端及分发命令仅为历史记录，不能作为当前安装指引。
 
 ## 2026-11-26 有限资源估值
 
@@ -309,7 +311,7 @@ Python 脚本还会输出完整跨语言夹具；JS 脚本消费同一 bundle，
 
 ### 2026-11-14 逐年路径与现金口径修复（接续，未安装/发布）
 
-- 目录 `E:\CodeBases\dsh-xborder`，原分支 `codex/business-research`，基线 `e522f21`；保留之前 P1/P2 和核电未提交改动。
+- 目录 `<legacy-workspace>/dsh-xborder`，原分支 `codex/business-research`，基线 `e522f21`；保留之前 P1/P2 和核电未提交改动。
 - statement 首年用成对 TTM 收入/归母利润，没有成对数据才用完整年度水平；不叠乘同比。增长及利润率经可覆盖 `transition_years=3` 过渡。这是 2026-11-14 研究策略，不是公司指引；1 表示立即采用目标假设。
 - 情景高值包含长期锚；趋势断裂只提示，不暗中把基准清零；历史单年最差跌幅不再连续复利七年。存在未桥接并购、重述或会计变更时，不以不可比历史 CAGR/利润率自动正常化，使用当前报告口径和明确的零增长对照。
 - 五粮液事件依据：深交所 2025 年报摘要第3页分季度差异说明，收入确认调整；事件文件保留来源。未增加任何自动年报检索。

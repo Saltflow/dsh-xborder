@@ -1,6 +1,6 @@
 # XBorder 硬编码与常量架构审计（2026-11-27）
 
-> 历史审计记录：2026-11-28 路径已迁移，当前源码/安装/打包根为 `E:/CodeBases/dsh-plugins/packages/xborder`，Python 为该包 `.venv/Scripts/python.exe`。下文旧目录和旧安装命令仅记录当时状态，不应继续执行；见 [收拢记录](../../../../docs/xborder-standalone-retirement-20261128.md)。
+> 历史审计记录：2026-11-28 路径已迁移，当前源码/安装/打包根为 `<repo>/packages/xborder`，Python 为该包 `.venv/Scripts/python.exe`。下文旧目录和旧安装命令仅记录当时状态，不应继续执行；见 [收拢记录](../../../../docs/xborder-standalone-retirement-20261128.md)。
 
 > 范围：`packages/xborder`（主插件：engine 38 个 Python 源文件、Host `index.js`、前端 `client.js`、`codex/`、`scripts/`、`engine/data/*.yaml`、`locale/`）。
 > 不含：`tests/` 夹具常量、`docs/` 文档数字、`node_modules`、`.tmp` 缓存、仓库内另外两个插件。
@@ -250,9 +250,9 @@
 
 ```powershell
 # 全量扫描（只读，产物在 .tmp/audit/）
-cd E:\CodeBases\dsh-plugins\packages\xborder
+cd <repo>/packages/xborder
 $env:PYTHONUTF8='1'
-E:\CodeBases\dsh-xborder\.venv\Scripts\python.exe -X utf8 .tmp\audit\scan.py
+<legacy-workspace>/dsh-xborder/.venv/Scripts/python.exe -X utf8 .tmp\audit\scan.py
 ```
 
 原始清单（未提交、被 .gitignore 忽略）：

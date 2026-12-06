@@ -1,5 +1,7 @@
 # 历史 ROE 持续性检验与 RI 路径重定
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 研究日期：2026-12-06；仅文档研究，不改生产模型、API、面板、依赖或测试，不 commit。价格单位港元/股；财务金额亿元人民币、股数亿股。政策名称：**ROE 持续性研究 v1，2026-12-06（显式假设）**。
 
 ## 1. 结论先行
@@ -155,4 +157,4 @@ B原始在腾讯第18年开始预测亏损，第20年ROE=−2.594736%。继续�
 
 109个XBorder发行文件逐一与当前HEAD比较一致，仅归一化CRLF/LF；包名、private与发行清单未改。本篇及忽略目录证据不进入发行包；`git diff --check`通过，本地链接可解析。证据：[独立复核脚本](../../.tmp/roe_persistence_20261206/verify.py)、[复核回执](../../.tmp/roe_persistence_20261206/verification.json)、[语法检查](../../.tmp/roe_persistence_20261206/check.log)、[全量测试](../../.tmp/roe_persistence_20261206/test.log)、[打包清单](../../.tmp/roe_persistence_20261206/pack.log)。离线通过只证明指定输入下算术、披露、回归与包装完整性，不能代替实时行情、财务口径及未来经营验收。
 
-实际目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，基准HEAD=`60307f4dbeff316f24bbc27734a1dcd011618463`。仅新增本报告；生产源码0改动、恢复旧代码0行、删除0行；保留根目录既有`.acl-reports/`。未暂存、commit或push，由用户提交。最终文档158行，忽略目录内手写Python165行，共323行；统计JSON与测试日志为自动生成证据，非生产改动。
+实际目录`<repo>/packages/xborder`，分支`main`，基准HEAD=`60307f4dbeff316f24bbc27734a1dcd011618463`。仅新增本报告；生产源码0改动、恢复旧代码0行、删除0行；保留根目录既有`.acl-reports/`。未暂存、commit或push，由用户提交。最终文档158行，忽略目录内手写Python165行，共323行；统计JSON与测试日志为自动生成证据，非生产改动。

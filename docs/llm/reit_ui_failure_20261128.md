@@ -1,5 +1,7 @@
 # REIT 面板白屏与错误语义修复
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 本轮只改错误传递、依赖预检和渲染兜底；不放宽季度、现金、期限或估值门槛，未 commit。
 
 | 情况 | 输出与处理 |
@@ -18,4 +20,4 @@
 - Node **53 passed**，新增缺字段渲染、畸形 bundle JSON 及真实 Python 子进程错误传递测试。[日志](../../.tmp/reit-ui-fix-node.log)
 - 原命令全量 pytest：**859 passed、68 errors**；错误均为原 `.tmp/pytest` 的 WinError 5，无断言失败，未换 basetemp。[日志](../../.tmp/reit-ui-fix-pytest.log)
 - `npm run check`、`npm run pack:check` 通过；`npm test` 在 pytest 阶段受同一权限阻碍，Node 已独立全量通过。[日志](../../.tmp/reit-ui-fix-npm-test.log)
-- 本轮使用离线输入及本地 Host/Python 测试，没有重新安装解释器依赖或重跑线上冷缓存研究。用户已完成 C:\Python313 的 pypdf 安装与真实取数验证；重启 DSH 后的实际面板仍由验收方确认。
+- 本轮使用离线输入及本地 Host/Python 测试，没有重新安装解释器依赖或重跑线上冷缓存研究。用户已完成 <python-install> 的 pypdf 安装与真实取数验证；重启 DSH 后的实际面板仍由验收方确认。

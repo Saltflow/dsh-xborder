@@ -1,6 +1,8 @@
 # 银行资本约束与普通股分母修复交付（返工修正版）
 
-日期：2026-12-04。权威源码：`E:/CodeBases/dsh-plugins/packages/xborder`，分支 `main`。不 commit、不 push、不部署、不新增数据源。依据：[银行归因审计](bank_failure_attribution_20261204.md)第3、5、7节及本轮用户明确指定的资本约束公式。
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
+日期：2026-12-04。权威源码：`<repo>/packages/xborder`，分支 `main`。不 commit、不 push、不部署、不新增数据源。依据：[银行归因审计](bank_failure_attribution_20261204.md)第3、5、7节及本轮用户明确指定的资本约束公式。
 
 ## 返工结论与编码修复
 

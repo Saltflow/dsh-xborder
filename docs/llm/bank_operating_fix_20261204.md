@@ -1,6 +1,8 @@
 # 银行第2、3项修复：信用成本与季度NIM
 
-日期：2026-12-04。源码：`E:/CodeBases/dsh-plugins/packages/xborder`，`main`，基线提交 `d4ddac729ba4dbe871a0c1a74932e16dae9f7979`。依据[归因文档第7节](bank_failure_attribution_20261204.md)。按单次提交组织两节交付，但本轮Git索引写入被权限阻断，尚未commit；不推送、不部署。没有新增数据源、后台任务或完整银行模型，DPS永续终值公式未改。
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
+日期：2026-12-04。源码：`<repo>/packages/xborder`，`main`，基线提交 `d4ddac729ba4dbe871a0c1a74932e16dae9f7979`。依据[归因文档第7节](bank_failure_attribution_20261204.md)。按单次提交组织两节交付，但本轮Git索引写入被权限阻断，尚未commit；不推送、不部署。没有新增数据源、后台任务或完整银行模型，DPS永续终值公式未改。
 
 ## 第2项：信用成本和资产质量
 
@@ -142,6 +144,6 @@
 - 测试覆盖年初/期末均值、季度年化、正负费用差、NIM原值与等权近似区别、连续下行限制、负增长保留、未来季度排除、重算来源失效、重复报告期冲突、缺字段停价与可选字段不可得。按当前规则检查静默兜底；不是严格单季口径验收或预测能力证明。
 - UTF-8严格解码及替换字符检查、`git diff --check`、最终模型指纹/七份回放一致性另存`.tmp/bank_operating_20261204/verification.json`。生成市场数据与研究缓存不提交。
 
-提交阻断：已尝试按明确文件清单执行`git add`，返回`fatal: Unable to create 'E:/CodeBases/dsh-plugins/.git/index.lock': Permission denied`。本会话可写根仅为`packages/xborder`，monorepo的`.git`在其外，不能修改权限或另建仓库绕过。所有修改保留在工作区，HEAD仍为d4ddac7；原有根目录`.acl-reports/`未触碰。没有产生所要求的单个commit，此项未完成。
+提交阻断：已尝试按明确文件清单执行`git add`，返回`fatal: Unable to create '<repo>/.git/index.lock': Permission denied`。本会话可写根仅为`packages/xborder`，monorepo的`.git`在其外，不能修改权限或另建仓库绕过。所有修改保留在工作区，HEAD仍为d4ddac7；原有根目录`.acl-reports/`未触碰。没有产生所要求的单个commit，此项未完成。
 
 最终交付差异：新增630行、删除124行，合计754行；另有忽略目录核对/回放/填表/验证脚本189行，保留新增总计819行。恢复旧生产代码0行。中途改写不以删除抵消新增，已在新增约300及超过600行时报告范围。

@@ -1,6 +1,8 @@
 # REIT panel, round 1 — 2026-11-29
 
-Source: `E:\CodeBases\dsh-plugins\packages\xborder`, branch `main`, base commit `12cb03c`.
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
+Source: `<repo>/packages/xborder`, branch `main`, base commit `12cb03c`.
 These changes are uncommitted. No installation path, profile, calculation engine, model version, hurdle, package name, private flag or distribution file list changed.
 
 ## Delivered

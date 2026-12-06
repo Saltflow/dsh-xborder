@@ -1,13 +1,15 @@
 # 互联网／游戏业务容量约束设计｜2026-12-05
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 **约束版试算，不替代正式模型。** 本文落实用户已确认的八项原则及追加执行要求；不改默认模型、数据链、安装配置，不 commit，不引入风险溢价、beta 或波动率。
 
 范围为腾讯 00700.HK、网易 09999.HK、携程 09961.HK、快手 01024.HK。本轮只新增设计、人工登记和独立试算证据；关键输入不可得时停止对应计算。试算结果和具体缺口见 [四家试算](internet_trial_20261205.md)。
 
 ## 1. 当前架构与需要解决的问题
 
-- 权威源码：`E:/CodeBases/dsh-plugins/packages/xborder`，本轮起始 HEAD `58a518f345febcae1f84645c26322894769f34b5`。实际执行本目录 `.venv/Scripts/python.exe -X utf8 -m xborder`，`PYTHONPATH` 指向本目录 `engine`。
-- 已安装 Codex 插件 `dev-source.txt` 仍指向已删除的 `E:/CodeBases/dsh-xborder`。本轮未修改指针、未做安装迁移，不用该失效路径作为执行来源。
+- 权威源码：`<repo>/packages/xborder`，本轮起始 HEAD `58a518f345febcae1f84645c26322894769f34b5`。实际执行本目录 `.venv/Scripts/python.exe -X utf8 -m xborder`，`PYTHONPATH` 指向本目录 `engine`。
+- 已安装 Codex 插件 `dev-source.txt` 仍指向已删除的 `<legacy-workspace>/dsh-xborder`。本轮未修改指针、未做安装迁移，不用该失效路径作为执行来源。
 - [statement_path](../../engine/xborder/paths.py) 首期采用成对 TTM，缺失则显式使用完整年度；三期过渡后采用长期增长及利润率。现金是归母利润减利润扩张所需再投资的代理，存在现金耗用、增发及摊薄，不是真实 FCF 直接贴现。
 - 原问题是增长没有用户容量、变现、交易周期和游戏生命周期的限制；不是代码把最近同比原样连乘七年。只限制收入不能自动修复盈利基数、投资重复计价或终值不可用。
 - 四家本轮实际路由均为 statement；快手没有有效最终估值。已有 27 只验收含腾讯、网易，不含携程、快手。

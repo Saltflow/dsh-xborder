@@ -1,12 +1,28 @@
 """One-off, source-receipted trial. Never imported by the valuation engine."""
+import argparse
+import os
 import hashlib
 import json
 from decimal import Decimal as D
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / '.tmp/debt_trial_20261205'
-PARENT = ROOT / '.tmp/roic_parent_20261205/results.json'
+def evidence_dir(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--evidence-dir', default=os.environ.get('XBORDER_DEBT_EVIDENCE_DIR'),
+                        help='Parent of roic_parent_20261205, roic_debt_20261205 and debt_trial_20261205')
+    args = parser.parse_args(argv)
+    if not args.evidence_dir:
+        parser.error('set --evidence-dir or XBORDER_DEBT_EVIDENCE_DIR; no default evidence directory')
+    root = Path(args.evidence_dir).expanduser().resolve()
+    for name in ('roic_parent_20261205/results.json', 'roic_debt_20261205/results.json'):
+        if not (root / name).is_file():
+            parser.error(f'missing evidence file: {root / name}')
+    for phase in ('before', 'after'):
+        if not (root / 'debt_trial_20261205' / phase).is_dir():
+            parser.error(f'missing baseline directory: {root / "debt_trial_20261205" / phase}')
+    return root
+
+
 POLICY = dict(name='借债预期试算 v1', date='2026-12-05', status='user_requested_assumption',
               hurdle='.07', years=7, drag='.05', spread='.01', low_return='.05',
               roic='增量(N归母+I)/(D+E归母)；税前代理，与税前r_d比较',
@@ -110,8 +126,11 @@ def fmt(value, percent=False):
 
 
 def main():
+    root = evidence_dir()
+    OUT = root / 'debt_trial_20261205'
+    PARENT = root / 'roic_parent_20261205/results.json'
     parent = load(PARENT)
-    old = ROOT / '.tmp/roic_debt_20261205'
+    old = root / 'roic_debt_20261205'
     assert sha(old/'results.json') == parent['old_results_sha256']
     for name, digest in parent['raw_sha256'].items():
         assert sha(old/name) == digest, name
@@ -123,7 +142,7 @@ def main():
         for phase, path in files.items():
             receipt = load(OUT/phase/(code+'.receipt.json'))
             assert receipt['exit_code'] == 0, receipt
-            receipts[str(path.relative_to(ROOT))] = dict(sha256=sha(path), **receipt)
+            receipts[str(path.relative_to(root))] = dict(sha256=sha(path), **receipt)
         rows.append(trial(source, data['after']))
         before = {y['year']: y for y in data['before']['target']['years']}
         for year in data['after']['target']['years']:
@@ -195,8 +214,8 @@ def write_roe(lines, rows, roe):
         '- 任何SEC历史拒绝项或合并口径都停止归母ROE归一化、均值、再投资及估价，避免换旧年份/9%默认收益率；历史合并ROE数值仍保留并标注，不伪装成归母ROE。FiscalYear不再自动补算被拒绝的ROE；缺配对证据的旧SEC快照标legacy_sec_scope_unverified并拒绝。旧价格、敏感性、工作台价格同时清空。',
         '- 影响入口：SEC取数、历史JSON、默认假设、估值、报告、摘要、面板和快照重算。未改变A/H取数或行业路由；没有调整行业模型参数。非SEC存量平均/期末/TTM分母差异仍未统一，不宣称全系统口径审计完成。', '',
         '## 复现与验收边界', '',
-        '- 来源版本：main，HEAD 16eea27c4ee5fc5d0ce276ee717013847d54ceba；包根E:/CodeBases/dsh-plugins/packages/xborder。修复前源码保存在.tmp/debt_trial_20261205/sec_before.py；54次CLI命令、时间、退出码、stdout/stderr及报告JSON保留于before/after。无commit、无部署。',
-        '- 复算：在包根运行 `.venv/Scripts/python.exe -X utf8 docs/llm/debt_trial_20261205.py`。原始财务、基线报告及results.json只存本地忽略目录，未加入发行包。脚本依赖已留存的来源文件，缺文件/哈希不符会失败，不生成样本数值。',
+        '- 来源版本：main，HEAD 16eea27c4ee5fc5d0ce276ee717013847d54ceba；包根<repo>/packages/xborder（历史记录，路径已迁移）。修复前源码保存在.tmp/debt_trial_20261205/sec_before.py；54次CLI命令、时间、退出码、stdout/stderr及报告JSON保留于before/after。无commit、无部署。',
+        '- 复算：在包根运行 `.venv/Scripts/python.exe -X utf8 docs/llm/debt_trial_20261205.py --evidence-dir <evidence-dir>`，或设置 XBORDER_DEBT_EVIDENCE_DIR（receipts键相对此证据目录）。原始财务、基线报告及results.json只存本地忽略目录，未加入发行包。脚本依赖已留存的来源文件，缺文件/哈希不符会失败，不生成样本数值。',
         '- 本次新增/修改链路静默兜底检查：无法配对不自动补ROE；不跨缺失年度补债务；短窗口有可见实际年数、机器window字段、原因及政策日期；缺回报/成本正增债不出试算价；保留全部来源排除项。没有使用旧正常价格掩盖失败。',
         '- 固定缓存的实际CLI运行与报表数字复算不等于联网刷新、逐份原始年报审计或桌面运行验收；面板为真实组件渲染测试。原有模型的代理/假设和缓存披露保留，不能把本试算称为正式行业模型对齐。',
         '- 核电等模型已有自身融资预测；本次仅叠加指定增量，不重算其融资反馈，也不证明新增融资未与基线经济含义重叠。',

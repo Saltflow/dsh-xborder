@@ -1,5 +1,7 @@
 # 五家互联网公司：20年利润折现＋终值
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 > **当前结论以第10节为准。** 第1–9节为上一版历史记录，保留用于差异核对，不代表本轮结论。百度、快手的分红缺口描述由本轮用户核实事实替代；网易历史数值不再参与本轮计算或排名，状态为“用户指示：假设不可分配”。
 
 研究日期：2026-12-05。按用户指定输入复算，主式为 `p×（20年利润现值＋终值现值＋归母净资产）`。本文仅为条件算术，不刷新财务或行情，不改变生产模型、API、面板，不commit。
@@ -182,7 +184,7 @@ monorepo根脚本`npm run check`、`npm test`、`npm run pack:check`均退出0�
 
 证据：[语法与包检查](../../.tmp/terminal_20y_20261205/check.log)、[全量测试](../../.tmp/terminal_20y_20261205/test.log)、[打包清单](../../.tmp/terminal_20y_20261205/pack.log)、[复核回执](../../.tmp/terminal_20y_20261205/verification.json)。包根可运行`.venv/Scripts/python.exe -X utf8 .tmp/terminal_20y_20261205/verify.py`复核；辅助证据在忽略目录，不提交。本文的输入、公式及数表可独立重建。离线通过仅证明算术、回归、语法及包一致性，不等于真实资料或UI验收。
 
-工作目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，核对HEAD `90fbe7e8b3887db0ed51d202f822476c5c478af9`。交付仅新增本文，原有根目录`.acl-reports/`未动；不暂存、不commit、不push，未修改生产文件。
+工作目录`<repo>/packages/xborder`，分支`main`，核对HEAD `90fbe7e8b3887db0ed51d202f822476c5c478af9`。交付仅新增本文，原有根目录`.acl-reports/`未动；不暂存、不commit、不push，未修改生产文件。
 
 ## 10. 统一正常化p重算：百度、快手、腾讯（2026-12-05）
 
@@ -316,4 +318,4 @@ monorepo根脚本`npm run check`、`npm test`、`npm run pack:check`均退出0�
 
 证据：[语法检查](../../.tmp/normalized_20y_20261205/check.log)、[全量测试](../../.tmp/normalized_20y_20261205/test.log)、[打包清单](../../.tmp/normalized_20y_20261205/pack.log)、[计算结果](../../.tmp/normalized_20y_20261205/calculation.json)、[独立复核回执](../../.tmp/normalized_20y_20261205/verification.json)。可在包根依次运行`.venv/Scripts/python.exe -X utf8 .tmp/normalized_20y_20261205/calculate.py`及同目录`verify.py`复核；临时文件在忽略目录不提交，正文年度金额、公式、舍入规则及来源文档足以独立重建。
 
-交付目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，基准HEAD `d81816b01804acbb3229a2d3768299964d9d6e7d`。仅修改本文件：增加历史版本提示及本节，保留第1–9节原记录。原有根目录`.acl-reports/`未动；不暂存、不commit、不push，提交由用户完成；无生产文件修改、无旧代码恢复。
+交付目录`<repo>/packages/xborder`，分支`main`，基准HEAD `d81816b01804acbb3229a2d3768299964d9d6e7d`。仅修改本文件：增加历史版本提示及本节，保留第1–9节原记录。原有根目录`.acl-reports/`未动；不暂存、不commit、不push，提交由用户完成；无生产文件修改、无旧代码恢复。

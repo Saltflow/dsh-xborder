@@ -1,5 +1,7 @@
 # 五家公司最终估值：标准剩余收益与亏损资产分配
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 定稿日期：2026-12-06。本文取代旧稿的外层乘 p 主判断；仅交付指定输入下的文档研究，不改生产模型、API或面板，不提交 commit。金额为亿元人民币，股数为亿股，价格为港元/股。
 
 ## 1. 方法决定与理由
@@ -175,4 +177,4 @@ p±10%指乘0.9或1.1，不是加减10个百分点。每次从头重算留存、
 
 证据：[数值复算](../../.tmp/final_five_20261206/calculate.py)、[独立文档核验](../../.tmp/final_five_20261206/verify.py)、[核验回执](../../.tmp/final_five_20261206/verification.json)、[语法检查](../../.tmp/final_five_20261206/check.log)、[全量测试](../../.tmp/final_five_20261206/test.log)、[打包清单](../../.tmp/final_five_20261206/pack.log)。忽略目录证据不提交；本文完整输入和公式可独立重建。109个XBorder发行文件与当前HEAD逐一比对一致，仅归一化CRLF/LF；包名、private及发行文件范围未改，本文不进入发行包。
 
-实际目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，基准HEAD为`e61ddc9ca5ca60ce72ba83055db1c16884e6ede3`。仅新增本文；无旧代码恢复，生产源码零变更。根目录既有`.acl-reports/`保留；未暂存、commit或push，由用户提交。离线检查不等于真实资料验收或UI运行验收；其他board检查也仅证明语法及包完整性。
+实际目录`<repo>/packages/xborder`，分支`main`，基准HEAD为`e61ddc9ca5ca60ce72ba83055db1c16884e6ede3`。仅新增本文；无旧代码恢复，生产源码零变更。根目录既有`.acl-reports/`保留；未暂存、commit或push，由用户提交。离线检查不等于真实资料验收或UI运行验收；其他board检查也仅证明语法及包完整性。

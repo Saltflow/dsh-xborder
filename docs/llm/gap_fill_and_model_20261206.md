@@ -1,5 +1,7 @@
 # 三项补数与 ROE 路径比较
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 研究日：2026-12-06；政策 **gap-fill-and-model v1（2026-12-06，研究假设）**。金额为亿元人民币，股数为亿股，模型价为港元/股。仅新增研究文档，提交由用户执行；不修改生产模型、API、面板或发行范围。全文区间均为确定性研究情景，不是置信区间。
 
 ## 1. 结论与口径纠正
@@ -213,4 +215,4 @@ V = B₀ + Σ(t=1…N) RI_t/(1+r)^t；每股价 = V/(S×0.85)
 
 本地证据：[取数脚本](../../.tmp/gap_fill_20261206/fetch.py)、[复算脚本](../../.tmp/gap_fill_20261206/calculate.py)、[独立复核](../../.tmp/gap_fill_20261206/verify.py)、[数值与原始数据哈希回执](../../.tmp/gap_fill_20261206/verification.json)、[语法检查](../../.tmp/gap_fill_20261206/check.log)、[全量测试](../../.tmp/gap_fill_20261206/test.log)、[发行清单](../../.tmp/gap_fill_20261206/pack.log)。证据目录被忽略，不随提交分发；正文年度输入、来源字段/日期与递推公式可以独立重建研究。
 
-实际目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，基准HEAD=`32b969e106d05e725ccc0b93c0c5ecdfc83e5bf4`。交付只新增本篇，生产源码零改动、旧代码恢复0行；保留根目录既有`.acl-reports/`。未暂存、commit或push，可由用户将本篇作为一个commit提交。
+实际目录`<repo>/packages/xborder`，分支`main`，基准HEAD=`32b969e106d05e725ccc0b93c0c5ecdfc83e5bf4`。交付只新增本篇，生产源码零改动、旧代码恢复0行；保留根目录既有`.acl-reports/`。未暂存、commit或push，可由用户将本篇作为一个commit提交。

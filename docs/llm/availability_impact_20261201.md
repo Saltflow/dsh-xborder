@@ -1,5 +1,7 @@
 # A02—A06 修复前后可用性实跑对照
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 **结论：在本次内置池14家公司、两版相同来源数据的真实运行中，可用性未受损：出价10→10家，新增暂停0家，10家有价公司的7%价格完全一致。**
 
 ## 版本、样本与方法
@@ -8,7 +10,7 @@
 - 改前为 `5c0a2f3321651303addf470de9d3294d53350f42`，即A02—A06修复之前。两版均实际执行 CLI，未用估算、代码推断或旧报告中的价格代替运行。
 - 名单来自本轮 `xborder list` 的 Companies 全部14项，原始输出为 `.tmp/availability-20261201/list.txt`，代码清单为 `codes.json`。Dual listings 单列的三个关联证券不是额外公司，不重复计数。
 - 为不改主仓库的 Git 管理目录，先在本次 `.tmp` 下创建本地 bare clone，再从该仓库 `git worktree add --detach ... 5c0a2f3`。该 worktree 只读取源码；运行时禁写Python字节码，缓存、日志和报告全部写在 worktree 之外。删除前 `git status --porcelain` 为空，未修改基线代码。
-- 两版共用 `E:/CodeBases/dsh-plugins/packages/xborder/.venv/Scripts/python.exe`，分别设置 `PYTHONPATH=<各自包目录>/engine`，工作目录也切换至对应包目录。
+- 两版共用 `<repo>/packages/xborder/.venv/Scripts/python.exe`，分别设置 `PYTHONPATH=<各自包目录>/engine`，工作目录也切换至对应包目录。
 - 两版使用同一独立缓存 `.tmp/availability-20261201/cache`，初始复制现有缓存，正常联网模式取数（未加offline、refresh、参数覆盖或额外同行选择）。先逐只运行改后14家，再逐只运行改前14家。
 - 每次命令：`python -B -X utf8 -m xborder report <code> --out <本次目录>/<phase>/<code>.1.md --json <本次目录>/<phase>/<code>.1.json`。真实完整命令、cwd、退出码及耗时逐次保存在 `runs.json`。
 - 每只均核对两版 `cache_manifest` 的 URL、params、response_type、响应SHA-256：**14/14来源集合及哈希完全一致，没有只在一侧出现的来源**。两版报价日期逐只一致；8306.T为2026-12-01，其余13家为2026-11-30。这不是将旧观察日期冒充运行当日行情。

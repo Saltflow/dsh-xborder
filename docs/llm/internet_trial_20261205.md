@@ -1,5 +1,7 @@
 # 四家公司业务容量约束试算｜2026-12-05
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 **快手清算式条件试算及持续经营对照见第9节**：S3按用户确认的年亏80亿元计算，S1另列持续经营假设；均不覆盖第8节的引擎拒绝状态。
 
 **最新季度评估见第8节，统一采用2025Q4–2026Q3 TTM。** 腾讯678.78、网易204.90、携程269.06港元仅为报告归母盈利财务代理的7%条件实验，均不是已获业务准入的完整买入价；携程全值来自终值且存在融资摊薄。快手最新单季归母亏损9.61亿元，本轮趋势基准**拒绝出价／null**，第7节3.84不再作为当前基准。第1–7节保留历史实验；腾讯第6节673.03是FY2025分部SOTP，不能与本轮集团归母代理混同，也不能把二者差额全归因于TTM。默认引擎未改，完整业务价仍不可评价。
@@ -377,7 +379,7 @@ JSON每条替代包含`original_input`、`replacement_input`、`trigger`、`stat
 
 本轮验收：`npm run check`、`npm test`、`npm run pack:check`均退出0；Python **1396 passed / 60 warnings**，Node **124 passed / 0 failed / 0 skipped**，与第5节基线一致。分别见[检查日志](../../.tmp/sotp_ttm_20261205/check.log)、[全量测试日志](../../.tmp/sotp_ttm_20261205/test.log)、[打包日志](../../.tmp/sotp_ttm_20261205/pack.log)。pytest仅以临时插件将basetemp重定向到本轮新目录，断言及测试集合不改；未改插件API、依赖、安装路径、private或files。离线检查及打包完整性不代表真实经营模型或面板验收。
 
-独立[核验回执](../../.tmp/sotp_ttm_20261205/verification.json)验证腾讯分部加总/548.93差额桥、四季/年度差分TTM、逐月回购去重、分红几何级数独立折现、负利润/缺支付依据/非法终值拒绝及文档与JSON数值一致。包内309个既有跟踪文件仅本文变化，根目录`.acl-reports/`原有未跟踪内容未动。实际目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，HEAD保持`95d89931c7711bab2ed7311ab2fec3a694fbba4d`；无commit、无push。
+独立[核验回执](../../.tmp/sotp_ttm_20261205/verification.json)验证腾讯分部加总/548.93差额桥、四季/年度差分TTM、逐月回购去重、分红几何级数独立折现、负利润/缺支付依据/非法终值拒绝及文档与JSON数值一致。包内309个既有跟踪文件仅本文变化，根目录`.acl-reports/`原有未跟踪内容未动。实际目录`<repo>/packages/xborder`，分支`main`，HEAD保持`95d89931c7711bab2ed7311ab2fec3a694fbba4d`；无commit、无push。
 
 本轮行数：新增文档144行、临时复算/核验/pytest插件146行，累计新增290行；删除1行、恢复旧代码0行，全口径改动291行。生成JSON/日志及原文备份不计代码行，不分发。
 
@@ -525,7 +527,7 @@ JSON每条替代包含`original_input`、`replacement_input`、`trigger`、`stat
 
 **静默兜底检查：** 新增和受影响文档链路中没有缺季度补零、年度回退、总额冒充归母或旧价掩盖亏损；冻结现金/股数/汇率、报告利润代理、融资、分红及终值假设同时有用户可见措辞和JSON字段、原因、来源日期及影响范围。快手旧基准已在页首撤回，历史列明确标反事实。默认引擎仍有原年度链路，未在本轮改造，不宣称已经修复或通过季度规则运行验收；报告及面板未接入，不宣称其披露一致性通过。
 
-工作目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，HEAD保持`3d2e343a69a4952a948411f97cc2aba36f2c23ad`；只交付本节与规则文档，无commit、无push。原根目录未跟踪`.acl-reports/`未动；未改插件API、依赖、private、files、安装路径或发行文件内容。
+工作目录`<repo>/packages/xborder`，分支`main`，HEAD保持`3d2e343a69a4952a948411f97cc2aba36f2c23ad`；只交付本节与规则文档，无commit、无push。原根目录未跟踪`.acl-reports/`未动；未改插件API、依赖、private、files、安装路径或发行文件内容。
 
 发行核验：[包来源回执](../../.tmp/quarterly_consumer_20261205/package_verification.json)确认XBorder包内109个文件全部与当前HEAD一致，两个研究文档及临时证据均不在发行清单。文档[数值与编码回执](../../.tmp/quarterly_consumer_20261205/document_verification.json)确认9张表、32个展示季度与JSON一致，中文为UTF-8。本轮新增文档222行、临时取数/复算/核验/渲染/pytest插件295行，新增合计517行；删除1行，恢复旧代码0行，全口径改动518行。原始JSON和生成日志不计代码行，不分发。
 
@@ -671,4 +673,4 @@ print('q implied by 17.70', 17.70*r*S/103.17)
 
 交付回执：[数值与包来源核验](../../.tmp/runoff_20261205/verification.json)确认8行主情景的价格、耗尽期和累计分配，以及S2/S3逐年权益、S1持续经营及两类反解均与JSON一致，文内复算程序可执行；109个发行文件与HEAD内容一致（归一化CRLF/LF），本文及临时证据不进入发行包。本次相对补齐前的新增/删除行数逐项记录在回执`completion_line_changes`；文档新增35/删除16，临时复算、核验及pytest插件合计新增43/删除9，本次全口径新增78、删除25、合计改动103行，恢复旧代码0行。加上前轮累计新增355行，跨300行时已报告范围；生成JSON、日志及修改前留档不计代码行。
 
-工作目录`E:/CodeBases/dsh-plugins/packages/xborder`，分支`main`，起始及结束HEAD为`0a4e70557416d2cbc11287b5777aad1f3091c60c`。S3金额、四个情景数值与S1持续经营对照已补齐并核验；按用户最新要求不暂存、不commit、不push，由用户提交。根目录原有未跟踪`.acl-reports/`未动。本次文档交付完成后停止，不扩展运行模型或资料链。
+工作目录`<repo>/packages/xborder`，分支`main`，起始及结束HEAD为`0a4e70557416d2cbc11287b5777aad1f3091c60c`。S3金额、四个情景数值与S1持续经营对照已补齐并核验；按用户最新要求不暂存、不commit、不push，由用户提交。根目录原有未跟踪`.acl-reports/`未动。本次文档交付完成后停止，不扩展运行模型或资料链。

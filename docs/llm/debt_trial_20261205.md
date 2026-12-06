@@ -1,5 +1,7 @@
 # 借债预期试算与SEC口径配对验收｜2026-12-05
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 **仅为一次试算，不改默认参数，不进入常规报告。** 固定现有缓存实际执行27个入口、每个修复前后各一次；24只当前基线出价。
 
 ## 试算规则与证据
@@ -130,7 +132,7 @@
 
 ## 复现与验收边界
 
-- 来源版本：main，HEAD 16eea27c4ee5fc5d0ce276ee717013847d54ceba；包根E:/CodeBases/dsh-plugins/packages/xborder。修复前源码保存在.tmp/debt_trial_20261205/sec_before.py；54次CLI命令、时间、退出码、stdout/stderr及报告JSON保留于before/after。无commit、无部署。
+- 来源版本：main，HEAD 16eea27c4ee5fc5d0ce276ee717013847d54ceba；包根<repo>/packages/xborder。修复前源码保存在.tmp/debt_trial_20261205/sec_before.py；54次CLI命令、时间、退出码、stdout/stderr及报告JSON保留于before/after。无commit、无部署。
 - 复算：在包根运行 `.venv/Scripts/python.exe -X utf8 docs/llm/debt_trial_20261205.py`。原始财务、基线报告及results.json只存本地忽略目录，未加入发行包。脚本依赖已留存的来源文件，缺文件/哈希不符会失败，不生成样本数值。
 - 本次新增/修改链路静默兜底检查：无法配对不自动补ROE；不跨缺失年度补债务；短窗口有可见实际年数、机器window字段、原因及政策日期；缺回报/成本正增债不出试算价；保留全部来源排除项。没有使用旧正常价格掩盖失败。
 - 固定缓存的实际CLI运行与报表数字复算不等于联网刷新、逐份原始年报审计或桌面运行验收；面板为真实组件渲染测试。原有模型的代理/假设和缓存披露保留，不能把本试算称为正式行业模型对齐。

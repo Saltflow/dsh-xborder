@@ -1,6 +1,8 @@
 # 行业资产负债表模板修复验收（2026-12-01）
 
-工作目录：`E:\CodeBases\dsh-plugins\packages\xborder`；分支 `main`；基线 `c7b5c5735c7afbfae045ce5462fe00157f9adb70`。本次不 commit、不部署、不迁移安装路径。
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
+工作目录：`<repo>/packages/xborder`；分支 `main`；基线 `c7b5c5735c7afbfae045ce5462fe00157f9adb70`。本次不 commit、不部署、不迁移安装路径。
 
 ## 根因与范围
 

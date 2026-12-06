@@ -1,7 +1,7 @@
-# 私有 monorepo 分发与本地安装
+# XBorder 源码分发与本地安装
 
 源码统一在 [Saltflow/dsh-plugins](https://github.com/Saltflow/dsh-plugins) 的 `packages/xborder`。
-包名仍为 `dsh-xborder`，保留 `private: true`，不发布 npm。GitHub 仓库权限独立管理。
+包名仍为 `dsh-xborder`，保留 `private: true`，不发布 npm。源码公开范围仅限 XBorder；不表示 monorepo 其他包开放，也不改变远端仓库可见性。
 
 ## 1. 克隆与定位包
 
@@ -10,9 +10,13 @@ git clone git@github.com:Saltflow/dsh-plugins.git
 cd dsh-plugins/packages/xborder
 ```
 
-DSH 应安装此包的绝对目录，例如 `E:/CodeBases/dsh-plugins/packages/xborder`；
+DSH 应安装此包的绝对目录 `<abs-path-to-xborder>`；
 monorepo 根目录不是 bundle。不要直接把 monorepo Git URL 当作 XBorder npm 包安装。
 需要固定版本时，在仓库中检出目标提交，再进入 `packages/xborder` 打包。
+
+在包目录运行 PowerShell `(Get-Location).Path` 或 POSIX shell `pwd -P` 取得绝对目录，
+替换下方 `<abs-path-to-xborder>`（含空格时保留引号）。占位符不是可直接执行的路径。
+若仅取得独立 XBorder 源码，直接进入其包含 `package.json` 的根目录；无需其他插件。
 
 ## 2. 本地 npm tarball
 
@@ -27,9 +31,9 @@ npm run pack
 归档包含 Host/Client、Python 引擎、locale、icon 和包文档；分发清单由 `files` 字段限定。
 
 ```text
-plugin_manager install_bundle E:/CodeBases/dsh-plugins/packages/xborder
+plugin_manager install_bundle "<abs-path-to-xborder>"
 # 或安装已检查的归档
-plugin_manager install_bundle E:/CodeBases/dsh-plugins/packages/xborder/dist/dsh-xborder-1.4.0.tgz
+plugin_manager install_bundle "<abs-path-to-xborder>/dist/dsh-xborder-1.4.0.tgz"
 ```
 
 不要在 DSH profile 手工运行包管理器覆盖其他依赖。现有 desktop profile 已链接到 monorepo 包；

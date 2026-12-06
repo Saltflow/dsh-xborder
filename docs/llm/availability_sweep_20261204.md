@@ -1,5 +1,7 @@
 # 全量可用性盘点与修复验收｜2026-12-04
 
+> 历史记录，路径已迁移。工作区及用户目录已泛化为占位符；原结论、日期、提交与证据引用保留。旧安装命令不作为当前指引；当前包根为 `<repo>/packages/xborder`。
+
 工作目录 `packages/xborder`；分支 main；开工 HEAD `c48dfb86ad49fbf8688d5fbab45b43f9780d2094`。不 commit。
 
 ## 修复前：真实 CLI 全量运行
@@ -81,31 +83,31 @@
 
 Traceback (most recent call last):
 
-  File "E:\CodeBases\dsh-plugins\packages\xborder\engine\xborder\cli.py", line 629, in main
+  File "<repo>/packages/xborder/engine/xborder/cli.py", line 629, in main
 
     return int(args.func(args))
 
                ^^^^^^^^^^^^^^^
 
-  File "E:\CodeBases\dsh-plugins\packages\xborder\engine\xborder\cli.py", line 272, in cmd_report
+  File "<repo>/packages/xborder/engine/xborder/cli.py", line 272, in cmd_report
 
     bundle = build_bundle(
 
              ^^^^^^^^^^^^^
 
-  File "E:\CodeBases\dsh-plugins\packages\xborder\engine\xborder\pipeline.py", line 439, in build_bundle
+  File "<repo>/packages/xborder/engine/xborder/pipeline.py", line 439, in build_bundle
 
     target, peers, selection_notes = repo.load_bundle(
 
                                      ^^^^^^^^^^^^^^^^^
 
-  File "E:\CodeBases\dsh-plugins\packages\xborder\engine\xborder\repository.py", line 754, in load_bundle
+  File "<repo>/packages/xborder/engine/xborder/repository.py", line 754, in load_bundle
 
     target = self.load_company(target_company)
 
              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-  File "E:\CodeBases\dsh-plugins\packages\xborder\engine\xborder\repository.py", line 369, in load_company
+  File "<repo>/packages/xborder/engine/xborder/repository.py", line 369, in load_company
 
     raise DataUnavailable(f"no fundamentals for {company.key}")
 
