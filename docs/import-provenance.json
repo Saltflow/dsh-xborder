@@ -1,0 +1,43 @@
+{
+  "historical_note": "This is the original import receipt. XBorder local standalone retirement and the current package path are documented in xborder-standalone-retirement-20261128.md; original source URLs below are historical provenance, not installation roots.",
+  "date": "2026-11-17",
+  "xborder": {
+    "repository": "git@github.com:Saltflow/dsh-xborder.git",
+    "commit": "95bda4ba10915b9bf6e64d89657ac6c556a76de9",
+    "method": "git subtree add without squash",
+    "destination": "packages/xborder"
+  },
+  "local_plugins": {
+    "git-situation-board": {
+      "source": "<workspace>/git-situation-board",
+      "destination": "packages\\git-situation-board",
+      "files_sha256": {
+        "client.js": "f2ae1ec7f21fc8400ab66d8ecaa61f0f4e216529f85abbba3c3907200c2103b9",
+        "cordis.patch.yml": "65f35e39e398ed2f2ea3b9998d7b609533edba8918a72889860678f0da7a3d7d",
+        "icon.svg": "df923d7ce3fd823b6ae796402c97142abd54ea6cd8a5044a9a283cc2e4635ca3",
+        "index.js": "c006806918e7c9622197530ff15111001f4db23f768cb65d34e2eca9bba9cd8d",
+        "locale/en.json": "766b06845524310036322c5208a15038646b2b4505863ab4f2606dc3c6ffc66e",
+        "locale/zh.json": "c4ee1fc57a1fd9500895d8d4f080ddb9b9f846b302a149d08a359586f570219e",
+        "package.json": "ce27b43bfdba6d92e50241cfc58b46259991a5efe318a9300b04d2bcb5cf0a1a",
+        "README.md": "0c21a539f570abddb6efa949496de679317618a6e749b83250a9a42f2737cf9d"
+      },
+      "history": "No pre-existing Git repository"
+    },
+    "kline-board": {
+      "source": "<workspace>/kline-board",
+      "destination": "packages\\kline-board",
+      "files_sha256": {
+        "client.js": "28aab1500b0180ef636276c1f7f4e3bb52d4aecc6bc22938357dd378f7ee52a7",
+        "cordis.patch.yml": "061f44a198734a3f9e65799da317d330d3bb53263ab98aecc4a2576ace3af61f",
+        "icon.svg": "89892a7bc57feb86427fe0fd17882a61db714336a5e9e2e93b9324f874eed76f",
+        "index.js": "f513eb887a41e4d20b16747edce587692596dddb719d20a98aa5cbbb28e4870c",
+        "locale/en.json": "8b9f2b9e0e500ed437f8dcde7deaaaee281abdbce2c7db27264929eb0eb1c424",
+        "locale/zh.json": "39f6824031a9445eb0078edd5c658e673652b81126619be051b7599a5afe0252",
+        "package.json": "679572ff182a5dc0f39e952bc2c4da27d4cdaf538a9f68a8f6ef4dd6222f87c5",
+        "README.md": "55d94838b9fea9f8fcfd0f6c3ae07d2c1ddb741c1bc017d40bd7ccd3bbf43557",
+        "sync_kline.py": "357ce182a733b230800b9d25e8b062dd7a75229cf3d6f574b1a3b654cf607687"
+      },
+      "history": "No pre-existing Git repository"
+    }
+  }
+}

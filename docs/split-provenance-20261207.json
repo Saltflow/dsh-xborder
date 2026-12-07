@@ -1,0 +1,2061 @@
+{
+  "source_head": "b162efde7de8bcae6c11914b55b35765dff5603b",
+  "method": "subtree split without squash; xborder ignore-joins and onto rewritten import parent",
+  "split_tips": {
+    "xborder": "1b33676969915be4c2813fecd9e3a2f4565cfd6e",
+    "git-situation-board": "ec53eaf0d6bf073e297658e7e75d19bac238b227",
+    "kline-board": "f7cb6a25d22879270a9b196b09f3fb9cfd1e622d"
+  },
+  "packages": {
+    "xborder": {
+      "import_file_count": 322,
+      "changed_paths": [
+        ".gitignore",
+        "AGENTS.md",
+        "PUBLISHING.md",
+        "README.md",
+        "engine/data/manual/README.md",
+        "package.json"
+      ],
+      "history_tree_coverage": 68,
+      "history_trees": [
+        {
+          "source_commit": "202ce01f97758f0cb0980d6f9b394cbc5d9305de",
+          "tree": "d62555e7c11216d0654ff072798d88ac0b69f110"
+        },
+        {
+          "source_commit": "28a483d63d6b7b050676ec654d5de752f5aa5325",
+          "tree": "886720e2c6dda4f5244f5d161312c546250371b3"
+        },
+        {
+          "source_commit": "cb5d9c416465a8634f6f2da2d856a4b6225b04ad",
+          "tree": "207aa57e605c8c34ab35a9f0cf1e11f416fdc35b"
+        },
+        {
+          "source_commit": "6b76124ee0e4b2153ecf8270220aba0b6972e964",
+          "tree": "5278add18ce701679e7e9051f5e27e1f3315ee4e"
+        },
+        {
+          "source_commit": "9e002a9802e98bc686615a67841c70f835a4c94f",
+          "tree": "c2297064f86d68689b6a1c0e9785fe040738107d"
+        },
+        {
+          "source_commit": "e03ddf417a8bdbf4a997dd72d12fb8ce7712ade4",
+          "tree": "3113f5ddfc577113e1bc8bd79b75a061de5dc6e2"
+        },
+        {
+          "source_commit": "0b154ec4d1d236262f46d59104a849e37782eb1e",
+          "tree": "03e166ba4ee6ec80c814b1c363cb11dfede90f55"
+        },
+        {
+          "source_commit": "23e579ca850f9883f1194200952016e2f2b34745",
+          "tree": "947bc3efb86b9e62058ea2ebaeba7184ea85c4db"
+        },
+        {
+          "source_commit": "d0bdf16c533a3b30a261a61bf3dce4049d71780d",
+          "tree": "245344f1e3e5a6f9bcb316554d4298fea28c98cd"
+        },
+        {
+          "source_commit": "4adc226b49ac117bacd7e151bfc527808a127936",
+          "tree": "916f902ad17583455662b49432f0ddc077a56d52"
+        },
+        {
+          "source_commit": "49d1e4d89f0040058e6a2aa280fc65e882cef909",
+          "tree": "d1bd3bfef24d3f313e106d5e1b08a991a8f269ea"
+        },
+        {
+          "source_commit": "9336ec700360ea1197d5741eb8f85c4539c8473c",
+          "tree": "dfb5c601caa513b44b0a79d45deff9fc22fecd62"
+        },
+        {
+          "source_commit": "9c7574082c80bdfe89741527d084eb1ba0c7b14a",
+          "tree": "38028a23118d08e6b951a93b0f3f1751cd5bc2cd"
+        },
+        {
+          "source_commit": "0c6c8340d210179e78a3f1c82c826a4f3ab0d793",
+          "tree": "0643a544deea85e24ba493b0378c92156566e5de"
+        },
+        {
+          "source_commit": "1ba3d89bae0bd5b13fee777a8aa70217bf8c3080",
+          "tree": "759b6a0d1db425834b24e853ae79dc8ac516f4dd"
+        },
+        {
+          "source_commit": "4ab23d3221314ebe83f104cb36f0ec8dcb560074",
+          "tree": "29eb13d1f84776498dff9c4dc0fc8d4eed2312a0"
+        },
+        {
+          "source_commit": "9c01e850ded2d128941de4f9bc1cdb7704585e1b",
+          "tree": "fba1e24e3c221c2665aa0d2f4414f3c5b108517f"
+        },
+        {
+          "source_commit": "89c7c3755fb94d733dca84b181c84620f92a9326",
+          "tree": "4b8ab5710efac0086794bef25e773813f37e73d7"
+        },
+        {
+          "source_commit": "d56135f162e4b7415fbd4e0321f5c41f8262a2db",
+          "tree": "77ce37b2e22ff3a7f85af5cff8a3fabd2e107109"
+        },
+        {
+          "source_commit": "a22df09efe28a31ae55f57cdadfcf5783d3a2c08",
+          "tree": "0340654e14d4f86b28e9a3dd8873006b5f3b60fc"
+        },
+        {
+          "source_commit": "c302d0463e7fa86dc138160acfb1e829805d4912",
+          "tree": "b210316eaffc9354238cc815fe53e3bdfa7935cc"
+        },
+        {
+          "source_commit": "46ed11c09fb9819747cef91e7b6de1e7f78ab58a",
+          "tree": "c6d133168c46027552637c7b17799b11bb9879d0"
+        },
+        {
+          "source_commit": "98833ef205566ab9d0d094608931eaf91686c304",
+          "tree": "be0105b9d15e8864d292b98d4ba39588d34be113"
+        },
+        {
+          "source_commit": "9908a422580af2226045d5a1c5497eabf719a931",
+          "tree": "2bd40743cdcaa1727cafdf2692e19b7735f23cc0"
+        },
+        {
+          "source_commit": "51f1685b930fcf1779e7553f574546c46fb0008a",
+          "tree": "cc44cf3912ace64ef473637b93f2ef20de813446"
+        },
+        {
+          "source_commit": "9cdcc1e00cf59ac91a98f5d03fd00ac21b016fac",
+          "tree": "15dc860c2be9d66feccea5cac128dce96e50403d"
+        },
+        {
+          "source_commit": "c49ce2f4b32ebd40d1abce09146d0f45a1669fa9",
+          "tree": "1e377f34bbb2dd733292cb6200cff184b642e05f"
+        },
+        {
+          "source_commit": "284de99d2390ac0018c4bfb6052553bf4ece20ac",
+          "tree": "7a9c226f78ee0a5e8f9b15256d80d49db18fe04d"
+        },
+        {
+          "source_commit": "a64e1ef8b9d2fb6d5a2a8cc7eeffc50560db07d3",
+          "tree": "10e02ebed798bb58892e0878c75c6981fbbae05c"
+        },
+        {
+          "source_commit": "0d1b329e5be8bdad08bae9a948bf2680c33b5e33",
+          "tree": "f815e9ad5ed4b42a9ea212c8fdeaa0d8ae6c88d7"
+        },
+        {
+          "source_commit": "90dade765c763547c86486938c385b20b9628861",
+          "tree": "a5b04c6d1256f1e2d4a366240f1c8ac48332a092"
+        },
+        {
+          "source_commit": "1f709aabc04b03ba13369b5017153498e5e4c939",
+          "tree": "5a11f54a01f054822f54421481f2d6a7033fcc7c"
+        },
+        {
+          "source_commit": "001b12b6b6a1e67ff983f40ce6fe644fb8e08268",
+          "tree": "a697c41f5dd3a12992db6418c7a7db7e43a31ea1"
+        },
+        {
+          "source_commit": "731733476ba06260383b8f88b4c25f48f81dd107",
+          "tree": "c50679ef312ec2ecb0564c1634a786a346fc7152"
+        },
+        {
+          "source_commit": "300b6a5676058724cc83d2399e35fe154a252208",
+          "tree": "b6584a8fd3f4889a6ee4186e81a17483436f4592"
+        },
+        {
+          "source_commit": "1058aa8cbd339a84a3559976ee6f790cba44b666",
+          "tree": "74d128f237901a0df1d1fe7abdc2b9658ae04da1"
+        },
+        {
+          "source_commit": "2b2c0c4ea69e42f175431010f9da9c8594cf73c5",
+          "tree": "e6bdde1997b227ab7cba1ccae9a94003b6e1a966"
+        },
+        {
+          "source_commit": "b86f5567fb2d63bcd0a48a167ef41667fc360fce",
+          "tree": "5ea45f322b2d54de11a417348201e072222bb492"
+        },
+        {
+          "source_commit": "d215876fc78129cf7faaa35587b5ee6a8f6d13e3",
+          "tree": "1007ed67ab153e9c73b512fa09b9fd7deac915e5"
+        },
+        {
+          "source_commit": "3fb6fa27e27cdf628f29b9df5d872fe4aa7e97d8",
+          "tree": "de96652eb09bafc3e3d84e19ea17e6dfe6aa4986"
+        },
+        {
+          "source_commit": "7c1d54b09baa3488922add0f0c24877144eacb30",
+          "tree": "bdf87e16bd3bf3008c661f62814a46c6bdcad36b"
+        },
+        {
+          "source_commit": "3cca92e583c86e33b46423d50854ecdc875c64d8",
+          "tree": "bda8deac3d64c3217799ecd8f05f86b41c979397"
+        },
+        {
+          "source_commit": "44841f30651f950bf92db16f2787aecc547131e1",
+          "tree": "46d151bfcaae99d6f3585199d085ad2245473cd5"
+        },
+        {
+          "source_commit": "6146ec015a216cacada758551d8c9f939ee6de36",
+          "tree": "2a4249a175db02649d1ad1f3a0e6c9438bd33357"
+        },
+        {
+          "source_commit": "daecc32eeb5731e9190455116f2af830e5201bbc",
+          "tree": "2d2cfaa1ae284fcbefa58991968d2343f9970bf7"
+        },
+        {
+          "source_commit": "2f966f97d99b941f00b40d70b281df71713a4fa4",
+          "tree": "acdd8bb0631e359078e6cae05d7ca11f4cb5dc25"
+        },
+        {
+          "source_commit": "627fba3c7b1b114008b95b8f14e431ab1679e54d",
+          "tree": "e5e859a4f9025903b588edf28a2cbfc0614df680"
+        },
+        {
+          "source_commit": "ff583ccd428b4e6edd4dbfbf2140ccb008d8c463",
+          "tree": "e44966a8066791ea1f018c1cc82c0a3b9aab8253"
+        },
+        {
+          "source_commit": "214f054e76b3ceaffc95b5393148f58fb986b91e",
+          "tree": "3d0b55572a30c0442fded7f2945eb94a146fe976"
+        },
+        {
+          "source_commit": "971e9cb97504f83853c47f822edea80658188479",
+          "tree": "b1b1523913026e64f9612cd9aadfe52a60e2a0f0"
+        },
+        {
+          "source_commit": "65c90e639fc04d2bed90e483b51049e1f3e9e2db",
+          "tree": "a25804322fa0dae98d2d4a2e123d088baba7f1a5"
+        },
+        {
+          "source_commit": "ff6b670ee201761943dea2ee955149ccbc48a24c",
+          "tree": "518ad7f950f650b19524b5f7b97fd7b467bf6dd6"
+        },
+        {
+          "source_commit": "a4d4246a02c85f1196ecf1988d573850325cab89",
+          "tree": "6eaba741619c87634977b95687032f53a3f36275"
+        },
+        {
+          "source_commit": "b38b868423ac795403db53d71d3f509f06abfd2d",
+          "tree": "da7581ffe2ced563008c75462a7366a5d500f71c"
+        },
+        {
+          "source_commit": "332235f16b59b7ad4f018bc945f90cd91459d733",
+          "tree": "4d0e302496942b1b16dba17e3c14d8c066123b72"
+        },
+        {
+          "source_commit": "fda279dbcb55ec49ef22051392c87f40a46e128b",
+          "tree": "e09346e7eebafc4b69ef08de8d901e90e31eff74"
+        },
+        {
+          "source_commit": "9943a1217dd73b830164af2d065d15e9558c9bc9",
+          "tree": "0da673597fe92bc69c0aa26c154baa3b575c0070"
+        },
+        {
+          "source_commit": "eb7e35e55a9401d7b9f8b69c109ab68e2039fdc9",
+          "tree": "5f9b08fef6022e15b914dbcda2b67c679468e7ff"
+        },
+        {
+          "source_commit": "2667a91eba546fb76bf093cd10d0c3b28eb0ba0b",
+          "tree": "d5c593623f691c2202532bb7984bd60e6b5e0721"
+        },
+        {
+          "source_commit": "fb87463ed89c850a4418f5ecb22795fe881fca11",
+          "tree": "71ebaaf4ecf4bb8cb7e3722639c5ea5154b8112d"
+        },
+        {
+          "source_commit": "32788493c8d74abb17fff4b78629b74dd4e6f758",
+          "tree": "18db9d44192253e7459e4ef9ce2e34e2dff566d9"
+        },
+        {
+          "source_commit": "3446f1603ecce64c670c57e577063a03e53e4ff0",
+          "tree": "2e008a6daaf5c6859f7d18fff3751afee8f881c2"
+        },
+        {
+          "source_commit": "525c1738d9dbf170fbff2a89de42b60fc3b0e037",
+          "tree": "6eea59edba422deb44c05e400f6a3e0ce47c1699"
+        },
+        {
+          "source_commit": "8f48d007969ff6b4e25996d6380298e485c46259",
+          "tree": "ad2618f5ab0a8449cd6d726c277344f1189d8210"
+        },
+        {
+          "source_commit": "d9bb28f985660d9fc8dc71d9ab34f1e6049e521b",
+          "tree": "135537f740e5f6538eb4a30e1599e77ee217c17b"
+        },
+        {
+          "source_commit": "a96d39eefb0d7872dfcc21f25c956cf420022730",
+          "tree": "2b81e02403cf4e1ef27d8d3a709ab2ba9661a849"
+        },
+        {
+          "source_commit": "8ef6c4de51a2cde83a7285e0aee7d95c2d96c76e",
+          "tree": "4854dacede38a5201f74fe259fbe7c968ace7e91"
+        },
+        {
+          "source_commit": "278ef7a90ee85a639fd180296f8fbfa49da0956e",
+          "tree": "9c5ddd8da8e676c18e6fb70059dc8b08c0fee4fa"
+        }
+      ],
+      "files": [
+        {
+          "path": ".gitattributes",
+          "source_sha256": "a8dba896e95d5e03099d60459e18ca53116d7016cab160731af41ae039333895",
+          "target_sha256": "a8dba896e95d5e03099d60459e18ca53116d7016cab160731af41ae039333895"
+        },
+        {
+          "path": ".gitignore",
+          "source_sha256": "ddf5c6d1b68e67f91b4553d9ec2b9b2cd3506e31588d39edc7ccb510d97600c6",
+          "target_sha256": "a4463d9df004e887bdee5b928efaf65af6f9ac9b4ee61ca0106d741f33a75d44"
+        },
+        {
+          "path": "AGENTS.md",
+          "source_sha256": "a94356524fea937016564d1b425da03714fc0a696bed97a0d167d727243a9f68",
+          "target_sha256": "90f0586048fb6a73ead609707a3250c50505567162ab00308c491e89edd2e500"
+        },
+        {
+          "path": "LICENSE",
+          "source_sha256": "ddde4b66d58baf1fd03c25de3688cd8648e0eb031805750f8e5b04b81fd09589",
+          "target_sha256": "ddde4b66d58baf1fd03c25de3688cd8648e0eb031805750f8e5b04b81fd09589"
+        },
+        {
+          "path": "PUBLISHING.md",
+          "source_sha256": "b4e35cbe281280582fe9a54fc6b1b8352735c4c968362cfe2db65d608ca9e8f9",
+          "target_sha256": "2ba72bddd01dbeb2da37ce7e6f681790c539c91691d54bed1e5a52069ab03312"
+        },
+        {
+          "path": "README.md",
+          "source_sha256": "bcc3c729d6bcbda79b5c898241f7acbec8dbe2ca2a13cc741c6f4d81047c226b",
+          "target_sha256": "d48c8abde0e334a22ecd44e7a860f66c226b89312ed4483a095d2640a016ee7e"
+        },
+        {
+          "path": "client.js",
+          "source_sha256": "8b087f6a1ba68bae622e24386f520b2d561062d091a2fbd1684bee6764f3180b",
+          "target_sha256": "8b087f6a1ba68bae622e24386f520b2d561062d091a2fbd1684bee6764f3180b"
+        },
+        {
+          "path": "codex/.codex-plugin/plugin.json",
+          "source_sha256": "8d751079c2b5de5843e454618463583926648ea7270ffdcf25faf1ab54d0a8ec",
+          "target_sha256": "8d751079c2b5de5843e454618463583926648ea7270ffdcf25faf1ab54d0a8ec"
+        },
+        {
+          "path": "codex/bootstrap.js",
+          "source_sha256": "19553dd39b82b373fda8ce4a95967fd3eca1d50956a8f96f67c64c82ec08abb4",
+          "target_sha256": "19553dd39b82b373fda8ce4a95967fd3eca1d50956a8f96f67c64c82ec08abb4"
+        },
+        {
+          "path": "codex/marketplace.json",
+          "source_sha256": "ac5d0538b735f767444d7af0fe63e8857a56577a58862a5e22716226aac48fae",
+          "target_sha256": "ac5d0538b735f767444d7af0fe63e8857a56577a58862a5e22716226aac48fae"
+        },
+        {
+          "path": "codex/run.py",
+          "source_sha256": "c968c176ca3699fce1b2656ff407219a48a2e685fa9a94d70085c1dfdb44ebd7",
+          "target_sha256": "c968c176ca3699fce1b2656ff407219a48a2e685fa9a94d70085c1dfdb44ebd7"
+        },
+        {
+          "path": "codex/skills/research/SKILL.md",
+          "source_sha256": "8584a13edae43fe5f3a93e7f99d82a11f7f532bde7b4bf34d2f183b8c3099d65",
+          "target_sha256": "8584a13edae43fe5f3a93e7f99d82a11f7f532bde7b4bf34d2f183b8c3099d65"
+        },
+        {
+          "path": "codex/workbench.mjs",
+          "source_sha256": "ed11a9f86979b108fc6164a81e2f04404812996900c45d32edeb7cb17ecff750",
+          "target_sha256": "ed11a9f86979b108fc6164a81e2f04404812996900c45d32edeb7cb17ecff750"
+        },
+        {
+          "path": "cordis.patch.yml",
+          "source_sha256": "8b190be862f2a83926423f556043f55a593c254b6fb35f078a95029bb32f5ee4",
+          "target_sha256": "8b190be862f2a83926423f556043f55a593c254b6fb35f078a95029bb32f5ee4"
+        },
+        {
+          "path": "docs/balance-template-acceptance-20261201.md",
+          "source_sha256": "1fc20bcd7361583449e14a4a3b91b68974cee827700b90a77ecac96dfb8be05d",
+          "target_sha256": "1fc20bcd7361583449e14a4a3b91b68974cee827700b90a77ecac96dfb8be05d"
+        },
+        {
+          "path": "docs/debt-acceptance-2026-12-05.md",
+          "source_sha256": "682c63b7d5f465c36f61191e4d088187b4d84431565dd42b9c7af6b06e53223d",
+          "target_sha256": "682c63b7d5f465c36f61191e4d088187b4d84431565dd42b9c7af6b06e53223d"
+        },
+        {
+          "path": "docs/debt-exclusions-2026-12-05.md",
+          "source_sha256": "2b9549b3a943c0c02bafe2605a339c290b64fe6ff94d7a5438d447ef0891ed00",
+          "target_sha256": "2b9549b3a943c0c02bafe2605a339c290b64fe6ff94d7a5438d447ef0891ed00"
+        },
+        {
+          "path": "docs/llm/a03_h08_20261128.md",
+          "source_sha256": "076927c975fbd283ef7f881a1a508753a9fd57c457e8cee9da0bb76a377c5f7a",
+          "target_sha256": "076927c975fbd283ef7f881a1a508753a9fd57c457e8cee9da0bb76a377c5f7a"
+        },
+        {
+          "path": "docs/llm/a07_h16_20261128.md",
+          "source_sha256": "e0a0796251f2940a24dea3700010028d6a823f157853b1d4658b70f431c35561",
+          "target_sha256": "e0a0796251f2940a24dea3700010028d6a823f157853b1d4658b70f431c35561"
+        },
+        {
+          "path": "docs/llm/all_five_valuation_20261206.md",
+          "source_sha256": "f17813d4b9954643f6273ed878bbd8eb4583927c75dbeb41e23915425f404dc0",
+          "target_sha256": "f17813d4b9954643f6273ed878bbd8eb4583927c75dbeb41e23915425f404dc0"
+        },
+        {
+          "path": "docs/llm/audit_evidence_20261107.json",
+          "source_sha256": "13817f74a46c00ab5d2fa2d7f004ab5655e34433c212d05f665597a34138958c",
+          "target_sha256": "13817f74a46c00ab5d2fa2d7f004ab5655e34433c212d05f665597a34138958c"
+        },
+        {
+          "path": "docs/llm/audit_hardcode_arch_20261128.md",
+          "source_sha256": "a3c39f94897bd3e300fa8fd023f632f91a57aa2b099d64d8cfaa49a5b2c41429",
+          "target_sha256": "a3c39f94897bd3e300fa8fd023f632f91a57aa2b099d64d8cfaa49a5b2c41429"
+        },
+        {
+          "path": "docs/llm/audit_more_20261112.md",
+          "source_sha256": "baa15c16165e7d2378e82997313c25867a95c8a77bad4ed0742dcdea7a537e16",
+          "target_sha256": "baa15c16165e7d2378e82997313c25867a95c8a77bad4ed0742dcdea7a537e16"
+        },
+        {
+          "path": "docs/llm/audit_probes_20261112.py",
+          "source_sha256": "b84cc8c10ec966bbc74d84a78b9b2d7b9147ca638429cc0cbfc47b175911610a",
+          "target_sha256": "b84cc8c10ec966bbc74d84a78b9b2d7b9147ca638429cc0cbfc47b175911610a"
+        },
+        {
+          "path": "docs/llm/audit_repro_20261107.mjs",
+          "source_sha256": "6ca28b39e54e1b55917fb9e0ca698258509c8bc2401a50236fff47cc56958edc",
+          "target_sha256": "6ca28b39e54e1b55917fb9e0ca698258509c8bc2401a50236fff47cc56958edc"
+        },
+        {
+          "path": "docs/llm/audit_repro_20261107.py",
+          "source_sha256": "9becb4c25389dc7954e450934dad79cc65d2f3ca10b69cd992820b426bf2c13a",
+          "target_sha256": "9becb4c25389dc7954e450934dad79cc65d2f3ca10b69cd992820b426bf2c13a"
+        },
+        {
+          "path": "docs/llm/availability_impact_20261201.md",
+          "source_sha256": "2c455dd4aae2b41e02b56c933b7735d3d5f0927c3040af5966231a001991b40b",
+          "target_sha256": "2c455dd4aae2b41e02b56c933b7735d3d5f0927c3040af5966231a001991b40b"
+        },
+        {
+          "path": "docs/llm/availability_sweep_20261204.md",
+          "source_sha256": "ef2d7ce90a49df738fea81f5663bc5ea70c8d0986e6bbd782f283a7ca3c6e2cb",
+          "target_sha256": "ef2d7ce90a49df738fea81f5663bc5ea70c8d0986e6bbd782f283a7ca3c6e2cb"
+        },
+        {
+          "path": "docs/llm/baidu_kuaishou_going_concern_20261205.md",
+          "source_sha256": "eb99fb2f04d7c95ab406b39d3a03dfce2a43d8c215420c6b33a6f55424c3bb5f",
+          "target_sha256": "eb99fb2f04d7c95ab406b39d3a03dfce2a43d8c215420c6b33a6f55424c3bb5f"
+        },
+        {
+          "path": "docs/llm/baidu_zhihu_breakdown_20261205.md",
+          "source_sha256": "3cf1c240552a64687de4fbb3e735529cd9608b695ec688504913bfb6969b1e3b",
+          "target_sha256": "3cf1c240552a64687de4fbb3e735529cd9608b695ec688504913bfb6969b1e3b"
+        },
+        {
+          "path": "docs/llm/bank_capital_fix_20261204.md",
+          "source_sha256": "2ed49c7024a18d77d777901c4c38a059776924ffb9f70a5a676c1771e14fa5ea",
+          "target_sha256": "2ed49c7024a18d77d777901c4c38a059776924ffb9f70a5a676c1771e14fa5ea"
+        },
+        {
+          "path": "docs/llm/bank_decomposition_20261203.md",
+          "source_sha256": "6e18a47f4768ea681b4a0c9a750251822b3b8eb2caf1272d0d71118032a26ac7",
+          "target_sha256": "6e18a47f4768ea681b4a0c9a750251822b3b8eb2caf1272d0d71118032a26ac7"
+        },
+        {
+          "path": "docs/llm/bank_failure_attribution_20261204.md",
+          "source_sha256": "de59a52a95f74d50f2eb650d52995bb9153ab526d387b22c0972d174206a6551",
+          "target_sha256": "de59a52a95f74d50f2eb650d52995bb9153ab526d387b22c0972d174206a6551"
+        },
+        {
+          "path": "docs/llm/bank_history_20261203.md",
+          "source_sha256": "5d411b4bad865d7c70d844eb6bcf076c8dfe679db69db55dae7c29fa1306c0a8",
+          "target_sha256": "5d411b4bad865d7c70d844eb6bcf076c8dfe679db69db55dae7c29fa1306c0a8"
+        },
+        {
+          "path": "docs/llm/bank_nim_frequency_bridge_20261204.md",
+          "source_sha256": "c0a853087a9de0ea2ee98e5aed036323f24ee29880f8f18bf35bc45453e71a4e",
+          "target_sha256": "c0a853087a9de0ea2ee98e5aed036323f24ee29880f8f18bf35bc45453e71a4e"
+        },
+        {
+          "path": "docs/llm/bank_operating_fix_20261204.md",
+          "source_sha256": "f3357bf47cc7cda530aac05fd757dc89e527b36cbee5a18846005ef759186128",
+          "target_sha256": "f3357bf47cc7cda530aac05fd757dc89e527b36cbee5a18846005ef759186128"
+        },
+        {
+          "path": "docs/llm/baseline_20261111.json",
+          "source_sha256": "0cae95544ba17ec10d122e547af4fa6dd3e6c7061c2dba8020e06c361273aca2",
+          "target_sha256": "0cae95544ba17ec10d122e547af4fa6dd3e6c7061c2dba8020e06c361273aca2"
+        },
+        {
+          "path": "docs/llm/business-acceptance-20261122.md",
+          "source_sha256": "016e884c3d9b3ac17a02c12ffa4014fcbe3ae1e68c64343dae891de12f85269b",
+          "target_sha256": "016e884c3d9b3ac17a02c12ffa4014fcbe3ae1e68c64343dae891de12f85269b"
+        },
+        {
+          "path": "docs/llm/business_resolution_design.md",
+          "source_sha256": "53f888c383f30561ec40c927a1dc94fab4599c709547db1a8e2828af664c880a",
+          "target_sha256": "53f888c383f30561ec40c927a1dc94fab4599c709547db1a8e2828af664c880a"
+        },
+        {
+          "path": "docs/llm/caveats_A06_rework_20261201.md",
+          "source_sha256": "44e55b78599a3d88eebb8bb8df855207184fcaf4675037aea54e492dcba70501",
+          "target_sha256": "44e55b78599a3d88eebb8bb8df855207184fcaf4675037aea54e492dcba70501"
+        },
+        {
+          "path": "docs/llm/cross_section_20261202.md",
+          "source_sha256": "7c1f83752d5a1f771e61511a7f697aeae7b9f2138677b30cddcb84019ca58fa5",
+          "target_sha256": "7c1f83752d5a1f771e61511a7f697aeae7b9f2138677b30cddcb84019ca58fa5"
+        },
+        {
+          "path": "docs/llm/data_matrix_round1_20261128.md",
+          "source_sha256": "ced31d18d8ec0250cf799a2565ced11f4f6484811d0cb88f5bfb7fe1737b14ef",
+          "target_sha256": "ced31d18d8ec0250cf799a2565ced11f4f6484811d0cb88f5bfb7fe1737b14ef"
+        },
+        {
+          "path": "docs/llm/debt_trial_20261205.md",
+          "source_sha256": "cb9fa8812dd23df31712560caeda71b817eeb0ad7949b135a5c550fd7d9bfba8",
+          "target_sha256": "cb9fa8812dd23df31712560caeda71b817eeb0ad7949b135a5c550fd7d9bfba8"
+        },
+        {
+          "path": "docs/llm/debt_trial_20261205.py",
+          "source_sha256": "168a8166f142bc4f71621b9105bd41bfb046d15bfb1a053039b2543e68871037",
+          "target_sha256": "168a8166f142bc4f71621b9105bd41bfb046d15bfb1a053039b2543e68871037"
+        },
+        {
+          "path": "docs/llm/delivery_20261128.md",
+          "source_sha256": "2ab053df102baf8ff732fbfad36a64c15ebab3636934fb705a080563c3bc36c7",
+          "target_sha256": "2ab053df102baf8ff732fbfad36a64c15ebab3636934fb705a080563c3bc36c7"
+        },
+        {
+          "path": "docs/llm/design_corporate_events_20261130.md",
+          "source_sha256": "b050642dae6d51e32f32bcc4d078853997b7a338235d156a361e75ace0de3138",
+          "target_sha256": "b050642dae6d51e32f32bcc4d078853997b7a338235d156a361e75ace0de3138"
+        },
+        {
+          "path": "docs/llm/design_corporate_events_variants_20261130.md",
+          "source_sha256": "624081ac4deba7eb6d9b40719a8ac69be269a32b0b076acd99699ff11161e934",
+          "target_sha256": "624081ac4deba7eb6d9b40719a8ac69be269a32b0b076acd99699ff11161e934"
+        },
+        {
+          "path": "docs/llm/design_tech_sectors_reit_20261128.md",
+          "source_sha256": "e4aa1c8baa4478e2b23f8c994f86d9265d56bcd74732b8b475efd4462300faed",
+          "target_sha256": "e4aa1c8baa4478e2b23f8c994f86d9265d56bcd74732b8b475efd4462300faed"
+        },
+        {
+          "path": "docs/llm/diagnosis_20261112.md",
+          "source_sha256": "f27422b4d8184d3acc4cdeae3dd53c792e34f3d9e2a51dabf1df83b244b6c4b8",
+          "target_sha256": "f27422b4d8184d3acc4cdeae3dd53c792e34f3d9e2a51dabf1df83b244b6c4b8"
+        },
+        {
+          "path": "docs/llm/etf_20261113.md",
+          "source_sha256": "f23248ba2e24888a16bb6ddb9f205e644647b86b0683779d0fbdd65093f84166",
+          "target_sha256": "f23248ba2e24888a16bb6ddb9f205e644647b86b0683779d0fbdd65093f84166"
+        },
+        {
+          "path": "docs/llm/final_five_20261206.md",
+          "source_sha256": "89d780cda5b2342d49791d992a2744fdb197ebd652b93b78eeb68680c6957e83",
+          "target_sha256": "89d780cda5b2342d49791d992a2744fdb197ebd652b93b78eeb68680c6957e83"
+        },
+        {
+          "path": "docs/llm/fixes_20261112.md",
+          "source_sha256": "3a844f33fee4338ae4dabd14bf6c388813e5fa1f3a1ad7007e949d1b61232382",
+          "target_sha256": "3a844f33fee4338ae4dabd14bf6c388813e5fa1f3a1ad7007e949d1b61232382"
+        },
+        {
+          "path": "docs/llm/g0_experiment_20261205.md",
+          "source_sha256": "242ab13d48e000deab7f51afb5a6d4d736483a72f2aacaac36505086ff66e1ee",
+          "target_sha256": "242ab13d48e000deab7f51afb5a6d4d736483a72f2aacaac36505086ff66e1ee"
+        },
+        {
+          "path": "docs/llm/gap_fill_and_model_20261206.md",
+          "source_sha256": "e258b3cbfeb1f748ebe7a1c093d4150acc032b51634d903c3bd50c0eaf90f43d",
+          "target_sha256": "e258b3cbfeb1f748ebe7a1c093d4150acc032b51634d903c3bd50c0eaf90f43d"
+        },
+        {
+          "path": "docs/llm/gates_20261114.md",
+          "source_sha256": "0ac2a9a1221256156c5bb55a50cd9fb9c199d2e088f0dcfa93f192e1363cf69f",
+          "target_sha256": "0ac2a9a1221256156c5bb55a50cd9fb9c199d2e088f0dcfa93f192e1363cf69f"
+        },
+        {
+          "path": "docs/llm/hardcoded-audit-20261127.md",
+          "source_sha256": "1f81d1d63e20654bde112327f868a998d480a0ba54e8ff8b12acbf78d1981331",
+          "target_sha256": "1f81d1d63e20654bde112327f868a998d480a0ba54e8ff8b12acbf78d1981331"
+        },
+        {
+          "path": "docs/llm/hk_shares_20261204.md",
+          "source_sha256": "e1adf75f9b065d3e077c9467b50746025efc4e92e5a3bff1220bb1cedf0e33d8",
+          "target_sha256": "e1adf75f9b065d3e077c9467b50746025efc4e92e5a3bff1220bb1cedf0e33d8"
+        },
+        {
+          "path": "docs/llm/insurance-finite-30-20261128.md",
+          "source_sha256": "96cab23a77ba043e06414245d5963170e2a5abecc2fce2af95c2b65016f62b2a",
+          "target_sha256": "96cab23a77ba043e06414245d5963170e2a5abecc2fce2af95c2b65016f62b2a"
+        },
+        {
+          "path": "docs/llm/insurance-ttm-20261128.md",
+          "source_sha256": "72f968cf21719d6d5d389ecf898bd0b83ef4dfa680e5800376ca9adef8c75353",
+          "target_sha256": "72f968cf21719d6d5d389ecf898bd0b83ef4dfa680e5800376ca9adef8c75353"
+        },
+        {
+          "path": "docs/llm/internet_models_design_20261205.md",
+          "source_sha256": "f06b8cebc952dbe26c3ad8cab7aace70162b1f99595a7e84a7fb83bd8b7bc358",
+          "target_sha256": "f06b8cebc952dbe26c3ad8cab7aace70162b1f99595a7e84a7fb83bd8b7bc358"
+        },
+        {
+          "path": "docs/llm/internet_trial_20261205.md",
+          "source_sha256": "c91845e3e0f98d8f11f4be65b6a80035f3cd3718474be80a21bd2d853e4ecf23",
+          "target_sha256": "c91845e3e0f98d8f11f4be65b6a80035f3cd3718474be80a21bd2d853e4ecf23"
+        },
+        {
+          "path": "docs/llm/ipo_history_round7_20261128.md",
+          "source_sha256": "4e16b8c627db959f8788ed346070787986facdb60f678cce6e3aa73b9557a043",
+          "target_sha256": "4e16b8c627db959f8788ed346070787986facdb60f678cce6e3aa73b9557a043"
+        },
+        {
+          "path": "docs/llm/kuaishou_asset_breakdown_20261205.md",
+          "source_sha256": "8eff8b93c86f4d22868147c0d48ebe68c9b7a1e81f4f06a53e41ca15c0e51bb8",
+          "target_sha256": "8eff8b93c86f4d22868147c0d48ebe68c9b7a1e81f4f06a53e41ca15c0e51bb8"
+        },
+        {
+          "path": "docs/llm/nav_payout_valuation_20261205.md",
+          "source_sha256": "3bced5213ecfe419c126a13708ee52d66e7953d7f5f68ff94ffd536d967686ed",
+          "target_sha256": "3bced5213ecfe419c126a13708ee52d66e7953d7f5f68ff94ffd536d967686ed"
+        },
+        {
+          "path": "docs/llm/oss_prep_20261206.md",
+          "source_sha256": "9821f8e0451cc522675c6747d27b45b2b004990da623522a450d5f2f348fe170",
+          "target_sha256": "9821f8e0451cc522675c6747d27b45b2b004990da623522a450d5f2f348fe170"
+        },
+        {
+          "path": "docs/llm/p1_group1_20261128.md",
+          "source_sha256": "ed0574b90f37dbb66276f9be87437e644f3847e79f86ecdf46b0da7dcf96458a",
+          "target_sha256": "ed0574b90f37dbb66276f9be87437e644f3847e79f86ecdf46b0da7dcf96458a"
+        },
+        {
+          "path": "docs/llm/perpetual_20261113.md",
+          "source_sha256": "12515de069e73e86e7c9bb5560c6e31d11909282898b57771e2f220b481e09a6",
+          "target_sha256": "12515de069e73e86e7c9bb5560c6e31d11909282898b57771e2f220b481e09a6"
+        },
+        {
+          "path": "docs/llm/proj4llm.md",
+          "source_sha256": "75b74066175876341c977ba19a056f5f1ab430b3dcebcdad9a74f45ba3bbf433",
+          "target_sha256": "75b74066175876341c977ba19a056f5f1ab430b3dcebcdad9a74f45ba3bbf433"
+        },
+        {
+          "path": "docs/llm/quarterly_consumer_rule_20261205.md",
+          "source_sha256": "02d11e1bdc8ec96981f6894e2d1a6a25c11206caa7e4fde1a13741cb99129eab",
+          "target_sha256": "02d11e1bdc8ec96981f6894e2d1a6a25c11206caa7e4fde1a13741cb99129eab"
+        },
+        {
+          "path": "docs/llm/reit_adjustment_nature_20261128.md",
+          "source_sha256": "7c33a8a3b021c2bbbc2e6bd47081dbe0dd4a59be94429d07a64a7e3fa39fa8a4",
+          "target_sha256": "7c33a8a3b021c2bbbc2e6bd47081dbe0dd4a59be94429d07a64a7e3fa39fa8a4"
+        },
+        {
+          "path": "docs/llm/reit_conditional_rework_20261128.md",
+          "source_sha256": "e5118bb6c439a3ee90536d7fd617499bb98c164257db677db0aeade1bc75fc2f",
+          "target_sha256": "e5118bb6c439a3ee90536d7fd617499bb98c164257db677db0aeade1bc75fc2f"
+        },
+        {
+          "path": "docs/llm/reit_data_round2_20261128.md",
+          "source_sha256": "99842adcec7bd26d417b1657a821bbba98d72a96e926a1762d6a02d6ee79a6c4",
+          "target_sha256": "99842adcec7bd26d417b1657a821bbba98d72a96e926a1762d6a02d6ee79a6c4"
+        },
+        {
+          "path": "docs/llm/reit_growth_rework_20261128.md",
+          "source_sha256": "77bd5074169fd5d9349133768e79fa1a9281bdcd0c832e8e4ff086d849de3cf4",
+          "target_sha256": "77bd5074169fd5d9349133768e79fa1a9281bdcd0c832e8e4ff086d849de3cf4"
+        },
+        {
+          "path": "docs/llm/reit_growth_round5_20261128.md",
+          "source_sha256": "f3decf8ff461801a3f53b5d916225c2d5474d13f5852031275c598abc7e117be",
+          "target_sha256": "f3decf8ff461801a3f53b5d916225c2d5474d13f5852031275c598abc7e117be"
+        },
+        {
+          "path": "docs/llm/reit_round4_acceptance_20261128.md",
+          "source_sha256": "961408f512dd65c4d4be12b5799b821decb6b0aa7fc28bcded2e2b3931eb577f",
+          "target_sha256": "961408f512dd65c4d4be12b5799b821decb6b0aa7fc28bcded2e2b3931eb577f"
+        },
+        {
+          "path": "docs/llm/reit_term_scenarios_20261128.md",
+          "source_sha256": "718e0853e0c1be88cf1825a6f1d00e3b1b80e7ec1590e99663a334e381089916",
+          "target_sha256": "718e0853e0c1be88cf1825a6f1d00e3b1b80e7ec1590e99663a334e381089916"
+        },
+        {
+          "path": "docs/llm/reit_ui_failure_20261128.md",
+          "source_sha256": "b674dce08be6da4e4beb7fb4e386ddd5b84e7a72476f90cb4618320d655ecee6",
+          "target_sha256": "b674dce08be6da4e4beb7fb4e386ddd5b84e7a72476f90cb4618320d655ecee6"
+        },
+        {
+          "path": "docs/llm/reit_valuation_round3_20261128.md",
+          "source_sha256": "fc04690196f8872571cdaf83408450c0603de26a46b3fcd0030eeca878d11355",
+          "target_sha256": "fc04690196f8872571cdaf83408450c0603de26a46b3fcd0030eeca878d11355"
+        },
+        {
+          "path": "docs/llm/report_fixes_batch1_20261202.md",
+          "source_sha256": "1a58f4f9dfc262231bfcce80ad836e354e300a7b5356dccce7ae7e0f075fc211",
+          "target_sha256": "1a58f4f9dfc262231bfcce80ad836e354e300a7b5356dccce7ae7e0f075fc211"
+        },
+        {
+          "path": "docs/llm/report_fixes_batch2_20261202.md",
+          "source_sha256": "f50325583293ac4629f6df9979313fb2354d1e8ed0d4932b2c493edba8cd6ea8",
+          "target_sha256": "f50325583293ac4629f6df9979313fb2354d1e8ed0d4932b2c493edba8cd6ea8"
+        },
+        {
+          "path": "docs/llm/report_fixes_batch2_rework_20261202.md",
+          "source_sha256": "f1b9b5faf78b963682ebd8bbe5022280252cb3f039a0ff2d614e3b22f6d80fd4",
+          "target_sha256": "f1b9b5faf78b963682ebd8bbe5022280252cb3f039a0ff2d614e3b22f6d80fd4"
+        },
+        {
+          "path": "docs/llm/report_review_20261202.md",
+          "source_sha256": "71fad562eb4c827e0a0ede3c2f3a362434c28f17c4f05200261baffeff2a7747",
+          "target_sha256": "71fad562eb4c827e0a0ede3c2f3a362434c28f17c4f05200261baffeff2a7747"
+        },
+        {
+          "path": "docs/llm/residual_income_20261206.md",
+          "source_sha256": "2d890255f1df9cd45564b8f125072c1e493a74089799bd707b7a0a000b72d9ac",
+          "target_sha256": "2d890255f1df9cd45564b8f125072c1e493a74089799bd707b7a0a000b72d9ac"
+        },
+        {
+          "path": "docs/llm/roe_persistence_20261206.md",
+          "source_sha256": "d68fb5e49a3166084850de9633cff80b79006aea01bf29dc341b9a210a3aa08e",
+          "target_sha256": "d68fb5e49a3166084850de9633cff80b79006aea01bf29dc341b9a210a3aa08e"
+        },
+        {
+          "path": "docs/llm/roic_debt_20261205.md",
+          "source_sha256": "4e67cf6882251c02662e73a9b438f9c222ba7fc553417306618ee2f7f1423b52",
+          "target_sha256": "4e67cf6882251c02662e73a9b438f9c222ba7fc553417306618ee2f7f1423b52"
+        },
+        {
+          "path": "docs/llm/sg_financials_round5_20261128.md",
+          "source_sha256": "328a44cd16a8401df79e3dd55a0f2f5d3d16d393354a9a148805e9a57818a8ed",
+          "target_sha256": "328a44cd16a8401df79e3dd55a0f2f5d3d16d393354a9a148805e9a57818a8ed"
+        },
+        {
+          "path": "docs/llm/sg_identity_round4_20261128.md",
+          "source_sha256": "eb2cf2538f803487efb3090d6ecdf518ab991cd10b653ecb1640b88a649b8bd8",
+          "target_sha256": "eb2cf2538f803487efb3090d6ecdf518ab991cd10b653ecb1640b88a649b8bd8"
+        },
+        {
+          "path": "docs/llm/sg_round6_20261128.md",
+          "source_sha256": "f77c3b68e64a9dac9c147c94736332a10c34bcef4402485b6f724759d97ccae0",
+          "target_sha256": "f77c3b68e64a9dac9c147c94736332a10c34bcef4402485b6f724759d97ccae0"
+        },
+        {
+          "path": "docs/llm/shareholder_return_20261205.md",
+          "source_sha256": "60059825e84178ec20fc47b506776710954bb0f8071c143bdd5e2d6ee3eb4a70",
+          "target_sha256": "60059825e84178ec20fc47b506776710954bb0f8071c143bdd5e2d6ee3eb4a70"
+        },
+        {
+          "path": "docs/llm/silent_fallback_A02_A03_A05_A06_20261201.md",
+          "source_sha256": "311ad90896aba45debc8a706dc3ed313f58775bfc90ccc1158e13c074e7f2aec",
+          "target_sha256": "311ad90896aba45debc8a706dc3ed313f58775bfc90ccc1158e13c074e7f2aec"
+        },
+        {
+          "path": "docs/llm/silent_fallback_audit_20261130.md",
+          "source_sha256": "c2058aa4282a83a20bb9bf9594580d07dbdaeaa04f17829f10125260f65e68e8",
+          "target_sha256": "c2058aa4282a83a20bb9bf9594580d07dbdaeaa04f17829f10125260f65e68e8"
+        },
+        {
+          "path": "docs/llm/silent_fallback_fix_20261201.md",
+          "source_sha256": "659f0043d216c1e31c90c849c5bd917624970a66b068e8a95e6fcd3d7416b3dc",
+          "target_sha256": "659f0043d216c1e31c90c849c5bd917624970a66b068e8a95e6fcd3d7416b3dc"
+        },
+        {
+          "path": "docs/llm/sources_us_sg_20261128.md",
+          "source_sha256": "65354fea5c7b9db32294cc83126f0338ae8d7153c7c56f94e237d4123f9ffe93",
+          "target_sha256": "65354fea5c7b9db32294cc83126f0338ae8d7153c7c56f94e237d4123f9ffe93"
+        },
+        {
+          "path": "docs/llm/tech_calibration_acceptance_20261129.md",
+          "source_sha256": "34489aa35fe4c9e6c1cdd076498d1baa06aee40b1f11c136abc19ac88a115015",
+          "target_sha256": "34489aa35fe4c9e6c1cdd076498d1baa06aee40b1f11c136abc19ac88a115015"
+        },
+        {
+          "path": "docs/llm/tech_cycle_acceptance_20261129.md",
+          "source_sha256": "47d58f14ee15febe59560a9306d6351d8a882883818ff61d46ce8aa1ccc63a5b",
+          "target_sha256": "47d58f14ee15febe59560a9306d6351d8a882883818ff61d46ce8aa1ccc63a5b"
+        },
+        {
+          "path": "docs/llm/tech_defaults_acceptance_20261129.md",
+          "source_sha256": "ecca5e35e20a52eb9f9fc2f26f55c10afba4df5ecccc1a1ebd73a84b8d0afbfe",
+          "target_sha256": "ecca5e35e20a52eb9f9fc2f26f55c10afba4df5ecccc1a1ebd73a84b8d0afbfe"
+        },
+        {
+          "path": "docs/llm/tech_growth_guard_acceptance_20261129.md",
+          "source_sha256": "015e6a5b1e9eb2163e80e16dda6d81761a44391e3d8f38c672ba1b291c09daa9",
+          "target_sha256": "015e6a5b1e9eb2163e80e16dda6d81761a44391e3d8f38c672ba1b291c09daa9"
+        },
+        {
+          "path": "docs/llm/tech_industry_acceptance_20261129.md",
+          "source_sha256": "3e5ad07441c31fc9c0ba0d1ef59d2b7acab32863bc9807fa7b1f10cb0929089a",
+          "target_sha256": "3e5ad07441c31fc9c0ba0d1ef59d2b7acab32863bc9807fa7b1f10cb0929089a"
+        },
+        {
+          "path": "docs/llm/tech_linked_growth_acceptance_20261129.md",
+          "source_sha256": "fa199ab02b2af1b2f07bda570b64b5e0da200dbf3ae1a3a16ddcc515b92431d2",
+          "target_sha256": "fa199ab02b2af1b2f07bda570b64b5e0da200dbf3ae1a3a16ddcc515b92431d2"
+        },
+        {
+          "path": "docs/llm/tech_panel_followup_20261129.md",
+          "source_sha256": "c0da081fd4b1c4cac319690023f048cfbb253d48732396561819115d6cb51666",
+          "target_sha256": "c0da081fd4b1c4cac319690023f048cfbb253d48732396561819115d6cb51666"
+        },
+        {
+          "path": "docs/llm/tech_range_acceptance_20261129.md",
+          "source_sha256": "2d56aaa3d3cd72ab928e6e161fd3a9e44dc5d6d3df0dfdd6ad529020e0bf5850",
+          "target_sha256": "2d56aaa3d3cd72ab928e6e161fd3a9e44dc5d6d3df0dfdd6ad529020e0bf5850"
+        },
+        {
+          "path": "docs/llm/tech_reverse_acceptance_20261129.md",
+          "source_sha256": "8561d2eacf46c45586ba216d90670f974b1cd6e12a337e2b128f36407944eac2",
+          "target_sha256": "8561d2eacf46c45586ba216d90670f974b1cd6e12a337e2b128f36407944eac2"
+        },
+        {
+          "path": "docs/llm/tech_static_panel_acceptance_20261129.md",
+          "source_sha256": "c5676bc1b4c56f5604c804e213b30a204c1b411568e991acd111a7b1833e7dba",
+          "target_sha256": "c5676bc1b4c56f5604c804e213b30a204c1b411568e991acd111a7b1833e7dba"
+        },
+        {
+          "path": "docs/llm/terminal_20y_valuation_20261205.md",
+          "source_sha256": "f3c542d40d99633310432d88685f777c1f2776235dbfc9dfd11de2383804fe23",
+          "target_sha256": "f3c542d40d99633310432d88685f777c1f2776235dbfc9dfd11de2383804fe23"
+        },
+        {
+          "path": "docs/llm/terminal_reserve_20261114.md",
+          "source_sha256": "e03ae4c73b127e57480683a36fe93c82d3736d64b058b7a1c72ba0c28be57fc7",
+          "target_sha256": "e03ae4c73b127e57480683a36fe93c82d3736d64b058b7a1c72ba0c28be57fc7"
+        },
+        {
+          "path": "docs/llm/three_scenarios_20261206.md",
+          "source_sha256": "3398e1bd33e9e69795bcd680dabc54e7c0be748295749a86c22585af5b51ce64",
+          "target_sha256": "3398e1bd33e9e69795bcd680dabc54e7c0be748295749a86c22585af5b51ce64"
+        },
+        {
+          "path": "docs/llm/us_identity_round2_20261128.md",
+          "source_sha256": "6ce477737a7bbc8b74588b2b240df56a52f061ce23bf90815494b6085aa5a5f7",
+          "target_sha256": "6ce477737a7bbc8b74588b2b240df56a52f061ce23bf90815494b6085aa5a5f7"
+        },
+        {
+          "path": "docs/llm/us_peers_round3_20261128.md",
+          "source_sha256": "a3bc19978e2769302bdc8f903ea17713cb088ce43d9701ce32c5cf9551e0b5a8",
+          "target_sha256": "a3bc19978e2769302bdc8f903ea17713cb088ce43d9701ce32c5cf9551e0b5a8"
+        },
+        {
+          "path": "docs/llm/us_sector_rework_20261128.md",
+          "source_sha256": "70b9fc02b252625a4cafa802615362e074769fee6113eb9d0074cf967ba887cd",
+          "target_sha256": "70b9fc02b252625a4cafa802615362e074769fee6113eb9d0074cf967ba887cd"
+        },
+        {
+          "path": "docs/llm/us_sg_delivery_20261128.md",
+          "source_sha256": "889c645690e79dd8071c3f6420968fc6a1587fe425e31df11d6925a2036fc4b5",
+          "target_sha256": "889c645690e79dd8071c3f6420968fc6a1587fe425e31df11d6925a2036fc4b5"
+        },
+        {
+          "path": "docs/llm/valuation-funding-review-20261114.md",
+          "source_sha256": "dc3a2daf610f85a8ab524fcd03693559042efb57e594af3c757461ac1139d6a6",
+          "target_sha256": "dc3a2daf610f85a8ab524fcd03693559042efb57e594af3c757461ac1139d6a6"
+        },
+        {
+          "path": "docs/llm/valuation-workbench-20261116.md",
+          "source_sha256": "f269fe125c729bb50c9f9fc43b755325ca0b563c5f65f7727898024ea5664cc1",
+          "target_sha256": "f269fe125c729bb50c9f9fc43b755325ca0b563c5f65f7727898024ea5664cc1"
+        },
+        {
+          "path": "docs/presentation-acceptance-20261203.md",
+          "source_sha256": "02b5ac618700730c071484fa4e726576a342e4afd25b83f063d26e7599760843",
+          "target_sha256": "02b5ac618700730c071484fa4e726576a342e4afd25b83f063d26e7599760843"
+        },
+        {
+          "path": "docs/reit-growth-ui-20261129.md",
+          "source_sha256": "07a2ee3309d2b7010c2dd32777526013825092933168ffaea0c7538d98d32207",
+          "target_sha256": "07a2ee3309d2b7010c2dd32777526013825092933168ffaea0c7538d98d32207"
+        },
+        {
+          "path": "docs/reit-panel-readability-20261129.md",
+          "source_sha256": "ab0362adab005e4a758c5b4086ca09c70f8e9c9e638bb16fd05b2eafe130ee4c",
+          "target_sha256": "ab0362adab005e4a758c5b4086ca09c70f8e9c9e638bb16fd05b2eafe130ee4c"
+        },
+        {
+          "path": "docs/reit-panel-round1-20261129.md",
+          "source_sha256": "39abf51f2efdc645457f11a6008d7426fd52d321479deae510f10dccc6641a6d",
+          "target_sha256": "39abf51f2efdc645457f11a6008d7426fd52d321479deae510f10dccc6641a6d"
+        },
+        {
+          "path": "docs/reit-panel-round2-20261129.md",
+          "source_sha256": "c64d74c5007a85073c8e9009282466b513d30621518a49d284cb00ab886faaff",
+          "target_sha256": "c64d74c5007a85073c8e9009282466b513d30621518a49d284cb00ab886faaff"
+        },
+        {
+          "path": "engine/README.md",
+          "source_sha256": "aac9d6b2a2dc6c980680852a2e7209559e9214a4477a7a60b904fdd999f6c866",
+          "target_sha256": "aac9d6b2a2dc6c980680852a2e7209559e9214a4477a7a60b904fdd999f6c866"
+        },
+        {
+          "path": "engine/data/events/000858.SZ.yaml",
+          "source_sha256": "eb0c252d0d3bbcebe3b0b6a571b10145cfdf7a2c03b50fd4fe40404dba581143",
+          "target_sha256": "eb0c252d0d3bbcebe3b0b6a571b10145cfdf7a2c03b50fd4fe40404dba581143"
+        },
+        {
+          "path": "engine/data/events/600750.SS.yaml",
+          "source_sha256": "d022b94c20978da5ef7de5cebaed1a3be857381edd8528ded473967951e9c0b2",
+          "target_sha256": "d022b94c20978da5ef7de5cebaed1a3be857381edd8528ded473967951e9c0b2"
+        },
+        {
+          "path": "engine/data/industry_kpis.yaml",
+          "source_sha256": "0c0f187d0d805172d60c520341e24b369310e71fecf69c797ad67e9b68537add",
+          "target_sha256": "0c0f187d0d805172d60c520341e24b369310e71fecf69c797ad67e9b68537add"
+        },
+        {
+          "path": "engine/data/manual/README.md",
+          "source_sha256": "89ef03ed04d563c677a67a1cfde1a5a4a679f9542969f1daf28617565217c50e",
+          "target_sha256": "12f160dc4f0ee3dd2f0c613b2fc69c2e817a550f6b92e693e03fb8f49f87aa59"
+        },
+        {
+          "path": "engine/data/manual/dbs_2019_2020.csv",
+          "source_sha256": "748c049f61ff5ae36294d5fbb7875702d2935989d4e24c11cee59a3433b79a59",
+          "target_sha256": "748c049f61ff5ae36294d5fbb7875702d2935989d4e24c11cee59a3433b79a59"
+        },
+        {
+          "path": "engine/data/manual/reit_adjustment_classifications.csv",
+          "source_sha256": "872092ea911f5bffd4d7ada667e0db72c0ee68cc70078e30b8881c73aecbf9bf",
+          "target_sha256": "872092ea911f5bffd4d7ada667e0db72c0ee68cc70078e30b8881c73aecbf9bf"
+        },
+        {
+          "path": "engine/data/manual/reit_appraisals.csv",
+          "source_sha256": "5b580ab4041d06923e432d6157a566d85b172f3f614203221cd1ae4e7a96e11b",
+          "target_sha256": "5b580ab4041d06923e432d6157a566d85b172f3f614203221cd1ae4e7a96e11b"
+        },
+        {
+          "path": "engine/data/manual/reit_project_weights.csv",
+          "source_sha256": "eaa8934dcea227ca6496dc3be3902973dd31d6304bbc492c768e7a8154c305a2",
+          "target_sha256": "eaa8934dcea227ca6496dc3be3902973dd31d6304bbc492c768e7a8154c305a2"
+        },
+        {
+          "path": "engine/data/mineral_kpis.yaml",
+          "source_sha256": "7b06f248855a7a311c29523f05fc6ffe454eb488f58c4c9eb153795436086efb",
+          "target_sha256": "7b06f248855a7a311c29523f05fc6ffe454eb488f58c4c9eb153795436086efb"
+        },
+        {
+          "path": "engine/data/portfolio_sample_kpis.yaml",
+          "source_sha256": "3e36534b56caa4426a4e0b62886390bded0b82a77ab032461fe55fd084438e56",
+          "target_sha256": "3e36534b56caa4426a4e0b62886390bded0b82a77ab032461fe55fd084438e56"
+        },
+        {
+          "path": "engine/data/valuation_fx.yaml",
+          "source_sha256": "1c54e9fee6ec52a45f5421c40d077d1c54c74da0053cb4cb4a4124f2f62331c4",
+          "target_sha256": "1c54e9fee6ec52a45f5421c40d077d1c54c74da0053cb4cb4a4124f2f62331c4"
+        },
+        {
+          "path": "engine/requirements.txt",
+          "source_sha256": "881574c687f023a07046d01be3910b5b10e0c480376b5bf1e066910aabfee72f",
+          "target_sha256": "881574c687f023a07046d01be3910b5b10e0c480376b5bf1e066910aabfee72f"
+        },
+        {
+          "path": "engine/xborder/__init__.py",
+          "source_sha256": "5bd289e903b9e4c019cbbc4cabffdbf2653f244937bf7e29da39c5ce4c84a0b6",
+          "target_sha256": "5bd289e903b9e4c019cbbc4cabffdbf2653f244937bf7e29da39c5ce4c84a0b6"
+        },
+        {
+          "path": "engine/xborder/__main__.py",
+          "source_sha256": "307299fda7b77d22c64cb51430ec75e5f59d78e9c948786afb3b2544fe45e4b7",
+          "target_sha256": "307299fda7b77d22c64cb51430ec75e5f59d78e9c948786afb3b2544fe45e4b7"
+        },
+        {
+          "path": "engine/xborder/autoprovider.py",
+          "source_sha256": "c2fa4a18e56563ebdbc1fa21537038933187e55ed7b2b38a8f3f21abac022f25",
+          "target_sha256": "c2fa4a18e56563ebdbc1fa21537038933187e55ed7b2b38a8f3f21abac022f25"
+        },
+        {
+          "path": "engine/xborder/bank_capital.py",
+          "source_sha256": "3b8b577643ccb503e192cc096c28c610de94dfffc57c4f6d5407fc294a7f9f5c",
+          "target_sha256": "3b8b577643ccb503e192cc096c28c610de94dfffc57c4f6d5407fc294a7f9f5c"
+        },
+        {
+          "path": "engine/xborder/bank_operating.py",
+          "source_sha256": "1c5811252ef77ac1749421b9e550359fb1b1aecfece82ed01396a50ec3150900",
+          "target_sha256": "1c5811252ef77ac1749421b9e550359fb1b1aecfece82ed01396a50ec3150900"
+        },
+        {
+          "path": "engine/xborder/business.py",
+          "source_sha256": "8a339b36d1d90fd1c18166e022ca6cf7aefcc2a6f94abbdb2e15ffe4b5e57535",
+          "target_sha256": "8a339b36d1d90fd1c18166e022ca6cf7aefcc2a6f94abbdb2e15ffe4b5e57535"
+        },
+        {
+          "path": "engine/xborder/cache.py",
+          "source_sha256": "64eea20831b07e3e7a98d2ec6b6218a367f6da99adddf54e6b9fd0c983120196",
+          "target_sha256": "64eea20831b07e3e7a98d2ec6b6218a367f6da99adddf54e6b9fd0c983120196"
+        },
+        {
+          "path": "engine/xborder/cashflow.py",
+          "source_sha256": "00f0d7e660ad951de767591c014fa6368175fd27dde64f526d948d0110393b44",
+          "target_sha256": "00f0d7e660ad951de767591c014fa6368175fd27dde64f526d948d0110393b44"
+        },
+        {
+          "path": "engine/xborder/caveats.py",
+          "source_sha256": "fa185b2f606d57fb6949d883f10865cd26e4015ce9bb405fb7a59fd322ad4484",
+          "target_sha256": "fa185b2f606d57fb6949d883f10865cd26e4015ce9bb405fb7a59fd322ad4484"
+        },
+        {
+          "path": "engine/xborder/charts.py",
+          "source_sha256": "95e4b0eb9843015ce56adfbaed31bc849802ef34430d6c08763f94bacd7c5920",
+          "target_sha256": "95e4b0eb9843015ce56adfbaed31bc849802ef34430d6c08763f94bacd7c5920"
+        },
+        {
+          "path": "engine/xborder/cli.py",
+          "source_sha256": "af801435d9427f524bda25af0710fa559532b087e2697aba52fcb7f80122bfd4",
+          "target_sha256": "af801435d9427f524bda25af0710fa559532b087e2697aba52fcb7f80122bfd4"
+        },
+        {
+          "path": "engine/xborder/coal_business.py",
+          "source_sha256": "f171928f1efb077a59955646fde5361ac159c97206d8fa874089eafc7cd2c5a9",
+          "target_sha256": "f171928f1efb077a59955646fde5361ac159c97206d8fa874089eafc7cd2c5a9"
+        },
+        {
+          "path": "engine/xborder/coal_reserves.py",
+          "source_sha256": "c9c3244d8c6109349b834b25b1e17e8be816f14013a0d97c662633c393ef1563",
+          "target_sha256": "c9c3244d8c6109349b834b25b1e17e8be816f14013a0d97c662633c393ef1563"
+        },
+        {
+          "path": "engine/xborder/coal_succession.py",
+          "source_sha256": "16b5cf7a47ad76b8a3871a35ffdae2ae88d4a8e434abdadb44de5a3abe065a8b",
+          "target_sha256": "16b5cf7a47ad76b8a3871a35ffdae2ae88d4a8e434abdadb44de5a3abe065a8b"
+        },
+        {
+          "path": "engine/xborder/config.py",
+          "source_sha256": "77461cda5c136be3eb258dafd5179e48ba71b35d79cfdca59f6fcb93ffefc3a9",
+          "target_sha256": "77461cda5c136be3eb258dafd5179e48ba71b35d79cfdca59f6fcb93ffefc3a9"
+        },
+        {
+          "path": "engine/xborder/diagnostics.py",
+          "source_sha256": "3d9846c6d7e8cdfea091724eeaaa5eaba47c84a86e14c2ad87926bf4ae06e3db",
+          "target_sha256": "3d9846c6d7e8cdfea091724eeaaa5eaba47c84a86e14c2ad87926bf4ae06e3db"
+        },
+        {
+          "path": "engine/xborder/drivers.py",
+          "source_sha256": "70e10cbbae0f8e995285dbbdfcf972b60f04a521a0b5153643c283ed401dd4d7",
+          "target_sha256": "70e10cbbae0f8e995285dbbdfcf972b60f04a521a0b5153643c283ed401dd4d7"
+        },
+        {
+          "path": "engine/xborder/events.py",
+          "source_sha256": "8dfd795757cc66cc8c608b3c7a4d510ac4592e955e9e151e4d94e88371582de0",
+          "target_sha256": "8dfd795757cc66cc8c608b3c7a4d510ac4592e955e9e151e4d94e88371582de0"
+        },
+        {
+          "path": "engine/xborder/funding.py",
+          "source_sha256": "3b768d624bd810f971391012d49702453b639767bf2b8910b80685f07161590a",
+          "target_sha256": "3b768d624bd810f971391012d49702453b639767bf2b8910b80685f07161590a"
+        },
+        {
+          "path": "engine/xborder/fx.py",
+          "source_sha256": "a5b1ddfe8f8ca304eb0a80b723209285bb5a1f6078a094e0505a4187bc0b1ac6",
+          "target_sha256": "a5b1ddfe8f8ca304eb0a80b723209285bb5a1f6078a094e0505a4187bc0b1ac6"
+        },
+        {
+          "path": "engine/xborder/growth_basis.py",
+          "source_sha256": "b3867872f8b1d9b6c83f53186b137141b6774922abd592318c2c87eff6774ed1",
+          "target_sha256": "b3867872f8b1d9b6c83f53186b137141b6774922abd592318c2c87eff6774ed1"
+        },
+        {
+          "path": "engine/xborder/history.py",
+          "source_sha256": "f3088b1f3a58db6f05c95991408c30203ae219859fb12c90e2b6071ccaa50b63",
+          "target_sha256": "f3088b1f3a58db6f05c95991408c30203ae219859fb12c90e2b6071ccaa50b63"
+        },
+        {
+          "path": "engine/xborder/history_status.py",
+          "source_sha256": "f3dc151fcf52339fd25ae47470351597ba4874a0a8363e2ff7e7ec6599d19963",
+          "target_sha256": "f3dc151fcf52339fd25ae47470351597ba4874a0a8363e2ff7e7ec6599d19963"
+        },
+        {
+          "path": "engine/xborder/identity.py",
+          "source_sha256": "1e6223a93b11c1ec5e7c7824581ff57e23f98bb263efbabc6fe6a39666dd1adb",
+          "target_sha256": "1e6223a93b11c1ec5e7c7824581ff57e23f98bb263efbabc6fe6a39666dd1adb"
+        },
+        {
+          "path": "engine/xborder/industry.py",
+          "source_sha256": "1fe6d25da7d059557b5d334f72c06a43abb83791d0e74d14d708252f789d83f1",
+          "target_sha256": "1fe6d25da7d059557b5d334f72c06a43abb83791d0e74d14d708252f789d83f1"
+        },
+        {
+          "path": "engine/xborder/insurance_data.py",
+          "source_sha256": "1457cfb72ad43e96034b56810154e41103496a736189971fac0507857d63e718",
+          "target_sha256": "1457cfb72ad43e96034b56810154e41103496a736189971fac0507857d63e718"
+        },
+        {
+          "path": "engine/xborder/insurance_parts.py",
+          "source_sha256": "74c96f91d90968f90a5c1b217ce23b31c7f8ee3c04f4bb213f6cf3e508db436a",
+          "target_sha256": "74c96f91d90968f90a5c1b217ce23b31c7f8ee3c04f4bb213f6cf3e508db436a"
+        },
+        {
+          "path": "engine/xborder/investor_tax.py",
+          "source_sha256": "fe3d12147d17216b825b0f72dcb252347cdc53fedc273738285869f9857d7a49",
+          "target_sha256": "fe3d12147d17216b825b0f72dcb252347cdc53fedc273738285869f9857d7a49"
+        },
+        {
+          "path": "engine/xborder/mineral.py",
+          "source_sha256": "c0ce1bb10a2d8753b1d0d7963fe66298309dca5c2aa75bfc2e82f870b69721ae",
+          "target_sha256": "c0ce1bb10a2d8753b1d0d7963fe66298309dca5c2aa75bfc2e82f870b69721ae"
+        },
+        {
+          "path": "engine/xborder/model_specs.py",
+          "source_sha256": "efcb7e3e3c93207834205c7a995e2e5eeb11161cce93c67c40a33972a41747ba",
+          "target_sha256": "efcb7e3e3c93207834205c7a995e2e5eeb11161cce93c67c40a33972a41747ba"
+        },
+        {
+          "path": "engine/xborder/model_versions.py",
+          "source_sha256": "4c18831bec0f8bc1349a8d5b31b65ab898d469a1e19ee1897e8f2049173bca59",
+          "target_sha256": "4c18831bec0f8bc1349a8d5b31b65ab898d469a1e19ee1897e8f2049173bca59"
+        },
+        {
+          "path": "engine/xborder/models.py",
+          "source_sha256": "6fdef98550cc095ac96cff1fb8c969e6c7d888ad1037e470b2cbb3e0253c83b7",
+          "target_sha256": "6fdef98550cc095ac96cff1fb8c969e6c7d888ad1037e470b2cbb3e0253c83b7"
+        },
+        {
+          "path": "engine/xborder/nuclear.py",
+          "source_sha256": "f4141ec88067cf3cfd43b8958eaef5dabd897a9d187a77fb13f7928bf989418b",
+          "target_sha256": "f4141ec88067cf3cfd43b8958eaef5dabd897a9d187a77fb13f7928bf989418b"
+        },
+        {
+          "path": "engine/xborder/nuclear_business.py",
+          "source_sha256": "eaacb6b5415e1b4fa3a88828dd1ba621030d1ba79d9fe6dae3bacd682d29f142",
+          "target_sha256": "eaacb6b5415e1b4fa3a88828dd1ba621030d1ba79d9fe6dae3bacd682d29f142"
+        },
+        {
+          "path": "engine/xborder/oil_reserves.py",
+          "source_sha256": "df15da495ad3b0849973de4643c40c61819ca6f3037232d09e1ef04db7d8182b",
+          "target_sha256": "df15da495ad3b0849973de4643c40c61819ca6f3037232d09e1ef04db7d8182b"
+        },
+        {
+          "path": "engine/xborder/paths.py",
+          "source_sha256": "15edbca2c8bf8db948e337ef1b862c55d0031bd697500327bf2c362b5b8ebb34",
+          "target_sha256": "15edbca2c8bf8db948e337ef1b862c55d0031bd697500327bf2c362b5b8ebb34"
+        },
+        {
+          "path": "engine/xborder/pipeline.py",
+          "source_sha256": "72405daf6230a570f427f5284c704c2fc59c98f9a8090f534c840deee551b1c0",
+          "target_sha256": "72405daf6230a570f427f5284c704c2fc59c98f9a8090f534c840deee551b1c0"
+        },
+        {
+          "path": "engine/xborder/pit.py",
+          "source_sha256": "118f27b8328f7d5c19d46052d8bf03aa0cf72b0b634985ffddc2256d71b15a6e",
+          "target_sha256": "118f27b8328f7d5c19d46052d8bf03aa0cf72b0b634985ffddc2256d71b15a6e"
+        },
+        {
+          "path": "engine/xborder/pit_models.py",
+          "source_sha256": "d620ea25c200a8dd155fc57ac83978401b27785df3a2bfb1853838f6b8a65507",
+          "target_sha256": "d620ea25c200a8dd155fc57ac83978401b27785df3a2bfb1853838f6b8a65507"
+        },
+        {
+          "path": "engine/xborder/pit_reconstruction.py",
+          "source_sha256": "3199cb13c85be34346181f9ee4d0788805bc626be4c091f490984022212e19d9",
+          "target_sha256": "3199cb13c85be34346181f9ee4d0788805bc626be4c091f490984022212e19d9"
+        },
+        {
+          "path": "engine/xborder/pit_report.py",
+          "source_sha256": "7069cfaa1318d56af62d00ab2caf41c6077ad029b81f51c28155321df46f509b",
+          "target_sha256": "7069cfaa1318d56af62d00ab2caf41c6077ad029b81f51c28155321df46f509b"
+        },
+        {
+          "path": "engine/xborder/policy.py",
+          "source_sha256": "b5f657bb1cdc5ccaa588d6c47794bd368445c2354c1dc686fc65f5e5ac6a3935",
+          "target_sha256": "b5f657bb1cdc5ccaa588d6c47794bd368445c2354c1dc686fc65f5e5ac6a3935"
+        },
+        {
+          "path": "engine/xborder/portfolio.py",
+          "source_sha256": "4beb4a948c3556c40af5bc8eac86ea8d57705195f7fd9f5668cdd6afea18b2c1",
+          "target_sha256": "4beb4a948c3556c40af5bc8eac86ea8d57705195f7fd9f5668cdd6afea18b2c1"
+        },
+        {
+          "path": "engine/xborder/portfolio_data.py",
+          "source_sha256": "0d0dad6a16c8f1dae63e255ac4f1eae55bc0e81b1fb134dc158b07bf3d7bac1f",
+          "target_sha256": "0d0dad6a16c8f1dae63e255ac4f1eae55bc0e81b1fb134dc158b07bf3d7bac1f"
+        },
+        {
+          "path": "engine/xborder/portfolio_history.py",
+          "source_sha256": "1073456a8f8e3f87441fffe1103891cf5706b822cabcca6507cb59379709159f",
+          "target_sha256": "1073456a8f8e3f87441fffe1103891cf5706b822cabcca6507cb59379709159f"
+        },
+        {
+          "path": "engine/xborder/portfolio_report.py",
+          "source_sha256": "03458d7cfbc5355cee48fde34dd2f657f3e473e10367a15c09f86a64bd78eeea",
+          "target_sha256": "03458d7cfbc5355cee48fde34dd2f657f3e473e10367a15c09f86a64bd78eeea"
+        },
+        {
+          "path": "engine/xborder/portfolio_tax.py",
+          "source_sha256": "350f507395da13627307405d3aa711fb078979c9a750274983af3000e673f45a",
+          "target_sha256": "350f507395da13627307405d3aa711fb078979c9a750274983af3000e673f45a"
+        },
+        {
+          "path": "engine/xborder/providers/__init__.py",
+          "source_sha256": "f2ddbd710df162b7402ac9723833f6b3055a3c8223b7786ae59e962113f261dc",
+          "target_sha256": "f2ddbd710df162b7402ac9723833f6b3055a3c8223b7786ae59e962113f261dc"
+        },
+        {
+          "path": "engine/xborder/providers/company_profile.py",
+          "source_sha256": "30f0ed118e90aca2b25d9ae85dd08a74f4c2ab2cfa3dbe1424da54882fda1499",
+          "target_sha256": "30f0ed118e90aca2b25d9ae85dd08a74f4c2ab2cfa3dbe1424da54882fda1499"
+        },
+        {
+          "path": "engine/xborder/providers/debt.py",
+          "source_sha256": "56857c31d2b372ae53e836df93b11ce8348cb6da1329db8e7ed5dac9066ec017",
+          "target_sha256": "56857c31d2b372ae53e836df93b11ce8348cb6da1329db8e7ed5dac9066ec017"
+        },
+        {
+          "path": "engine/xborder/providers/eastmoney.py",
+          "source_sha256": "35ed15aebe1579b594dfbb1803cc70f03ef008d58b088029498ec9baf88c0bdd",
+          "target_sha256": "35ed15aebe1579b594dfbb1803cc70f03ef008d58b088029498ec9baf88c0bdd"
+        },
+        {
+          "path": "engine/xborder/providers/etf.py",
+          "source_sha256": "36c16fce91492ae63c7383955f5fd3101d679440ab72c574ac1dc3bef2df6d29",
+          "target_sha256": "36c16fce91492ae63c7383955f5fd3101d679440ab72c574ac1dc3bef2df6d29"
+        },
+        {
+          "path": "engine/xborder/providers/hk_statements.py",
+          "source_sha256": "3424b5412d298c575a9f65df1483f4c660654681d5f7ebaaff71020e621f0972",
+          "target_sha256": "3424b5412d298c575a9f65df1483f4c660654681d5f7ebaaff71020e621f0972"
+        },
+        {
+          "path": "engine/xborder/providers/manual.py",
+          "source_sha256": "a3795c6c451b75ff6aeb8c6d58a38e2e0b6126dff4815ff248256091ab771249",
+          "target_sha256": "a3795c6c451b75ff6aeb8c6d58a38e2e0b6126dff4815ff248256091ab771249"
+        },
+        {
+          "path": "engine/xborder/providers/reit.py",
+          "source_sha256": "65e5e0ecac93b569d68c5886d9127316e0d1fc1d854588c455f65bcd94d5fbf1",
+          "target_sha256": "65e5e0ecac93b569d68c5886d9127316e0d1fc1d854588c455f65bcd94d5fbf1"
+        },
+        {
+          "path": "engine/xborder/providers/reit_tables.py",
+          "source_sha256": "2b1b645f88aa3c92971e692b20d08b476ba7b4b4acd6a03b7a5d632c120567d0",
+          "target_sha256": "2b1b645f88aa3c92971e692b20d08b476ba7b4b4acd6a03b7a5d632c120567d0"
+        },
+        {
+          "path": "engine/xborder/providers/sec.py",
+          "source_sha256": "3057ca85bbf4596acd22c5be6dd0bcad0a09051c1052fce5e8dffba9c02d5561",
+          "target_sha256": "3057ca85bbf4596acd22c5be6dd0bcad0a09051c1052fce5e8dffba9c02d5561"
+        },
+        {
+          "path": "engine/xborder/providers/sg.py",
+          "source_sha256": "7d3960099befe301dcf22a9b3abef1b78e188617d7722c493bd0a2bfbd69fe3b",
+          "target_sha256": "7d3960099befe301dcf22a9b3abef1b78e188617d7722c493bd0a2bfbd69fe3b"
+        },
+        {
+          "path": "engine/xborder/providers/stockanalysis.py",
+          "source_sha256": "1cb682142e76bc78e398916767b9aa0b7d785fee6ffb5ead52fdb91710faf36a",
+          "target_sha256": "1cb682142e76bc78e398916767b9aa0b7d785fee6ffb5ead52fdb91710faf36a"
+        },
+        {
+          "path": "engine/xborder/providers/us.py",
+          "source_sha256": "7007d1086cc826a1d4a4466d8035fa97d10ff2dd26b62d2061983975f37b437d",
+          "target_sha256": "7007d1086cc826a1d4a4466d8035fa97d10ff2dd26b62d2061983975f37b437d"
+        },
+        {
+          "path": "engine/xborder/providers/us_peers.py",
+          "source_sha256": "bd77bc1a1182f9f20c9be762600b849c8bb0918b8d627eda2932f90d152ac733",
+          "target_sha256": "bd77bc1a1182f9f20c9be762600b849c8bb0918b8d627eda2932f90d152ac733"
+        },
+        {
+          "path": "engine/xborder/providers/yahoo.py",
+          "source_sha256": "fc6c89e0c7b08fcaff8f40d4eb73a4001e19b49138c2707badad4cadb73a892f",
+          "target_sha256": "fc6c89e0c7b08fcaff8f40d4eb73a4001e19b49138c2707badad4cadb73a892f"
+        },
+        {
+          "path": "engine/xborder/reit_adjustments.py",
+          "source_sha256": "fc6ebc97da49134bc3a64c627ecb1760944d828bb7e56284526b616cc83af4ba",
+          "target_sha256": "fc6ebc97da49134bc3a64c627ecb1760944d828bb7e56284526b616cc83af4ba"
+        },
+        {
+          "path": "engine/xborder/reit_assumptions.py",
+          "source_sha256": "20f45b3fcb50139c586f92a30fb7140e4dc1f8e5b92757d6ed56dce5edc25291",
+          "target_sha256": "20f45b3fcb50139c586f92a30fb7140e4dc1f8e5b92757d6ed56dce5edc25291"
+        },
+        {
+          "path": "engine/xborder/reit_data.py",
+          "source_sha256": "1799cf584a9b7e22e0845913d73e63db6290737f2d2d9d7b058b767ddcdc9d16",
+          "target_sha256": "1799cf584a9b7e22e0845913d73e63db6290737f2d2d9d7b058b767ddcdc9d16"
+        },
+        {
+          "path": "engine/xborder/reit_errors.py",
+          "source_sha256": "5900efa2832d51faf3efd2cd3937a504c563363ef8610eb4435f7d7ead66f41e",
+          "target_sha256": "5900efa2832d51faf3efd2cd3937a504c563363ef8610eb4435f7d7ead66f41e"
+        },
+        {
+          "path": "engine/xborder/reit_evidence.py",
+          "source_sha256": "82536525bade99f779814e3484ed954c5e5a2873159b770764fd7096107a5822",
+          "target_sha256": "82536525bade99f779814e3484ed954c5e5a2873159b770764fd7096107a5822"
+        },
+        {
+          "path": "engine/xborder/reit_growth.py",
+          "source_sha256": "658942155f65a67079e6e3daba1f4aae5a03dfaa0da082e1e6f4058c7561d6f1",
+          "target_sha256": "658942155f65a67079e6e3daba1f4aae5a03dfaa0da082e1e6f4058c7561d6f1"
+        },
+        {
+          "path": "engine/xborder/reit_math.py",
+          "source_sha256": "73743f42367ee3afbb38477bde43b19eae8eb4ed9c30a3904c8db9d49841d975",
+          "target_sha256": "73743f42367ee3afbb38477bde43b19eae8eb4ed9c30a3904c8db9d49841d975"
+        },
+        {
+          "path": "engine/xborder/reit_metrics.py",
+          "source_sha256": "452fe14ff7ec79cbe0ca57506342109c28eec6fd60c93cc3190480b759848186",
+          "target_sha256": "452fe14ff7ec79cbe0ca57506342109c28eec6fd60c93cc3190480b759848186"
+        },
+        {
+          "path": "engine/xborder/reit_report.py",
+          "source_sha256": "48aece58ce937897b8cd0db040ddce72b193b3a68f871d5e26a72878bbd05813",
+          "target_sha256": "48aece58ce937897b8cd0db040ddce72b193b3a68f871d5e26a72878bbd05813"
+        },
+        {
+          "path": "engine/xborder/reit_residual.py",
+          "source_sha256": "b878e7f8480f24117b67ae3ac9fb0ddf88c9ef68f38dc5df847dbf82f63a86ac",
+          "target_sha256": "b878e7f8480f24117b67ae3ac9fb0ddf88c9ef68f38dc5df847dbf82f63a86ac"
+        },
+        {
+          "path": "engine/xborder/reit_valuation.py",
+          "source_sha256": "ece7143ef26833cf4b2dcfbf6a6cb47b31d6cf6794c6f4aa3623afa5711dbf79",
+          "target_sha256": "ece7143ef26833cf4b2dcfbf6a6cb47b31d6cf6794c6f4aa3623afa5711dbf79"
+        },
+        {
+          "path": "engine/xborder/reit_workbench.py",
+          "source_sha256": "23050996c00b52d8eff5b934d1e978687790d5691b15fe1be56fc211f606339f",
+          "target_sha256": "23050996c00b52d8eff5b934d1e978687790d5691b15fe1be56fc211f606339f"
+        },
+        {
+          "path": "engine/xborder/report.py",
+          "source_sha256": "0ea03eeb77823d76764b02edf2624699fc63785681521707cb5431c4340de0aa",
+          "target_sha256": "0ea03eeb77823d76764b02edf2624699fc63785681521707cb5431c4340de0aa"
+        },
+        {
+          "path": "engine/xborder/repository.py",
+          "source_sha256": "ba87db0158bf7633aab4a3624e307c9045fa90f5d7f4ccdcbcfede1f0ba9c8b2",
+          "target_sha256": "ba87db0158bf7633aab4a3624e307c9045fa90f5d7f4ccdcbcfede1f0ba9c8b2"
+        },
+        {
+          "path": "engine/xborder/risk.py",
+          "source_sha256": "f94c10d3c6db68ef9825e82804311e55da5bb814230bd1c31a163fd9fbfc5281",
+          "target_sha256": "f94c10d3c6db68ef9825e82804311e55da5bb814230bd1c31a163fd9fbfc5281"
+        },
+        {
+          "path": "engine/xborder/roic.py",
+          "source_sha256": "caebb901b904214545b9c9ace1067beea6f74bf1428869b0322d1501859fd60c",
+          "target_sha256": "caebb901b904214545b9c9ace1067beea6f74bf1428869b0322d1501859fd60c"
+        },
+        {
+          "path": "engine/xborder/shares.py",
+          "source_sha256": "53c243d3eca734ad079ba5d9c97f4b312b673d8f75da3f57abc7693a05c2a161",
+          "target_sha256": "53c243d3eca734ad079ba5d9c97f4b312b673d8f75da3f57abc7693a05c2a161"
+        },
+        {
+          "path": "engine/xborder/tech_business.py",
+          "source_sha256": "7b5f32b324b04173504787662e638b681a092d5312d870c9e97ebe689271e306",
+          "target_sha256": "7b5f32b324b04173504787662e638b681a092d5312d870c9e97ebe689271e306"
+        },
+        {
+          "path": "engine/xborder/tech_cycle.py",
+          "source_sha256": "11b973277b5c01309999c5f3654153662263980f3678b09e10155445ce0c90e8",
+          "target_sha256": "11b973277b5c01309999c5f3654153662263980f3678b09e10155445ce0c90e8"
+        },
+        {
+          "path": "engine/xborder/tech_output.py",
+          "source_sha256": "8ab89fb07a98a6c587b9880e50242662068551cf9011fb437fd96cb7ad934ffd",
+          "target_sha256": "8ab89fb07a98a6c587b9880e50242662068551cf9011fb437fd96cb7ad934ffd"
+        },
+        {
+          "path": "engine/xborder/tech_research.py",
+          "source_sha256": "55414b2fdc6909636fe46285d7cf49bef6dac1107acaa404445e41ed3f51603c",
+          "target_sha256": "55414b2fdc6909636fe46285d7cf49bef6dac1107acaa404445e41ed3f51603c"
+        },
+        {
+          "path": "engine/xborder/unit_sales.py",
+          "source_sha256": "3dfd514c7b997e6e5177f1c58f741d6ea1ec66cdd7a612d80f4eb7a4aa05cc93",
+          "target_sha256": "3dfd514c7b997e6e5177f1c58f741d6ea1ec66cdd7a612d80f4eb7a4aa05cc93"
+        },
+        {
+          "path": "engine/xborder/universe.py",
+          "source_sha256": "b45092a9423a06f61a977d8d0519e1e40a608ce2e9393ebe9ce10178dae61e3e",
+          "target_sha256": "b45092a9423a06f61a977d8d0519e1e40a608ce2e9393ebe9ce10178dae61e3e"
+        },
+        {
+          "path": "engine/xborder/util.py",
+          "source_sha256": "5bad68a5439a19957191d79e70631e83406945c72b8edb575dab10a1c9902a08",
+          "target_sha256": "5bad68a5439a19957191d79e70631e83406945c72b8edb575dab10a1c9902a08"
+        },
+        {
+          "path": "engine/xborder/valuation.py",
+          "source_sha256": "d07b216324b7653e1e8621ddd8b9f0cfaa938fca556e67226f83ce5ee7eaee56",
+          "target_sha256": "d07b216324b7653e1e8621ddd8b9f0cfaa938fca556e67226f83ce5ee7eaee56"
+        },
+        {
+          "path": "engine/xborder/workbench.py",
+          "source_sha256": "4ab76b9c160b6579451141633d9bacb4112d83995333daa1e246806ae7039189",
+          "target_sha256": "4ab76b9c160b6579451141633d9bacb4112d83995333daa1e246806ae7039189"
+        },
+        {
+          "path": "icon.svg",
+          "source_sha256": "233d2b3ea446010f61becaad5eb79c5871d1fb7c97898c5981554e6accd46bc2",
+          "target_sha256": "233d2b3ea446010f61becaad5eb79c5871d1fb7c97898c5981554e6accd46bc2"
+        },
+        {
+          "path": "index.js",
+          "source_sha256": "b8d9412a4ffd4ca1d5d57d0991656434952de79efb2162eef8167beb44c54528",
+          "target_sha256": "b8d9412a4ffd4ca1d5d57d0991656434952de79efb2162eef8167beb44c54528"
+        },
+        {
+          "path": "locale/en.json",
+          "source_sha256": "fa1394da71da1fe32dd509c27fb32ec7c6d2aa339f8c8452b30808db765a196c",
+          "target_sha256": "fa1394da71da1fe32dd509c27fb32ec7c6d2aa339f8c8452b30808db765a196c"
+        },
+        {
+          "path": "locale/zh.json",
+          "source_sha256": "7393f6bdb532bf530ee0b01a701951afe084a7d3163faa78a579eff493c1c9b1",
+          "target_sha256": "7393f6bdb532bf530ee0b01a701951afe084a7d3163faa78a579eff493c1c9b1"
+        },
+        {
+          "path": "package.json",
+          "source_sha256": "a8aca401a2db09cd0ebcca57dde79c6293c019ac708226a9bd707667f4a2fbda",
+          "target_sha256": "b3d8ea4fd71de7a391f66126f0952883c8c6e1c58dda786eb0588a93ba9671dd"
+        },
+        {
+          "path": "pyproject.toml",
+          "source_sha256": "2b12779a07f1384de7b64c0645ae6c836c2eaabf8e6f61f7b47ba8cd7d7a9d88",
+          "target_sha256": "2b12779a07f1384de7b64c0645ae6c836c2eaabf8e6f61f7b47ba8cd7d7a9d88"
+        },
+        {
+          "path": "pytest.ini",
+          "source_sha256": "26249dba94e304a6cf544bc93d27e4ded17585157968d8c77677b988ed2d2de6",
+          "target_sha256": "26249dba94e304a6cf544bc93d27e4ded17585157968d8c77677b988ed2d2de6"
+        },
+        {
+          "path": "scripts/availability_sweep.py",
+          "source_sha256": "5b5d11a2f1870d8a58733220eccb1094794799d986170237fb550eb4947d0197",
+          "target_sha256": "5b5d11a2f1870d8a58733220eccb1094794799d986170237fb550eb4947d0197"
+        },
+        {
+          "path": "scripts/build_codex_plugin.py",
+          "source_sha256": "8a20adbc420d535616b41f124918840818e6fa8358c517ae2e4d7eb068ac7e83",
+          "target_sha256": "8a20adbc420d535616b41f124918840818e6fa8358c517ae2e4d7eb068ac7e83"
+        },
+        {
+          "path": "scripts/check_named_symbols.py",
+          "source_sha256": "e61e1d5a4d4dc7f0348c6a469c8c5f0be2c2a6c7c22addb5af0037c42335bcc6",
+          "target_sha256": "e61e1d5a4d4dc7f0348c6a469c8c5f0be2c2a6c7c22addb5af0037c42335bcc6"
+        },
+        {
+          "path": "scripts/verify_release.py",
+          "source_sha256": "995d6ee360357f2191edea2d9309193a4b15fab34b24a41c195d146c3728d8d3",
+          "target_sha256": "995d6ee360357f2191edea2d9309193a4b15fab34b24a41c195d146c3728d8d3"
+        },
+        {
+          "path": "tests/__init__.py",
+          "source_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "target_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        {
+          "path": "tests/bank_fixtures.py",
+          "source_sha256": "fe344802de52ff88d65c428d4f6a7caf92deadee4d3989df92862819d80f8cef",
+          "target_sha256": "fe344802de52ff88d65c428d4f6a7caf92deadee4d3989df92862819d80f8cef"
+        },
+        {
+          "path": "tests/conftest.py",
+          "source_sha256": "e068d04ca462f370af1b06ba70c0e5ee42be10f78b64add401639ac6440ec94a",
+          "target_sha256": "e068d04ca462f370af1b06ba70c0e5ee42be10f78b64add401639ac6440ec94a"
+        },
+        {
+          "path": "tests/insurance_fixtures.py",
+          "source_sha256": "1d12fc5c81b078a99e15913a4ade98fa605e79d3b42cad2f5b5e0e6fd4926c2b",
+          "target_sha256": "1d12fc5c81b078a99e15913a4ade98fa605e79d3b42cad2f5b5e0e6fd4926c2b"
+        },
+        {
+          "path": "tests/test_audit_contracts.py",
+          "source_sha256": "28909618a55bfc16514de67670d07e3477f521dcbdd4a497551b9e00fdba2806",
+          "target_sha256": "28909618a55bfc16514de67670d07e3477f521dcbdd4a497551b9e00fdba2806"
+        },
+        {
+          "path": "tests/test_autoprovider.py",
+          "source_sha256": "3c11d2afd8b058d291330839601ff19893667dfc8356a22d4afa5c5bbc73c428",
+          "target_sha256": "3c11d2afd8b058d291330839601ff19893667dfc8356a22d4afa5c5bbc73c428"
+        },
+        {
+          "path": "tests/test_availability_sweep.py",
+          "source_sha256": "7181509b5516fd1b7806df7c33b58d47678a3d83790f302484cddd957a8ea561",
+          "target_sha256": "7181509b5516fd1b7806df7c33b58d47678a3d83790f302484cddd957a8ea561"
+        },
+        {
+          "path": "tests/test_balance_templates.py",
+          "source_sha256": "a41f2b8e2511d62b5e4284e5fbc99a2a4bfc666dfa01ce9f91e053ce8a7868fe",
+          "target_sha256": "a41f2b8e2511d62b5e4284e5fbc99a2a4bfc666dfa01ce9f91e053ce8a7868fe"
+        },
+        {
+          "path": "tests/test_bank_capital.py",
+          "source_sha256": "6b465c100c475cbc7fe25a5e1cba9355fd443734893e43935fd882842859df54",
+          "target_sha256": "6b465c100c475cbc7fe25a5e1cba9355fd443734893e43935fd882842859df54"
+        },
+        {
+          "path": "tests/test_bank_operating.py",
+          "source_sha256": "c2c755a9c08f909434ad9d9cdd5e1cd602d0063e571b4aeb5cbd54dd885191b9",
+          "target_sha256": "c2c755a9c08f909434ad9d9cdd5e1cd602d0063e571b4aeb5cbd54dd885191b9"
+        },
+        {
+          "path": "tests/test_business_drivers_audit.py",
+          "source_sha256": "15f9453d1a495f7bfd324d3043e96e9c0ad22ed101d419aa3e7099829b672bdf",
+          "target_sha256": "15f9453d1a495f7bfd324d3043e96e9c0ad22ed101d419aa3e7099829b672bdf"
+        },
+        {
+          "path": "tests/test_cashflow_regressions.py",
+          "source_sha256": "d57985b544651077ef9ec74fa883fe8c269bbaab4dafd17bcd4411d7755e4c7a",
+          "target_sha256": "d57985b544651077ef9ec74fa883fe8c269bbaab4dafd17bcd4411d7755e4c7a"
+        },
+        {
+          "path": "tests/test_caveats.py",
+          "source_sha256": "3aeba450a69843027fad6b54f74fe7399b4843237096605e77fb554ed3c40250",
+          "target_sha256": "3aeba450a69843027fad6b54f74fe7399b4843237096605e77fb554ed3c40250"
+        },
+        {
+          "path": "tests/test_charts.py",
+          "source_sha256": "6f9e5b9fd57da2eb61f0bea4c659b8c908b11f70c222e634430bec19f9efa2ff",
+          "target_sha256": "6f9e5b9fd57da2eb61f0bea4c659b8c908b11f70c222e634430bec19f9efa2ff"
+        },
+        {
+          "path": "tests/test_cli_fixes.py",
+          "source_sha256": "85869483a6ec0b7b0a65013e05c63aa424270ffa301e0001aeb0b1c55c37af25",
+          "target_sha256": "85869483a6ec0b7b0a65013e05c63aa424270ffa301e0001aeb0b1c55c37af25"
+        },
+        {
+          "path": "tests/test_coal_business.py",
+          "source_sha256": "73b921687b6472224dabb6e15f45bf827bf2912d2ad9a4e5e80cabced2794843",
+          "target_sha256": "73b921687b6472224dabb6e15f45bf827bf2912d2ad9a4e5e80cabced2794843"
+        },
+        {
+          "path": "tests/test_coal_integration.py",
+          "source_sha256": "2ad6800240839efd5f3ecdda2d0b1f8429e1a34e1df1369e8218c5b1bc1f6aa6",
+          "target_sha256": "2ad6800240839efd5f3ecdda2d0b1f8429e1a34e1df1369e8218c5b1bc1f6aa6"
+        },
+        {
+          "path": "tests/test_coal_reserves.py",
+          "source_sha256": "019909bdc291911dcc275460d8c87d31d7767c901b66062989acc662bc8a451c",
+          "target_sha256": "019909bdc291911dcc275460d8c87d31d7767c901b66062989acc662bc8a451c"
+        },
+        {
+          "path": "tests/test_coal_succession.py",
+          "source_sha256": "2e015b733401bb0018c1036657b4d059105853b63b69b781e8a616dc678653b3",
+          "target_sha256": "2e015b733401bb0018c1036657b4d059105853b63b69b781e8a616dc678653b3"
+        },
+        {
+          "path": "tests/test_codex_plugin.py",
+          "source_sha256": "87c01b06d93cf8ec24226665757d5ab33dfca6b9e23a38eb95656b55c0918b61",
+          "target_sha256": "87c01b06d93cf8ec24226665757d5ab33dfca6b9e23a38eb95656b55c0918b61"
+        },
+        {
+          "path": "tests/test_config.py",
+          "source_sha256": "7902a1d54b0e87b63beb2689e84c3b60397648b7965e4abb62d27770f19669a8",
+          "target_sha256": "7902a1d54b0e87b63beb2689e84c3b60397648b7965e4abb62d27770f19669a8"
+        },
+        {
+          "path": "tests/test_data_quality_audit.py",
+          "source_sha256": "6769689bee65fe851ae491d3af43c5cc667cffe43cc388efd0f3869f2f88e26d",
+          "target_sha256": "6769689bee65fe851ae491d3af43c5cc667cffe43cc388efd0f3869f2f88e26d"
+        },
+        {
+          "path": "tests/test_debt_evidence.py",
+          "source_sha256": "ad479e5fe5e2e2d6582d7048c55e3be21b4fdb7dfae9f3f6e64dacd2cf6e8376",
+          "target_sha256": "ad479e5fe5e2e2d6582d7048c55e3be21b4fdb7dfae9f3f6e64dacd2cf6e8376"
+        },
+        {
+          "path": "tests/test_debt_trial.py",
+          "source_sha256": "7fd65dd07bdbfd428dafc5e8f56e28545f779f68c21db695c0bf04ef21f801f0",
+          "target_sha256": "7fd65dd07bdbfd428dafc5e8f56e28545f779f68c21db695c0bf04ef21f801f0"
+        },
+        {
+          "path": "tests/test_diagnostics.py",
+          "source_sha256": "5b815bf1537a2b2e897502aae2e6748b855ec9e3630750da02c51b778b48b12a",
+          "target_sha256": "5b815bf1537a2b2e897502aae2e6748b855ec9e3630750da02c51b778b48b12a"
+        },
+        {
+          "path": "tests/test_disclosed_coal.py",
+          "source_sha256": "fec5c5be37b6f8908fc84acf91976cdf770f314eb8859f01bc90d431566d8895",
+          "target_sha256": "fec5c5be37b6f8908fc84acf91976cdf770f314eb8859f01bc90d431566d8895"
+        },
+        {
+          "path": "tests/test_driver_models.py",
+          "source_sha256": "422456de320573d17d9638befed6323d9dd37bf38688c8a4d7f320f853bd745f",
+          "target_sha256": "422456de320573d17d9638befed6323d9dd37bf38688c8a4d7f320f853bd745f"
+        },
+        {
+          "path": "tests/test_etf.py",
+          "source_sha256": "600acecd1b88b1915f6903ad39ca381279bd3e5e6e4b5dfa11ce11b2811a6f5c",
+          "target_sha256": "600acecd1b88b1915f6903ad39ca381279bd3e5e6e4b5dfa11ce11b2811a6f5c"
+        },
+        {
+          "path": "tests/test_followup_fixes.py",
+          "source_sha256": "7e9ffbc3476a1e0341c2831450d007cf0f4fc126adb41fbfb15028ae04671416",
+          "target_sha256": "7e9ffbc3476a1e0341c2831450d007cf0f4fc126adb41fbfb15028ae04671416"
+        },
+        {
+          "path": "tests/test_funding_contract.py",
+          "source_sha256": "d75e7d1ebfb7847424704aa75cb538e9766ced80333e9275f10151c2a2fd8e7b",
+          "target_sha256": "d75e7d1ebfb7847424704aa75cb538e9766ced80333e9275f10151c2a2fd8e7b"
+        },
+        {
+          "path": "tests/test_history_status.py",
+          "source_sha256": "b9d27a455aa12c8410fe4e40d1b365b636c0e363db2aedc659507a0ecc2e3952",
+          "target_sha256": "b9d27a455aa12c8410fe4e40d1b365b636c0e363db2aedc659507a0ecc2e3952"
+        },
+        {
+          "path": "tests/test_hk_shares.py",
+          "source_sha256": "912dbda99b9626766419ee5e869dbf3d843c6aa7ce71c7d26315fc94eff148ae",
+          "target_sha256": "912dbda99b9626766419ee5e869dbf3d843c6aa7ce71c7d26315fc94eff148ae"
+        },
+        {
+          "path": "tests/test_identity_industry.py",
+          "source_sha256": "7fc9a5bd993058097da04f32389ef96b9c7544a9b1442e9ea7597cc3430c3aee",
+          "target_sha256": "7fc9a5bd993058097da04f32389ef96b9c7544a9b1442e9ea7597cc3430c3aee"
+        },
+        {
+          "path": "tests/test_industry_panel.py",
+          "source_sha256": "6c1b8657290a6e98a872a3c6e4473f021fb51a9244382d53fcf4b9b168d68772",
+          "target_sha256": "6c1b8657290a6e98a872a3c6e4473f021fb51a9244382d53fcf4b9b168d68772"
+        },
+        {
+          "path": "tests/test_input_caveats.py",
+          "source_sha256": "c14508fa0df8632c4ddc9bdae35da4a171e2e86e0aba35a57c5ff39045fb537c",
+          "target_sha256": "c14508fa0df8632c4ddc9bdae35da4a171e2e86e0aba35a57c5ff39045fb537c"
+        },
+        {
+          "path": "tests/test_insurance_data.py",
+          "source_sha256": "21250fb4b62102d4c95eeae3cd1d32b8e1e95c95022353dd0747147773987a8f",
+          "target_sha256": "21250fb4b62102d4c95eeae3cd1d32b8e1e95c95022353dd0747147773987a8f"
+        },
+        {
+          "path": "tests/test_insurance_parts.py",
+          "source_sha256": "99bc8cd8868b5a3c64cb030e5182f494e4057d334119e325d125f75a39afbe5b",
+          "target_sha256": "99bc8cd8868b5a3c64cb030e5182f494e4057d334119e325d125f75a39afbe5b"
+        },
+        {
+          "path": "tests/test_investor_tax.py",
+          "source_sha256": "d3acc470b91e54780016e3404f0597dcab5984c9eefc84f9daf53da00e5d73d0",
+          "target_sha256": "d3acc470b91e54780016e3404f0597dcab5984c9eefc84f9daf53da00e5d73d0"
+        },
+        {
+          "path": "tests/test_mineral_disclosures.py",
+          "source_sha256": "07cd959c973e2db7d65113644bf8b6901445007a912e54e1b26bc8a749abe24c",
+          "target_sha256": "07cd959c973e2db7d65113644bf8b6901445007a912e54e1b26bc8a749abe24c"
+        },
+        {
+          "path": "tests/test_nuclear_business.py",
+          "source_sha256": "496906c667b54efa9b7d91e4be5b53adc3b88095756a04b913dcc3bdf5161054",
+          "target_sha256": "496906c667b54efa9b7d91e4be5b53adc3b88095756a04b913dcc3bdf5161054"
+        },
+        {
+          "path": "tests/test_nuclear_cashflow.py",
+          "source_sha256": "7c3a824d6fee709ba471cb592e18cc531fb7b98266d6b543cb39c956eb4bb077",
+          "target_sha256": "7c3a824d6fee709ba471cb592e18cc531fb7b98266d6b543cb39c956eb4bb077"
+        },
+        {
+          "path": "tests/test_nuclear_project_returns.py",
+          "source_sha256": "e1da88b715d79a69a904b9bf92c96e17b5f6a7a35e332500a0bff534b5cb8728",
+          "target_sha256": "e1da88b715d79a69a904b9bf92c96e17b5f6a7a35e332500a0bff534b5cb8728"
+        },
+        {
+          "path": "tests/test_nuclear_timing_guard.py",
+          "source_sha256": "998b7ac617642b2dc189fc83e83dceaa7b39c3f8671c19a5ac70466ab1559905",
+          "target_sha256": "998b7ac617642b2dc189fc83e83dceaa7b39c3f8671c19a5ac70466ab1559905"
+        },
+        {
+          "path": "tests/test_oil_disclosures.py",
+          "source_sha256": "bb5fca629cd2e8578caf99aca86317830971a4ecf28bc600fd5a085c92532cff",
+          "target_sha256": "bb5fca629cd2e8578caf99aca86317830971a4ecf28bc600fd5a085c92532cff"
+        },
+        {
+          "path": "tests/test_oss_tool_paths.py",
+          "source_sha256": "53eb68d83db50e25c746a51abda809abff3a40ee6c1014721534f46e7a40d479",
+          "target_sha256": "53eb68d83db50e25c746a51abda809abff3a40ee6c1014721534f46e7a40d479"
+        },
+        {
+          "path": "tests/test_pit.py",
+          "source_sha256": "882ffcb5f351a958de72b0fb18c2059ac78bec05e70cc8c6f89baa96098dbd24",
+          "target_sha256": "882ffcb5f351a958de72b0fb18c2059ac78bec05e70cc8c6f89baa96098dbd24"
+        },
+        {
+          "path": "tests/test_pit_models.py",
+          "source_sha256": "b693f9344ab7c98c026a29e82c153f779e10c4d4da2a7a23b3c403fc216d7ebe",
+          "target_sha256": "b693f9344ab7c98c026a29e82c153f779e10c4d4da2a7a23b3c403fc216d7ebe"
+        },
+        {
+          "path": "tests/test_pit_reconstruction.py",
+          "source_sha256": "c1da6f447471bb43cf2ce436be7ee2aec44690d20f548a81d9d7aef2a273fa8d",
+          "target_sha256": "c1da6f447471bb43cf2ce436be7ee2aec44690d20f548a81d9d7aef2a273fa8d"
+        },
+        {
+          "path": "tests/test_policy.py",
+          "source_sha256": "b2d734687f81b9f19ee950651986b825891ace13b49d4c935fa5cb8cb06aa925",
+          "target_sha256": "b2d734687f81b9f19ee950651986b825891ace13b49d4c935fa5cb8cb06aa925"
+        },
+        {
+          "path": "tests/test_portfolio.py",
+          "source_sha256": "3a38a630478961dbc73c78820e0f0ead15996f805e016ae1c32eb1565e987c06",
+          "target_sha256": "3a38a630478961dbc73c78820e0f0ead15996f805e016ae1c32eb1565e987c06"
+        },
+        {
+          "path": "tests/test_portfolio_config.py",
+          "source_sha256": "6f1317c53138d28e7e79fb0edd11b32867782898cf83961055384a2a77c0938f",
+          "target_sha256": "6f1317c53138d28e7e79fb0edd11b32867782898cf83961055384a2a77c0938f"
+        },
+        {
+          "path": "tests/test_portfolio_history.py",
+          "source_sha256": "d1691e939fea41ab7544e15fa169247cf526dfcd35ea3e1af346cbce1d0aca88",
+          "target_sha256": "d1691e939fea41ab7544e15fa169247cf526dfcd35ea3e1af346cbce1d0aca88"
+        },
+        {
+          "path": "tests/test_projection_paths.py",
+          "source_sha256": "bfe2d4dca928e3cc1a7d6b37fde780ae335082406d4478037b63739ca2929163",
+          "target_sha256": "bfe2d4dca928e3cc1a7d6b37fde780ae335082406d4478037b63739ca2929163"
+        },
+        {
+          "path": "tests/test_reit_adjustments.py",
+          "source_sha256": "79294c3a93e17510e2f19d968564224137c90b74c4c777ea786aba901d51bccc",
+          "target_sha256": "79294c3a93e17510e2f19d968564224137c90b74c4c777ea786aba901d51bccc"
+        },
+        {
+          "path": "tests/test_reit_conditional.py",
+          "source_sha256": "2aad137de10b01eb82748d7a0b9382011921e2b21aef9238673ab0b7080ae1d9",
+          "target_sha256": "2aad137de10b01eb82748d7a0b9382011921e2b21aef9238673ab0b7080ae1d9"
+        },
+        {
+          "path": "tests/test_reit_data.py",
+          "source_sha256": "8472b7c2ee1b7a88526e99e2128491152ef3c646bbe599f4c0504b338a23cf36",
+          "target_sha256": "8472b7c2ee1b7a88526e99e2128491152ef3c646bbe599f4c0504b338a23cf36"
+        },
+        {
+          "path": "tests/test_reit_failures.py",
+          "source_sha256": "c590801e40abb13e69522550526b78ea6da59a04018cac0faa450eb1959ee369",
+          "target_sha256": "c590801e40abb13e69522550526b78ea6da59a04018cac0faa450eb1959ee369"
+        },
+        {
+          "path": "tests/test_reit_growth.py",
+          "source_sha256": "0137eb4e8b027b559354773c2c5c5f0eb6ac956f58d7050820dd43f86ae57579",
+          "target_sha256": "0137eb4e8b027b559354773c2c5c5f0eb6ac956f58d7050820dd43f86ae57579"
+        },
+        {
+          "path": "tests/test_reit_p1_classification.py",
+          "source_sha256": "5c7ca8415f4d3a9d0569d0e4aa640d6a060f22eeb7ea5d3f5c1415e138d5c8f7",
+          "target_sha256": "5c7ca8415f4d3a9d0569d0e4aa640d6a060f22eeb7ea5d3f5c1415e138d5c8f7"
+        },
+        {
+          "path": "tests/test_reit_report.py",
+          "source_sha256": "1b355215e966f237f624d1349f4e7084703c6f25dc085c6629f6f086ec22980d",
+          "target_sha256": "1b355215e966f237f624d1349f4e7084703c6f25dc085c6629f6f086ec22980d"
+        },
+        {
+          "path": "tests/test_reit_source_chain_terms.py",
+          "source_sha256": "212cb543a8392d82d007c3516857682aabd1eacddc1f7f5c4fdcb25fd81cfaf7",
+          "target_sha256": "212cb543a8392d82d007c3516857682aabd1eacddc1f7f5c4fdcb25fd81cfaf7"
+        },
+        {
+          "path": "tests/test_reit_valuation.py",
+          "source_sha256": "e576c30b4613076c092908646e0a7f2520374dc744e056fb22bcb47929ec30ed",
+          "target_sha256": "e576c30b4613076c092908646e0a7f2520374dc744e056fb22bcb47929ec30ed"
+        },
+        {
+          "path": "tests/test_report_batch2.py",
+          "source_sha256": "2350981e11e2c537186cfa16be9a2dd2533b0b8daff4fa13d6af5fe5f2d7a980",
+          "target_sha256": "2350981e11e2c537186cfa16be9a2dd2533b0b8daff4fa13d6af5fe5f2d7a980"
+        },
+        {
+          "path": "tests/test_report_review_fixes.py",
+          "source_sha256": "b638442e02dbdd062f8bbb4c7eea1940f4495852aa36f4726c659572fb409bfb",
+          "target_sha256": "b638442e02dbdd062f8bbb4c7eea1940f4495852aa36f4726c659572fb409bfb"
+        },
+        {
+          "path": "tests/test_report_smoke.py",
+          "source_sha256": "4acc46b4d9f6f87ab14ff2dd1f14858711ad325f94190866dc9aab43a22b03de",
+          "target_sha256": "4acc46b4d9f6f87ab14ff2dd1f14858711ad325f94190866dc9aab43a22b03de"
+        },
+        {
+          "path": "tests/test_roic.py",
+          "source_sha256": "ce6bef79709b25fa7741e74af8c6d391992a0dd1b250c8f18a39113cd29904b1",
+          "target_sha256": "ce6bef79709b25fa7741e74af8c6d391992a0dd1b250c8f18a39113cd29904b1"
+        },
+        {
+          "path": "tests/test_round2_changes.py",
+          "source_sha256": "6a80366e42593bf05422177169d89c12ad885d27a32b5f41ff9a4bffd38a43e4",
+          "target_sha256": "6a80366e42593bf05422177169d89c12ad885d27a32b5f41ff9a4bffd38a43e4"
+        },
+        {
+          "path": "tests/test_sec_roe_scope.py",
+          "source_sha256": "259368689f3c9cd1559be834bba1f04738ce2975b7de10275d4cd61415fc297e",
+          "target_sha256": "259368689f3c9cd1559be834bba1f04738ce2975b7de10275d4cd61415fc297e"
+        },
+        {
+          "path": "tests/test_selection.py",
+          "source_sha256": "912ae06119473dd018231090346fb6fe3089d2c1b356cb9f0c647ef152494a74",
+          "target_sha256": "912ae06119473dd018231090346fb6fe3089d2c1b356cb9f0c647ef152494a74"
+        },
+        {
+          "path": "tests/test_sg_financials.py",
+          "source_sha256": "b430ecf47a73c9ab091031b8b66ae4a18a1f9bfc041892f0051de3826bd78fb6",
+          "target_sha256": "b430ecf47a73c9ab091031b8b66ae4a18a1f9bfc041892f0051de3826bd78fb6"
+        },
+        {
+          "path": "tests/test_sg_identity.py",
+          "source_sha256": "ac76c573191d5253c0faa9304f1aca28612c66a480be0491675d98c83893e085",
+          "target_sha256": "ac76c573191d5253c0faa9304f1aca28612c66a480be0491675d98c83893e085"
+        },
+        {
+          "path": "tests/test_sg_round6.py",
+          "source_sha256": "2edd92f7b9587bc1c985108478c07a5759dab3fbca31cad1cc60e72b410ff9d1",
+          "target_sha256": "2edd92f7b9587bc1c985108478c07a5759dab3fbca31cad1cc60e72b410ff9d1"
+        },
+        {
+          "path": "tests/test_tech_calibration.py",
+          "source_sha256": "03e817eb6c4445e29f33a5b3a19d52d00616b8cd8937918c498bbd5b648af5f1",
+          "target_sha256": "03e817eb6c4445e29f33a5b3a19d52d00616b8cd8937918c498bbd5b648af5f1"
+        },
+        {
+          "path": "tests/test_tech_cycle.py",
+          "source_sha256": "29c42937d50c394a3802b665e732f8e08158c0e173e20ab5b55ff0770154e6a8",
+          "target_sha256": "29c42937d50c394a3802b665e732f8e08158c0e173e20ab5b55ff0770154e6a8"
+        },
+        {
+          "path": "tests/test_tech_growth_guard.py",
+          "source_sha256": "08e81fa22716a155883d2129a9f4cb94db88da66ed8398d3d4291887aabb708b",
+          "target_sha256": "08e81fa22716a155883d2129a9f4cb94db88da66ed8398d3d4291887aabb708b"
+        },
+        {
+          "path": "tests/test_tech_industry.py",
+          "source_sha256": "bbd140f0196ce44190ee43a2fde04cf2dae47d712b9022c4d1524b6ea818fb29",
+          "target_sha256": "bbd140f0196ce44190ee43a2fde04cf2dae47d712b9022c4d1524b6ea818fb29"
+        },
+        {
+          "path": "tests/test_tech_linked_path.py",
+          "source_sha256": "04146a5517f88bb08dee22b1f3e1dfe532882d5f396ec1bb9e924cba7785f2cf",
+          "target_sha256": "04146a5517f88bb08dee22b1f3e1dfe532882d5f396ec1bb9e924cba7785f2cf"
+        },
+        {
+          "path": "tests/test_tech_output.py",
+          "source_sha256": "1487a3b9359e12ba97426d9de2fc1b4cca1a454dc5d48ed9de92f5758e9ca5cc",
+          "target_sha256": "1487a3b9359e12ba97426d9de2fc1b4cca1a454dc5d48ed9de92f5758e9ca5cc"
+        },
+        {
+          "path": "tests/test_tech_reverse.py",
+          "source_sha256": "e8c8439d95c9578ae05d8f690e1c50f1f156dda58459ed8729e148d6965412c1",
+          "target_sha256": "e8c8439d95c9578ae05d8f690e1c50f1f156dda58459ed8729e148d6965412c1"
+        },
+        {
+          "path": "tests/test_ttm_period_alignment.py",
+          "source_sha256": "3a1ba0edc71f6ad37d33bb4c836ecd78601bfb6c9769b1392356f84ed08aa146",
+          "target_sha256": "3a1ba0edc71f6ad37d33bb4c836ecd78601bfb6c9769b1392356f84ed08aa146"
+        },
+        {
+          "path": "tests/test_unit_sales.py",
+          "source_sha256": "d4f57f5a894f1de792911d25531adbe79adcd32b34ea3245814c56b3bba13ecb",
+          "target_sha256": "d4f57f5a894f1de792911d25531adbe79adcd32b34ea3245814c56b3bba13ecb"
+        },
+        {
+          "path": "tests/test_us_identity.py",
+          "source_sha256": "00a380532eed325e69af935c32f273e3c8939bd8c0bafa0949bc861f9bfe16c7",
+          "target_sha256": "00a380532eed325e69af935c32f273e3c8939bd8c0bafa0949bc861f9bfe16c7"
+        },
+        {
+          "path": "tests/test_us_peers.py",
+          "source_sha256": "40c5879a756311f4135476911c2f9f20f78c95fdb811318fedb321717862abf7",
+          "target_sha256": "40c5879a756311f4135476911c2f9f20f78c95fdb811318fedb321717862abf7"
+        },
+        {
+          "path": "tests/test_valuation.py",
+          "source_sha256": "83c2035a567a836a3294108a9eb47eaf7e2e5e07b40a926d42985c3991efb124",
+          "target_sha256": "83c2035a567a836a3294108a9eb47eaf7e2e5e07b40a926d42985c3991efb124"
+        },
+        {
+          "path": "tests/test_valuation_consistency.py",
+          "source_sha256": "c58a32844cb4a91013d8202f27509fcb39572098bf5f2d26331d5823c9c0555b",
+          "target_sha256": "c58a32844cb4a91013d8202f27509fcb39572098bf5f2d26331d5823c9c0555b"
+        },
+        {
+          "path": "tests/test_versions_hurdles.py",
+          "source_sha256": "97d33fcd1fc94797345eac5612e5b5e9869a2686af3201802142f95cf612ea89",
+          "target_sha256": "97d33fcd1fc94797345eac5612e5b5e9869a2686af3201802142f95cf612ea89"
+        },
+        {
+          "path": "tests/test_workbench.py",
+          "source_sha256": "206a6688f30b2eef83891a645f681623f4960632ccc5578015b32c51d52a6b05",
+          "target_sha256": "206a6688f30b2eef83891a645f681623f4960632ccc5578015b32c51d52a6b05"
+        },
+        {
+          "path": "tests/test_workbench_coal.py",
+          "source_sha256": "6e3a0eabc7c1a15d6ffed102051477b22ba072573b6ad9652f71dfa29ee4a25b",
+          "target_sha256": "6e3a0eabc7c1a15d6ffed102051477b22ba072573b6ad9652f71dfa29ee4a25b"
+        },
+        {
+          "path": "tests/test_workbench_investor_tax.py",
+          "source_sha256": "e0f44800bfb14b7be1e1acf8c72572387306b4c21203659b42fd1bcca93b38b1",
+          "target_sha256": "e0f44800bfb14b7be1e1acf8c72572387306b4c21203659b42fd1bcca93b38b1"
+        },
+        {
+          "path": "tests/test_workbench_project_return.py",
+          "source_sha256": "51903622937593ebf32c7d816e6d5d3eb65c10ebde6881037f000944e890e9c4",
+          "target_sha256": "51903622937593ebf32c7d816e6d5d3eb65c10ebde6881037f000944e890e9c4"
+        },
+        {
+          "path": "tests/test_workbench_roic.py",
+          "source_sha256": "9e2704b013302897fe268c269ca00da2d2b7941858c85192f80185a9574a9956",
+          "target_sha256": "9e2704b013302897fe268c269ca00da2d2b7941858c85192f80185a9574a9956"
+        },
+        {
+          "path": "tests/test_yahoo_dates.py",
+          "source_sha256": "6159e2a582a1d052e176015a8a9ede9a2b87da0263e933647d498fb368a35190",
+          "target_sha256": "6159e2a582a1d052e176015a8a9ede9a2b87da0263e933647d498fb368a35190"
+        },
+        {
+          "path": "tests/workbench.test.mjs",
+          "source_sha256": "23f5d435151d382c5305bd3c65aac7205eac5d1c943f5072b70fd8e6f92aa96a",
+          "target_sha256": "23f5d435151d382c5305bd3c65aac7205eac5d1c943f5072b70fd8e6f92aa96a"
+        }
+      ]
+    },
+    "git-situation-board": {
+      "import_file_count": 9,
+      "changed_paths": [
+        "README.md"
+      ],
+      "history_tree_coverage": 2,
+      "history_trees": [
+        {
+          "source_commit": "202ce01f97758f0cb0980d6f9b394cbc5d9305de",
+          "tree": "623a46324eef462f67f9e3d40eeba0d67e2936ad"
+        },
+        {
+          "source_commit": "05d66ba9009fc22a8ba6a3878ea6102975c2ad73",
+          "tree": "187705cad789c3a2685aeeac3446657d5a8d3f1f"
+        }
+      ],
+      "files": [
+        {
+          "path": "LICENSE",
+          "source_sha256": "ddde4b66d58baf1fd03c25de3688cd8648e0eb031805750f8e5b04b81fd09589",
+          "target_sha256": "ddde4b66d58baf1fd03c25de3688cd8648e0eb031805750f8e5b04b81fd09589"
+        },
+        {
+          "path": "README.md",
+          "source_sha256": "5ab2c7c21a474ff4cf452496ae781dcc0592fedce246b3746ba6ee2b736a90a1",
+          "target_sha256": "9e9108fd737317568e166f29791625a6185725a1ac4834bd5a7937c7418b660d"
+        },
+        {
+          "path": "client.js",
+          "source_sha256": "f2ae1ec7f21fc8400ab66d8ecaa61f0f4e216529f85abbba3c3907200c2103b9",
+          "target_sha256": "f2ae1ec7f21fc8400ab66d8ecaa61f0f4e216529f85abbba3c3907200c2103b9"
+        },
+        {
+          "path": "cordis.patch.yml",
+          "source_sha256": "65f35e39e398ed2f2ea3b9998d7b609533edba8918a72889860678f0da7a3d7d",
+          "target_sha256": "65f35e39e398ed2f2ea3b9998d7b609533edba8918a72889860678f0da7a3d7d"
+        },
+        {
+          "path": "icon.svg",
+          "source_sha256": "df923d7ce3fd823b6ae796402c97142abd54ea6cd8a5044a9a283cc2e4635ca3",
+          "target_sha256": "df923d7ce3fd823b6ae796402c97142abd54ea6cd8a5044a9a283cc2e4635ca3"
+        },
+        {
+          "path": "index.js",
+          "source_sha256": "c006806918e7c9622197530ff15111001f4db23f768cb65d34e2eca9bba9cd8d",
+          "target_sha256": "c006806918e7c9622197530ff15111001f4db23f768cb65d34e2eca9bba9cd8d"
+        },
+        {
+          "path": "locale/en.json",
+          "source_sha256": "766b06845524310036322c5208a15038646b2b4505863ab4f2606dc3c6ffc66e",
+          "target_sha256": "766b06845524310036322c5208a15038646b2b4505863ab4f2606dc3c6ffc66e"
+        },
+        {
+          "path": "locale/zh.json",
+          "source_sha256": "c4ee1fc57a1fd9500895d8d4f080ddb9b9f846b302a149d08a359586f570219e",
+          "target_sha256": "c4ee1fc57a1fd9500895d8d4f080ddb9b9f846b302a149d08a359586f570219e"
+        },
+        {
+          "path": "package.json",
+          "source_sha256": "264edcdf8c912404504b1a082d2863947ff3ff01d5efab871a8825f2f2770213",
+          "target_sha256": "264edcdf8c912404504b1a082d2863947ff3ff01d5efab871a8825f2f2770213"
+        }
+      ]
+    },
+    "kline-board": {
+      "import_file_count": 10,
+      "changed_paths": [
+        "README.md"
+      ],
+      "history_tree_coverage": 3,
+      "history_trees": [
+        {
+          "source_commit": "6a0e7e5361f9146db37065fbfe8cde0d17146e38",
+          "tree": "50b785469e819566c66bd8e0483839ba2403a306"
+        },
+        {
+          "source_commit": "202ce01f97758f0cb0980d6f9b394cbc5d9305de",
+          "tree": "5931e0e3d940ea335c0394eda7dcdd5e39e0ec17"
+        },
+        {
+          "source_commit": "05d66ba9009fc22a8ba6a3878ea6102975c2ad73",
+          "tree": "c20210e355f703d3cf11fc3c0a68f81070d71026"
+        }
+      ],
+      "files": [
+        {
+          "path": "LICENSE",
+          "source_sha256": "ddde4b66d58baf1fd03c25de3688cd8648e0eb031805750f8e5b04b81fd09589",
+          "target_sha256": "ddde4b66d58baf1fd03c25de3688cd8648e0eb031805750f8e5b04b81fd09589"
+        },
+        {
+          "path": "README.md",
+          "source_sha256": "3c9c8bde68bc0a767824812765be65ecab3e40b9c43c12d358004ba8dfc10af4",
+          "target_sha256": "9a2a207e769ac6a5b1e7669fa40e8b9044a7240c95afabeaf4183c5f450eb933"
+        },
+        {
+          "path": "client.js",
+          "source_sha256": "28aab1500b0180ef636276c1f7f4e3bb52d4aecc6bc22938357dd378f7ee52a7",
+          "target_sha256": "28aab1500b0180ef636276c1f7f4e3bb52d4aecc6bc22938357dd378f7ee52a7"
+        },
+        {
+          "path": "cordis.patch.yml",
+          "source_sha256": "ec35e0b6d191079dcb5a2d38407f44269db6c620c187779f640f92195bea7502",
+          "target_sha256": "ec35e0b6d191079dcb5a2d38407f44269db6c620c187779f640f92195bea7502"
+        },
+        {
+          "path": "icon.svg",
+          "source_sha256": "89892a7bc57feb86427fe0fd17882a61db714336a5e9e2e93b9324f874eed76f",
+          "target_sha256": "89892a7bc57feb86427fe0fd17882a61db714336a5e9e2e93b9324f874eed76f"
+        },
+        {
+          "path": "index.js",
+          "source_sha256": "f513eb887a41e4d20b16747edce587692596dddb719d20a98aa5cbbb28e4870c",
+          "target_sha256": "f513eb887a41e4d20b16747edce587692596dddb719d20a98aa5cbbb28e4870c"
+        },
+        {
+          "path": "locale/en.json",
+          "source_sha256": "8b9f2b9e0e500ed437f8dcde7deaaaee281abdbce2c7db27264929eb0eb1c424",
+          "target_sha256": "8b9f2b9e0e500ed437f8dcde7deaaaee281abdbce2c7db27264929eb0eb1c424"
+        },
+        {
+          "path": "locale/zh.json",
+          "source_sha256": "39f6824031a9445eb0078edd5c658e673652b81126619be051b7599a5afe0252",
+          "target_sha256": "39f6824031a9445eb0078edd5c658e673652b81126619be051b7599a5afe0252"
+        },
+        {
+          "path": "package.json",
+          "source_sha256": "5617c37ea8a562f6065e9abb36b67f32d63eb6e093b96048cc1ace9a769d6d1d",
+          "target_sha256": "5617c37ea8a562f6065e9abb36b67f32d63eb6e093b96048cc1ace9a769d6d1d"
+        },
+        {
+          "path": "sync_kline.py",
+          "source_sha256": "357ce182a733b230800b9d25e8b062dd7a75229cf3d6f574b1a3b654cf607687",
+          "target_sha256": "357ce182a733b230800b9d25e8b062dd7a75229cf3d6f574b1a3b654cf607687"
+        }
+      ]
+    }
+  },
+  "xborder_original_history_preserved": 24,
+  "skill": {
+    "source": "<DSH_HOME>/skills/codex-foreman/SKILL.md",
+    "destination": "skills/codex-foreman/SKILL.md",
+    "sha256": "8ca117dd0ae7e3b666a9018d027455d97a9167b84daeff21b5e3d3a63c177582",
+    "method": "byte-for-byte copy; original retained"
+  },
+  "entry_document_relative_links_checked": [
+    "README.md",
+    "PUBLISHING.md",
+    "engine\\data\\manual\\README.md",
+    "README.md",
+    "git-situation-board\\README.md",
+    "kline-board\\README.md"
+  ]
+}

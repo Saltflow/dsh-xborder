@@ -23,3 +23,12 @@ docs/llm/portfolio_backtest_round3_20261129.md
 docs/llm/design_validation_portfolio_20261129.md
 docs/llm/pit_validation_round[456]_20261130.md
 engine/data/portfolio.local.yaml
+
+# Local task output and package artifacts
+**/codex-jobs/
+*.tgz
+**/node_modules/
+**/.venv/
+**/.tmp/
+**/cache/
+**/analysis/

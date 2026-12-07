@@ -247,10 +247,10 @@ ETF 指数估值历史需要 `pandas`、`openpyxl`（中证指数代码列表，
 ## 源码分发 / 本地安装
 
 通过 Git 源码或本地 tarball 分发，不需要注册或登录 npm。
-本次开源范围仅为 XBorder，不包含 monorepo 的其他插件。`private: true` 保留，禁止发布到 npm registry；它与源码许可及远端仓库可见性是独立事项。
+本仓库为独立的 XBorder 源码；本次只完成本地拆分，尚未创建或发布新远端。`private: true` 保留，禁止发布到 npm registry；它与源码许可及远端仓库可见性是独立事项。
 
 ```bash
-cd packages/xborder             # 从 dsh-plugins 仓库根目录进入包
+cd <path-to-dsh-xborder>         # 进入本仓库根目录
 npm pack --dry-run               # 先检查打包内容
 npm run pack                    # 生成 dist/dsh-xborder-1.4.0.tgz
 ```
@@ -258,9 +258,9 @@ npm run pack                    # 生成 dist/dsh-xborder-1.4.0.tgz
 - `npm pack` 生成的是可安装的 npm tarball，内含 `index.js`、`client.js`、`engine/`、
   locale、icon 和 README。
 - 包名为 `dsh-xborder`，仅用于 Git 或本地安装。
-- monorepo 源码位于 [dsh-plugins/packages/xborder](https://github.com/Saltflow/dsh-plugins/tree/main/packages/xborder)；远端访问仍取决于仓库权限，本准备工作不改变远端可见性。
-- DSH 安装目录应指向 `packages/xborder` 的绝对路径，或安装该包生成的 tarball；monorepo 根目录不是插件包。
-- 本地开发 Python 环境为本包 `.venv`；运行仓库根目录测试时会自动选用它。原 standalone 不再作为安装、打包或测试根。
+- 仓库根目录即 XBorder 包；package.json 中的新远端地址仅为未来目标占位，尚未验证或配置为 Git remote。
+- 新安装可选择本仓库根目录的绝对路径或其 tarball；现有 profile 仍指向旧 monorepo 包，本次未迁移安装。
+- 本地开发 Python 环境为本包 `.venv`；运行仓库根目录测试时会自动选用它。也可设置 `XBORDER_TEST_PYTHON` 复用外部解释器。
 
 ## 配置
 
@@ -375,4 +375,4 @@ XBorder 代码按 [MIT License](LICENSE) 提供。第三方公告、行情数字
 
 情景估值和研究输出不构成投资建议，不保证准确性、完整性或收益；使用者须独立核实资料、假设和适用性，并自行作出投资决策。
 
-数据来自东方财富、SEC、Yahoo 等公开接口及公开披露，仅用于研究示例，不构成投资建议，也不构成对上游数据的再分发授权。统一说明见仓库 [DATA_NOTICE.md](../../docs/DATA_NOTICE.md)（安装归档可查阅[在线版本](https://github.com/Saltflow/dsh-plugins/blob/main/docs/DATA_NOTICE.md)）；本节同时保留归档内可读的完整边界。
+数据来自东方财富、SEC、Yahoo 等公开接口及公开披露，仅用于研究示例，不构成投资建议，也不构成对上游数据的再分发授权。统一说明见仓库 [DATA_NOTICE.md](docs/DATA_NOTICE.md)（安装归档可查阅下方声明）；本节同时保留归档内可读的完整边界。

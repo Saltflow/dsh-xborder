@@ -1,6 +1,7 @@
 # XBorder 开发边界
 
-- 权威源码与打包根为本 monorepo 的 packages/xborder；本地 standalone 已由验收方删除，旧路径不存在，回滚使用 monorepo 历史和 docs 中的迁移收据。
+- 权威源码与打包根为本独立仓库根目录；从 monorepo 拆分保留历史，来源及验证见 docs/split-plan-20261207.md。旧仓库与已安装 profile 路径保持不变。
+- 交付前运行 npm run check、npm test、npm run pack:check；可用 XBORDER_TEST_PYTHON 指定外部 Python。
 - 用户 2026-11-12 撤回重型报告研究方案；只保留小插件原有取数、计算及主营/行业识别修复。
 - 不得默认搜索年报、中报、季报和重组报告，不得让文本模型重读整套报告作为计算前置条件。
 - 优先复用结构化财务接口、缓存、本地有来源的 KPI；不新增后台刷新、定时任务或交易执行。
