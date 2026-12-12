@@ -95,7 +95,11 @@ python -m xborder export <symbol> --json <envelope.json> --out <report.md> [--of
 | `partial_output` | 三行齐全，按行披露缺口 | 两条路径均 `blocked`，保留阻断原因 |
 | `unavailable` | 空对象，另须有 `reit.refusal` | 两条路径均 `blocked` |
 
-- `income.historical_paid` 区分实派 TTM 和非 TTM 的观测区间，`annual_available` 区分已披露四季与年化估计，`forward_12m` 为未来十二个月条件估算。每行保留 `per_unit`、`rate`、`period_start`、`period_end`（均可空）、`status`、布尔 `estimated`，有据时附 `basis` 和 `reason`。收益率为对应期间金额除以有效现价，不能一律年化。行不可用则金额为空，金额或有效现价缺失则率为空。
+**分派率主口径为 `income.annual_available`。** 508091 的**年化可供分配率（TTM）5.59%** 来自四季披露，每份 0.2651 元，期间 2025-10-01 至 2026-09-30，`status=reported_ttm`，`estimated=false`。年化估计和参照值须按原状态标明，不能标为已披露 TTM。TEK 的 overlay 和摘要按此约定取值，字段契约不变，不新增 `primary` 字段。
+
+- `income.historical_paid` 仅补充实际支付情况，区分 `paid_ttm` 与 `observed_interval_not_ttm`。本例 2026 年 1–9 月实派率 4.40%（非 TTM、未年化），不得年化或与可供分配率并列比较。
+- `income.forward_12m` 为未来十二个月条件预测，本例为 5.03%（`conditional_calendar_estimate`）。实派和预测都不能替代缺失的主口径。
+- 每行保留 `per_unit`、`rate`、`period_start`、`period_end`（均可空）、`status`、布尔 `estimated`，有据时附 `basis` 和 `reason`。收益率为对应期间金额除以有效现价，不能一律年化。行不可用则金额为空，金额或有效现价缺失则率为空。
 - `lifecycle` 按有限权利到期清算，`five_year` 按第五年出售份额，须有独立退出折现及可转让依据。两者不互填。路径 `status=conditional` 须有终点 `horizon`、`solver_status` 和非空 `hurdle_prices`。仅 `unique` 可有年率 `irr`，`unreliable/multiple_roots_possible` 不选根。阻断或不适用时 `irr`、`hurdle_prices` 均为 null，可给 `reason`。
 - `hurdle_prices[r].price` 已扣买入费用，`cost_exceeds_value=true` 时必须为 null。禁止用原件 `formula_price` 替代。角色利率仅供折现对照，不构造股票区间。
 - `assumptions` 保留有效 `growth/payout/exit_discount_rate` 和 `payment_schedule`（`quarter_end/report_lag`）。核对 `J.assumptions._disclosure`、`fee_basis`、`cash_basis`、`growth_estimate`、`term_scenarios` 和路径现金流，明确成本未核、代理权重、趋势可用性与实际采用值。
@@ -149,14 +153,16 @@ python -m xborder export <symbol> --json <envelope.json> --out <report.md> [--of
 |---|---|---|
 | `stock.json` · 中国神华 `1088.HK` | 12 月 11 日 39.30 HKD/股，财报币 CNY。基准 7% 为 36.02996 HKD，`hold`，需跌约 8.32%，IRR 约 6.37% | 第 40 行“0. 价格纪律” |
 | `etf.json` · `510880.SS` | 12 月 11 日 3.412 元/份，指数 `000015`，基准 7% 为 3.27230 元，`hold`。三档无 IRR，低高档无分类 | 第 17 行“1. 指数当前估值与现金流” |
-| `reit.json` · `508091` | `conditional`，东方财富 HTTP 502 后改用 Yahoo 观察价 4.746 元/份（2026-12-11 14:56:41 北京时间，未经交易有效性核验）。生命周期 / 五年出售 IRR 为 1.37% / −4.91%，两条路径的 5%、7%、9% 门槛价均有值 | 第 59 行“三口径分派率”、第 108 行“双 IRR 与 hurdle 价格（条件估算）”、第 120 行“现金流摘要” |
+| `reit.json` · `508091` | **主口径为年化可供分配率（TTM）5.59%**（2025-10-01 至 2026-09-30，`reported_ttm`）。历史实派 4.40% 仅补充（非 TTM、未年化）。未来十二个月条件预测为 5.03%。本次使用已过期的 Yahoo 缓存报价 | 第 59 行“三口径分派率”下第 61 行“分派率主口径”，第 110 行“双 IRR 与 hurdle 价格（条件估算）”，第 122 行“现金流摘要” |
 
 先核对固定样例，再验证拒绝路径、披露和实际运行结果。
 
 1. 用 Draft 2020-12 和日期格式检查器校验 Schema 与三包。解压原件逐项核对证券、版本、币种、角色、情景或期限、来源和提示。逐文件验摘要，逐条核对标题行。重跑实时数据不能代替固定原件回放。
 2. 反例覆盖缺基准、混入第二产品、ETF 填 IRR、FCFF 填股东 IRR、无价 REIT 填分派率、成本超值仍出价、旧价复活、跨币比较、利率键重复、路径越界、原件篡改及错行索引。区分结构拒绝、语义拒绝和仅停用索引。
 3. 检查正常、显式替代及不可替代三类结果。逐项对照 JSON、报告、面板和摘要中的原因、来源日期及影响。模拟中断写入，确认无半包和误读旧包。配方扩展启用后，用同一输入改变门槛及一项有效驱动，对照计算输入、角色价格和报告，拒绝只改标签。
-4. 已取得 508091 的真实 `conditional` 双路径样例。核对 `A08` 备源提示、Yahoo 来源的 `stale=false` 和 `refresh_failed=false`，以及区间实派率 4.40%（非 TTM）、四季可供分配率 5.59% 和未来十二个月预测分派率 5.03%。两条路径均为 `solver_status=unique`。按 5%、7%、9% 顺序，生命周期（2051-03-30）费后门槛价为 3.2892、2.7702、2.3765 元/份，五年出售（2031-12-12）为 3.1300、2.8985、2.6902 元/份。分别回查清算与出售回款 0.5567、2.6391 元/份。ETF 无 IRR 属于模型边界，UI 临时状态无原件可导。离线回放不能替代新命令、真实来源或 DSH 面板验收。
+4. 检查 508091 报告“分派率主口径”标题下的“年化可供分配率（TTM）”标注，按 `reit.income.annual_available` 核对每份 0.2651 元、5.59%、起止日 2025-10-01 和 2026-09-30、`reported_ttm` 及 `estimated=false`。若将非 TTM 实派 4.40% 标为主分派率、年化或与主口径并列比较，验收失败。5.03% 须标为条件预测。
+5. 核对 `A08` 备源和 `A01` 过期提示。东方财富无缓存，改用 Yahoo 缓存观察价 4.746 元/份（2026-12-11 14:56:41 北京时间，未经交易有效性核验）。Yahoo 来源为 `stale=true`、`refresh_failed=false`，仅作样例回放，不据此触发。
+6. 508091 的两条路径均为 `conditional`、`solver_status=unique`，生命周期 / 五年出售 IRR 为 1.37% / −4.91%。按 5%、7%、9% 顺序，生命周期（2051-03-30）费后门槛价为 3.2892、2.7702、2.3765 元/份，五年出售（2031-12-12）为 3.1300、2.8985、2.6902 元/份。分别回查清算与出售回款 0.5567、2.6391 元/份。ETF 无 IRR 属于模型边界，UI 临时状态无原件可导。离线回放不能替代新命令、真实来源或 DSH 面板验收。
 
 ## 10. XBorder 实现清单
 
