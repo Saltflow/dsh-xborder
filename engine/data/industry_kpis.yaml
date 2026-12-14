@@ -2,6 +2,29 @@ version: 1
 # Curated, explicitly sourced operating metrics.  These are NOT auto-derived
 # from the standard financial statements.  A missing/partial series stays
 # partial; the report must never imply 7-year coverage from one observation.
+# Holding-company disclosures, amounts in reporting currency. No model mapping.
+holding_policy:
+  growth: {low: 0.0, base: 0.02, high: 0.03}
+  extra_investment: 0
+  reason: "2026-12-14 控股回款情景假设。延续上轮零增长、温和增长、较高增长三种试算，增速从第二期延续至永续期。常规投入含在净回款内，显式期额外注资默认无，可按年修改。"
+holding_facts:
+  "0006.HK":
+    currency: HKD
+    annual: "2025-12-31"
+    balance: "2026-06-30"
+    published: "2026-08-31"
+    declared: [0.78, 2.04]
+    disposal_gain: 11286000000
+    exits:
+      - {asset: UKPN, payments: 3570000000, interest: 0.40}
+    payments:
+      - {paid: "2026-09-22", dps: 0.78}
+    assumption: "UKPN 的股息及股东贷款利息合计按持股比例粗分并移除。英国铁路退出影响、税费与利息变化未单独拆出，假定净影响相抵。净现金按面值单列，期后仅扣列明股息，未核实其余用途。"
+    sources:
+      - https://www.powerassets.com/documents/en/InvestorRelations/Documents/Annual%20Results%202025/E_2025_Annual_Results_Announcement.pdf
+      - https://www.powerassets.com/documents/en/InvestorRelations/Documents/Annual%20Report%202025/PAHAR2025_e22.pdf#page=28
+      - https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0408/2026040800063.pdf#page=23
+      - https://www.powerassets.com/documents/en/InvestorRelations/Documents/Interim_2026/PAHIR2026_e.pdf
 companies:
   "600519.SS":
     profile: baijiu

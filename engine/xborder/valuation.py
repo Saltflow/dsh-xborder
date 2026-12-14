@@ -472,6 +472,8 @@ def price_for_hurdle(projection: Projection, hurdle: float) -> float | None:
     pv = sum(flow / ((1.0 + hurdle) ** discount_year(projection,index))
              for index, flow in enumerate(flows, start=1))
     pv += terminal / ((1.0 + hurdle) ** discount_year(projection,len(years)))
+    if projection.terminal_mode == "holding":
+        pv += projection.bridge["opening_cash_per_share"]
     if fcff:
         shares = years[-1].shares
         if shares is None or not isfinite(shares) or shares <= 0:
@@ -780,6 +782,19 @@ def _implied_metrics(
 
     hurdle = chain.settings.buy_hurdle
     notes: list[str] = []
+    if chain.profile == "holding":
+        p = chain.projection()
+        balance = current - p.bridge["opening_cash_per_share"] if current is not None else None
+        if balance and balance > 0:
+            calls = sum(r["extra_investment"] * 1e8 / p.years[0].shares / (1+hurdle)**r["discount_years"]
+                        for r in p.bridge["operating_path"])
+            first = p.bridge["operating_path"][0]["remittance"] * 1e8 / p.years[0].shares
+            if first > 0:
+                required = hurdle - first / (balance + calls)
+                if required > -1:
+                    return required, None, None, []
+                return None, None, None, ["隐含回款增速不高于 -100%，超出该模型的适用范围。"]
+        return None, None, None, ["现价扣净现金后或首年净回款非正，未反推增长。"]
     if chain.driver_active:
         profile = chain.profile or ""
         growth_key = _GROWTH_LIKE_DRIVERS.get(profile)
@@ -1068,6 +1083,8 @@ def _driver_sensitivity_rows(
             continue
         label = LABELS.get(key, key)
         change = f"{step:g}万元/吨" if profile == "unit_sales" else f"{step*100:g}pp"
+        if key == "first_remittance":
+            change = f"{step:g}亿财报币"
         tests.append((label, key, -step, f"-{change} {label}"))
         tests.append((label, key, step, f"+{change} {label}"))
     # Explicit perturbations, not caps: expose the new capital-efficiency and

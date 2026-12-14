@@ -492,6 +492,8 @@ class ReportBundle:
         self.model_failure = [text for text in self.model_failure if text not in old_debt_text]
         self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07", "H01", "G01", "D01", "SEC_ROE_SCOPE")]
         receipts = [] if self.target.company.is_etf else [*input_caveats(self.target, debt_used), *capital_allocation(self.target)["caveats"]]
+        if self.industry.get("profile") == "holding" and self.industry["tier2"].get("caveats"):
+            receipts = [c for c in receipts if c["code"] != "D01"]
         cash_receipts = [c for c in self.driver_model.get("caveats", []) if c.get("action") == "assume_cash"]
         if cash_receipts:
             receipts = [c for c in receipts if c["code"] != "A03"] + cash_receipts

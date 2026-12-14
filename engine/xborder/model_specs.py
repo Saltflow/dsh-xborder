@@ -8,6 +8,8 @@ from .model_versions import fingerprint
 
 SCENARIOS = ("low", "base", "high")
 LABELS = {
+    "first_remittance": "首年剩余持股净回款", "remittance_growth": "此后年度净回款增速",
+    "extra_investment": "预测期额外注资", "opening_cash": "期初净现金（净债务填负）",
     "revenue_growth": "收入增速", "net_margin": "净利率",
     "reinvestment_roe": "再投资ROE", "price_factor": "售价/基期售价",
     "gas_price_factor": "气价/基期气价", "cost_factor": "成本/基期成本",
@@ -32,6 +34,12 @@ FUNDING = ("issue_price_fin", "available_cash_fin")
 # Formula documentation is next to the registered calculator contract. The
 # actual substituted inputs and outputs are emitted by that calculator.
 SPECS = {
+    "holding": dict(name="投资控股 · 净现金与剩余持股回款", required="应占损益、已收股息、经营净现金、最新现金及贷款、处置和期后派息、股本",
+        keys=("first_remittance", "remittance_growth", "extra_investment", "opening_cash"),
+        paths=("extra_investment",), axes=("first_remittance", "remittance_growth", 1., .01),
+        formulas=["首年回款参考 = 年度经营净现金 + 投资活动已收股息 − 已退出资产回款。应占利润只作核对。",
+                  "每股现金 = [首年净回款 × (1+增速)^(年序−1) − 本年额外注资] ÷ 股本",
+                  "每股价值 = 期初净现金/股 + 各期现金现值 + 期后回款现值。期后不延续额外注资，净现金及其利息不重复计价。"]),
     "statement": dict(name="盈利与再投资股东现金代理", required="同口径收入、归母利润、权益、现金、股本",
         keys=("revenue_growth", "net_margin", "reinvestment_roe", *FUNDING,
               "transition_years", "perpetual_growth"),
@@ -127,6 +135,8 @@ def catalog():
             unit = "倍" if name in FACTOR_KEYS else "%"
             if name in SPECS["unit_sales"]["keys"]:
                 unit = "吨/年" if name == "sales_tonnes" else "万元/吨"
+            if key == "holding" and name != "remittance_growth":
+                unit = "亿财报币"
             if name in FUNDING:
                 unit = "财报币/股" if name == "issue_price_fin" else "财报币"
             if name == "finding_cost_cny_boe":

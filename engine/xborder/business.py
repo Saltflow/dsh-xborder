@@ -50,7 +50,10 @@ def overview(bundle, model):
         return None
     projections = {s: bundle.valuations[s].projection for s in SCENARIOS}
     hurdle = bundle.hurdles["buy"]
-    if model == "coal":
+    if model == "holding":
+        from .holding import card_for
+        card = card_for(bundle, projections, hurdle)
+    elif model == "coal":
         card = coal_card(bundle, projections, hurdle)
     elif model == "oil_gas":
         card = oil_card(bundle, projections)

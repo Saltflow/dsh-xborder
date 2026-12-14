@@ -340,18 +340,20 @@ function summarize(bundle) {
     pointInTimeWarning: sourceText('ttm_point_in_time_warning'),
   }
   const ttmProvenance = Object.values(ttmFields).some(value => value !== null) ? ttmFields : null
-  const modes = ['perpetual', 'equity_reinvestment', 'finite_explicit_zero', 'exhaustible', 'coal_finite', 'nuclear_lifecycle']
+  const modes = ['holding', 'perpetual', 'equity_reinvestment', 'finite_explicit_zero', 'exhaustible', 'coal_finite', 'nuclear_lifecycle']
   const basisLabels = { fcff: 'FCFF 代理', fcfe: 'FCFE 代理', dps: 'DPS' }
   const validTerminal = bundle?.valuation_basis !== 'unavailable' &&
     modes.includes(base.terminal_mode) && Object.hasOwn(basisLabels, base.cash_flow_basis) &&
-    (base.terminal_mode !== 'nuclear_lifecycle' || base.cash_flow_basis === 'fcfe') &&
+    (!['nuclear_lifecycle','holding'].includes(base.terminal_mode) || base.cash_flow_basis === 'fcfe') &&
     (base.terminal_mode !== 'finite_explicit_zero' || base.cash_flow_basis === 'dps')
   const mode = validTerminal ? base.terminal_mode : null
   const basis = validTerminal ? base.cash_flow_basis : null
   const model = bundle?.workbench?.recipe?.model_id ?? bundle?.driver_model?.profile
   const fixedDividends = model === 'insurance_sotp' && mode === 'perpetual' && basis === 'dps' && base.perpetual_growth === 0
   let terminalBasis = null
-  if (mode === 'nuclear_lifecycle' && basis === 'fcfe') {
+  if (mode === 'holding' && basis === 'fcfe') {
+    terminalBasis = '控股净现金仅在期初计入一次，剩余持股回款按情景增速延续'
+  } else if (mode === 'nuclear_lifecycle' && basis === 'fcfe') {
     terminalBasis = '核电投产表 · 有限期股东现金流（含融资估算）'
   } else if (mode === 'coal_finite') {
     terminalBasis = bundle?.driver_model?.profile === 'mineral_mining'

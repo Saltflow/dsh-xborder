@@ -1993,3 +1993,22 @@ print(json.dumps([_bundle_json(f()) for f in (exchange_bundle,annual_nim_bundle,
     assert.ok(text(panel).includes(expected.user_text))
   }
 })
+
+test('holding cash and received dividends are visible on the same valuation path', () => {
+  const run = spawnSync(python, ['-B','-c',`import json
+from tests.test_holding import holding
+from xborder.cli import _bundle_json
+print(json.dumps(_bundle_json(holding())))`], {encoding:'utf8',env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'}})
+  assert.equal(run.status,0,run.stderr)
+  const data = JSON.parse(run.stdout)
+  const summary = host.summarize(data)
+  assert.equal(summary.terminalMode,'holding')
+  assert.match(summary.terminalBasis,/期初/)
+  const panel = harness().render('ValuationWorkbench',{workspace:data.workbench,summary,onResult(){},onDirty(){}})
+  for (const label of ['应占合营利润','投资活动收到股息','首年剩余持股净回款','期初净现金','38.86','55.63'])
+    assert.ok(text(panel).includes(label),label)
+  assert.equal(data.charts.composition.reconciled,true)
+  assert.equal(data.charts.valuation.scenarios.base.values['0.07'].quote,data.workbench.prices.base['0.07'])
+  const op = harness().render('OperatingChart', {summary,t:k=>k,scenario:'base',showForecast:true})
+  assert.match(text(op),/持股净回款/)
+})

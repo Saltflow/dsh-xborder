@@ -518,8 +518,12 @@ def build_bundle(
         )
 
     event_set = load_events(target.company.key)
-    assumptions = derive_assumptions(target, settings, event_set)
     industry = build_industry_panel(target, peers, None if target.company.market == "SG" else repo.eastmoney)
+    if industry.get("profile") == "holding":
+        assumptions = Assumptions(target.company.sector, {}, {}, {}, diagnostics=dict(
+            status="not_applicable", reason="控股回款不按合并收入增长或净利率外推"))
+    else:
+        assumptions = derive_assumptions(target, settings, event_set)
     refusals = [c for c in assumptions.diagnostics.get("caveats", []) if c["action"] == "pause_valuation"]
     if "available_cash_fin" in (driver_overrides or {}):
         refusals = [c for c in refusals if c["code"] != "A03"]
@@ -544,6 +548,10 @@ def build_bundle(
     if sg_financial and industry.get("profile") == "bank" and driver_model is None:
         driver_model = dict(profile="bank", profile_label="银行", status="unavailable", scenarios={},
                             reason="银行模型入口停止：季度NIM、信用减值及平均贷款等经营 KPI 未核验；未用工业财务代理替代")
+    if (driver_model or {}).get("profile") == "holding":
+        for scenario, inputs in driver_model["scenarios"].items():
+            setattr(assumptions, scenario, dict(inputs["drivers"]))
+        assumptions.rationale = driver_model["scenarios"].get("base", {}).get("calibration", {})
     if (driver_model or {}).get("profile") == "tech_cycle":
         from dataclasses import replace
         from .tech_research import HORIZON

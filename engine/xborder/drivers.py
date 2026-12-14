@@ -46,8 +46,9 @@ from .paths import statement_path
 from .unit_sales import sales_cases, sales_projection
 
 FINITE_MINES = {"coal", "mineral_mining"}
-SUPPORTED = {*FINITE_MINES, "unit_sales", "oil_gas", "insurance_sotp", "insurance", "bank", "nuclear", "nuclear_platform"}
+SUPPORTED = {*FINITE_MINES, "holding", "unit_sales", "oil_gas", "insurance_sotp", "insurance", "bank", "nuclear", "nuclear_platform"}
 PROFILE_DRIVER_LABELS = {
+    "holding": "投资控股 · 净现金与剩余持股回款",
     "coal": "煤炭业务驱动",
     "mineral_mining": "矿产分矿储量与现金流",
     "unit_sales": "售酒量价与归母现金估计",
@@ -473,6 +474,10 @@ def _scenario_dict(
     assumptions: Assumptions,
 ) -> dict[str, DriverScenario] | None:
     """Build low/base/high drivers from the available 7/10-year panel."""
+    if profile == "holding":
+        from .holding import defaults
+        return {s: DriverScenario(label, *defaults(panel["tier2"], s))
+                for s, label in (("low", "悲观"), ("base", "基准"), ("high", "乐观"))}
     if profile in FINITE_MINES:
         # No synthetic split of consolidated earnings into mining and other
         # businesses. Each scenario supplies its own documented cash plan.
@@ -615,6 +620,8 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int 
         if projection.cash_flow_basis == "fcff":
             shares = years[-1].shares
             present = (present - projection.net_debt) / shares if shares else 0.0
+        if horizon == 0 and projection.terminal_mode == "holding":
+            present += projection.bridge["opening_cash_per_share"]
         point_date = (cash_period(projection, horizon).get("period_end") if horizon
                       else projection.bridge.get("valuation_date"))
         points.append(
@@ -986,6 +993,9 @@ def _project(
     panel: dict[str, Any],
     quote_opening: dict | None = None,
 ) -> Projection:
+    if profile == "holding":
+        from .holding import project
+        return project(history, scenario, driver, forecast_years, panel["tier2"])
     if profile == "unit_sales":
         return sales_projection(history, scenario, driver, forecast_years)
     if profile == "insurance_sotp":
@@ -1727,7 +1737,7 @@ def build_driver_model(
                         fcf_conversion="同一季度集团经营现金减购建支出/集团净利润")
             if profile == "bank":
                 item.drivers["payout"] = assumption["payout"]
-            if profile not in (*FINITE_MINES, "unit_sales", "insurance_sotp", "oil_gas", "nuclear", "nuclear_platform"):
+            if profile not in (*FINITE_MINES, "holding", "unit_sales", "insurance_sotp", "oil_gas", "nuclear", "nuclear_platform"):
                 item.drivers["perpetual_growth"] = assumption.get("perpetual_growth", PERPETUAL_GROWTH)
             if profile == "statement":
                 item.drivers["transition_years"] = assumptions.fixed.get("transition_years", 3)
@@ -1746,7 +1756,7 @@ def build_driver_model(
                 projections[scenario] = project(
                     history, profile, scenario, driver, assumptions, forecast_years, scenario_panel,
                 )
-                if projections[scenario].cash_flow_basis != "fcff":
+                if profile != "holding" and projections[scenario].cash_flow_basis != "fcff":
                     from .cashflow import balance_net_debt
                     projections[scenario].net_debt = balance_net_debt(history)
             except (ValueError, TypeError, KeyError, ZeroDivisionError) as error:
@@ -1805,7 +1815,9 @@ def build_driver_model(
         len(metric.get("points") or [])
         for metric in (panel.get("tier2") or {}).get("metrics") or []
     ]
-    if profile == "unit_sales":
+    if profile == "holding":
+        lookback = sum(y.cfo is not None and y.investment_income_cash is not None for y in history.years)
+    elif profile == "unit_sales":
         lookback = sum(str(y.year) in panel["tier2"]["unit_sales_facts"] and y.filing_date is not None
                        and y.filing_date <= history.current_price_date for y in history.years)
     else:

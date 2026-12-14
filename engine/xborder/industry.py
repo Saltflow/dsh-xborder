@@ -642,6 +642,11 @@ def build_industry_panel(
     provider: Any | None = None,
 ) -> dict[str, Any]:
     """Build one report's Tier1 + Tier2 panel without changing valuation."""
+    from .holding import holding_evidence, holding_panel
+    from .identity import normalize_listing
+    if holding_evidence(target):
+        facts = _curated_data().get("holding_facts", {}).get(normalize_listing(target.company.key))
+        return holding_panel(target, provider, facts, _curated_data()["holding_policy"])
     profile = profile_for(target.company)
     conflict = profile_conflict(target.company)
     tier1 = gross_margin_panel(target, peers)

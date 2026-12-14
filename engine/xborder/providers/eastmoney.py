@@ -765,15 +765,35 @@ class EastmoneyProvider:
             raise EmptyStatement(f"Eastmoney HK main indicators returned no rows for {code}")
         annual = [r for r in rows if "/FY" in str(r.get("REPORT_TYPE", ""))]
         annual.sort(key=lambda r: str(r.get("REPORT_DATE", "")))
+        if annual:
+            interims = [dict(end=str(r["REPORT_DATE"])[:10], filed=str(r.get("NOTICE_DATE") or "")[:10])
+                        for r in rows if "/Q6" in str(r.get("REPORT_TYPE")) and r.get("REPORT_DATE")]
+            annual[-1] = dict(annual[-1], interims=interims)
         return annual
 
     def _hk_statement(
         self,
         report_name: str,
         code: str,
-        period_end: date,
+        period_end: date, *, interim=False,
     ) -> dict[str, float | None]:
         date_text = period_end.isoformat()
+        from .hk_cashflow import TABLE
+        if report_name == TABLE:
+            from .hk_cashflow import parse
+            params = dict(reportName=TABLE, columns="ALL",
+                filter=f'(SECUCODE="{code}.HK")(REPORT_DATE=\'{date_text}\')',
+                pageNumber=1, pageSize=1000, source="F10", client="PC")
+            try:
+                response = self.cache.get_json(EM_BASE, params=params, headers={"Referer": EM_REFERER})
+                if response.stale or response.refresh_failed:
+                    raise DataUnavailable("原币现金流过期或刷新失败，未沿用")
+                return parse(response.payload, code, date_text, dict(url=response.url,
+                    retrieved_at=response.retrieved_at, sha256=response.sha256), interim=interim)
+            except DataUnavailable as error:
+                from .hk_statements import Statement
+                return Statement({}, dict(table=TABLE, status="source_failed", period_end=date_text,
+                    reason=str(error), currency=None, fields={}, url=EM_BASE, request=params))
         params = {
             "reportName": report_name,
             "columns": "ALL",
@@ -993,7 +1013,13 @@ class EastmoneyProvider:
                 continue
             income = self._hk_statement(HK_INCOME, code, period_end)
             balance = self._hk_balance(code, period_end)
-            cashflow = self._hk_statement(HK_CASHFLOW, code, period_end)
+            from ..holding import amounts, dominates
+            from .hk_cashflow import TABLE, qualify
+            raw = amounts(income, balance)
+            remittance = dominates(company, raw, _first(row.get("OPERATE_INCOME"), income.get("004001999")),
+                                    _first(income.get("004025002")))
+            cashflow = (qualify(self._hk_statement(TABLE, code, period_end), income, company.financial_currency)
+                        if remittance else self._hk_statement(HK_CASHFLOW, code, period_end))
             receipts = evidence((income, balance, cashflow), company.financial_currency)
             debt_evidence = long_debt(balance)
             if income and fields(income, balance)[0] != "004":
@@ -1053,7 +1079,7 @@ class EastmoneyProvider:
             capex = _first(cashflow.get("005005"))
             dps = None
             dps_note = ""
-            if dividends_paid is not None and shares:
+            if not remittance and dividends_paid is not None and shares:
                 dps = abs(dividends_paid) / shares
                 dps_note = (
                     "derived from cash dividends paid / derived shares; "
@@ -1130,6 +1156,7 @@ class EastmoneyProvider:
                 )
 
             sources = {
+                "equity_method": json.dumps(dict(amounts(income, balance), interims=row.get("interims", []))),
                 "revenue": "eastmoney:HK main indicators",
                 "net_income": "eastmoney:HK income statement (attributable)",
                 "eps": "eastmoney:HK main indicators",
@@ -1164,6 +1191,7 @@ class EastmoneyProvider:
                     debt=debt_evidence["value"],
                     dps=dps,
                     dividends_paid=dividends_paid,
+                    investment_income_cash=cashflow.get("005002"),
                     roe=roe_pct / 100.0 if roe_pct is not None else None,
                     net_margin=(net_income / revenue) if net_income and revenue else None,
                     gross_margin=gross_margin,

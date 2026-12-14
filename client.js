@@ -3038,7 +3038,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${summary.terminalMode === 'nuclear_lifecycle' ? '核电有限运营期现金流现值；显式预测期后继续按投产及还贷表折现' : t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.terminalMode === 'holding' ? '期初净现金按面值单列，后续曲线只含剩余持股回款价值' : summary.terminalMode === 'nuclear_lifecycle' ? '核电有限运营期现金流现值；显式预测期后继续按投产及还贷表折现' : t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -3079,6 +3079,9 @@ window.__ModuleLoader__.load({
       const profile = model?.profile || ''
       const driverLabel = (key, scenario) => {
         const bridge = bridges[scenario] || {}
+        if (profile === 'holding') {
+          return `${key} · 首年每股净回款 ${bridge.operating_path?.[0]?.cash_per_share?.toFixed(2) ?? '—'}`
+        }
         if (profile === 'oil_gas') {
           return `${key} · 油价 ${bridge.price_usd_bbl?.toFixed?.(2) ?? '—'} / 成本 ${bridge.lifting_cost_usd_boe?.toFixed?.(2) ?? '—'} / 产量 ${bridge.production_mmboe?.toFixed?.(1) ?? '—'}`
         }
@@ -3339,7 +3342,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含显式预测期后的现金流' : t(summary.terminalMode === 'finite_explicit_zero' ? 'finiteEnd' : 'driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.terminalMode === 'holding' ? '期初净现金按面值单列，后续曲线只含剩余持股回款价值' : summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含显式预测期后的现金流' : t(summary.terminalMode === 'finite_explicit_zero' ? 'finiteEnd' : 'driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -4114,6 +4117,9 @@ window.__ModuleLoader__.load({
               business.price_currency !== 'CNY' && summary.currentPriceCny != null ? `（${price(summary.currentPriceCny, 'CNY')}）` : '',
               business.price_date ? ` · ${business.price_date}` : '')),
           h('p', { className: 'xb-business-lead' }, business.description),
+          business.reconciliation && h('details', null, h('summary', null, '核对应占利润、实际回款与净现金'),
+            table(['亿 ' + business.financial_currency, '基期全年', '最新报告期'], business.reconciliation),
+            h('p', null, '出售收益不外推，处置款已在存款中。中报现金不翻倍。')),
           dirty && h('p', { className: 'xb-assumption-pending' }, '假设已修改，现值仍为上次计算结果。'),
           h('h3', { className: 'xb-business-rate' }, `按 ${hurdlePercent(business.hurdle)} 折现的${summary.fixedDividends ? '每股普通股分红' : '每股现值'}`),
           h('div', { className: 'xb-business-values', 'aria-label': `${hurdlePercent(business.hurdle)} 每股现值` },
@@ -4295,7 +4301,10 @@ window.__ModuleLoader__.load({
             points: [...displayedRates].sort((a,b) => a-b).map(r => ({ x: r, period: `${editNumber(r*100)}%`, value: output.prices?.[sc]?.[String(r)] })) }),
           h('h4', null, summary.terminalMode === 'finite_explicit_zero' ? '逐年每股分红（财报币）' : '逐年每股现金（财报币，含生命周期尾部）'),
           h(KpiLineChart, { label: `${names[sc]} 每股现金`, unit: summary.currency, points: (output.traces[sc]?.years || []).map(row => ({ period: row.period_end ?? row.year, value: row.cash_per_share })) }),
-          table(['现金流期间', '收入', '利润', '股本', '每股现金'], (output.traces[sc]?.years || []).map(r =>
+          summary.terminalMode === 'holding'
+            ? table(['期间末', '持股回款（亿）', '另投（亿）', '每股净回款'], output.traces[sc].years.map(r =>
+                [r.period_end, editNumber(r.calculation.remittance), editNumber(r.calculation.extra_investment), editNumber(r.cash_per_share)]))
+            : table(['现金流期间', '收入', '利润', '股本', '每股现金'], (output.traces[sc]?.years || []).map(r =>
             [r.period_start && r.period_end ? `${r.period_start} 至 ${r.period_end}` : r.period_end ?? r.year, ...['revenue','net_income','shares','cash_per_share'].map(k => r[k] == null ? '—' : Number(r[k]).toLocaleString(undefined, { maximumFractionDigits: 3 }))])),
           h('p', null, output.traces[sc]?.equation),
           h('details', null, h('summary', null, '实际代入参数及计算明细'), h('pre', null, JSON.stringify(output.traces[sc]?.years.map(row => ({ year: row.year, inputs: row.inputs, calculation: row.calculation })), null, 2))),
@@ -5193,7 +5202,7 @@ window.__ModuleLoader__.load({
                             : 'sell',
                   }),
                 ),
-                valuationUnavailable || summary.driverModel?.profile === 'tech_cycle' || summary.fixedDividends || ['coal_finite','exhaustible'].includes(summary.terminalMode)
+                valuationUnavailable || summary.driverModel?.profile === 'tech_cycle' || summary.fixedDividends || ['holding','coal_finite','exhaustible'].includes(summary.terminalMode)
                   ? null
                   : h('p', { className: 'xb-implied' }, impliedText),
                 h(

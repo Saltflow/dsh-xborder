@@ -43,6 +43,7 @@ _DEFAULT_METRICS = {
     "nuclear": ("fcf", "dps"),
     "nuclear_platform": ("dps", "fcf"),
     "unit_sales": ("fcf",),
+    "holding": ("fcf",),
 }
 
 _ETF_METRICS = {
@@ -171,6 +172,12 @@ def _operating(bundle: ReportBundle, profile: str | None) -> dict[str, Any]:
             label = "归母可用现金"
         unit_kind = "percent" if percent else ("share" if key in ("dps", "eps") else "money")
         history = _history_points(bundle.target, key)
+        if profile == "holding":
+            label = "剩余持股净回款减额外注资"
+            note = "历史为经营净现金加投资活动已收股息，含已售项目。预测仅计剩余项目。"
+            history = [dict(period=str(y.year), period_end=str(y.period_end),
+                            value=y.cfo+y.investment_income_cash if y.cfo is not None and y.investment_income_cash is not None else None)
+                       for y in bundle.target.years]
         forecast = {
             scenario: _forecast_points(result.projection, key, opening_equity)
             for scenario, result in bundle.valuations.items()
@@ -298,7 +305,7 @@ def _sources(bundle: ReportBundle, profile: str | None) -> list[str]:
     elif profile in ("nuclear", "nuclear_platform"):
         tier2 = (bundle.industry or {}).get("tier2") or {}
         add(tier2.get("units") or tier2.get("projects"))
-    elif profile == "insurance_sotp":
+    elif profile in ("holding", "insurance_sotp"):
         card = (bundle.workbench or {}).get("business")
         if isinstance(card, dict):
             add(card.get("sources"))

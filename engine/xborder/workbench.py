@@ -102,6 +102,8 @@ def restore(snapshot):
 
 
 def selected_panel(bundle, model):
+    if bundle.industry.get("profile") == "holding" and model != "holding":
+        raise ValueError("权益法持股不能套用其他行业的营收或盈利模型")
     panel = deepcopy(bundle.industry)
     panel["research_profile"] = panel.get("profile")
     panel["profile"] = model
@@ -184,7 +186,7 @@ def trace(projection, hurdles, fx):
         horizon = len(projection.years)
         terminals[str(rate)] = terminal / scale / (1+rate)**discount_year(projection,horizon) if terminal is not None and scale else None
     return dict(years=result, terminal_pv=terminals,
-        net_cash_per_share=-projection.net_debt/shares if projection.cash_flow_basis == "fcff" else 0,
+        net_cash_per_share=-projection.net_debt/shares if projection.cash_flow_basis == "fcff" else projection.bridge.get("opening_cash_per_share", 0),
         fx=fx, basis=projection.cash_flow_basis, terminal_mode=projection.terminal_mode,
         equation="今日财报币价值=逐年每股现金现值之和+期后价值现值+净现金调整；报价币价值=财报币价值/汇率")
 
@@ -400,7 +402,7 @@ def prepare(bundle, snapshot=None, request=None):
     tax_context = deepcopy((request or {}).get("investor_tax"))
     roic_inputs = deepcopy((request or {}).get("roic_inputs"))
     recipe = dict(snapshot=snapshot, model_id=model, model_version=version(), parameters=parameters, hurdles=display_rates, project_inputs=project_inputs, investor_tax=tax_context, roic_inputs=roic_inputs)
-    return dict(recipe=recipe, result_id=digest(recipe), catalog=catalog(), model=spec, missing=missing,
+    return dict(recipe=recipe, result_id=digest(recipe), catalog=({"holding": spec} if model == "holding" else catalog()), model=spec, missing=missing,
         business=overview(bundle, model) if not (request or {}).get("action") else None,
         investor_tax=investor_tax_summary(bundle, request, rates),
         roic_comparison=roic_comparison(bundle, request, rates),
@@ -492,6 +494,10 @@ def calculate(request):
 
 def _calculate_stock(request):
     bundle = restore(request["snapshot"])
+    target = bundle.target
+    from .holding import holding_evidence
+    if request["model_id"] == "statement" and holding_evidence(target):
+        raise ValueError("权益法持股不能按营业收入估值，缺少应占利润和处置资料的旧快照请重新研究")
     from .caveats import input_caveats
     from .providers.debt import debt_used_by_model
     selected_debt_used = debt_used_by_model(panel=selected_panel(bundle, request["model_id"]),
@@ -582,6 +588,9 @@ def _calculate_stock(request):
         overrides=overrides, project_overrides=projects)
     if not driver or driver.get("status") != "ok":
         raise ValueError((driver or {}).get("reason") or "模型未产生结果")
+    if model == "holding":
+        for scenario, inputs in driver["scenarios"].items():
+            setattr(bundle.assumptions, scenario, dict(inputs["drivers"]))
     for scenario, parameters in request["parameters"].items():
         current = getattr(bundle.assumptions, scenario)
         current.update({k: v for k, v in parameters.items() if k in current and not isinstance(v, list)})

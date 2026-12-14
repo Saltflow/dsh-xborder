@@ -223,7 +223,7 @@ def _bundle_json(bundle: ReportBundle) -> dict:
             if bundle.target.company.is_etf
             else [peer_metrics(peer) for peer in bundle.peers]
         ),
-        "central": None if bundle.target.company.is_etf or not bundle.valuations else central_price_payload(bundle.target),
+        "central": None if bundle.target.company.is_etf or not bundle.valuations or bundle.industry.get("profile") == "holding" else central_price_payload(bundle.target),
         "capital_allocation": None if bundle.target.company.is_etf else capital_allocation(bundle.target),
         "trajectories": (
             None if bundle.target.company.is_etf else _trajectory_payload(bundle)

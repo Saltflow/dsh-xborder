@@ -2260,6 +2260,33 @@ def render_report(bundle: ReportBundle) -> str:
 
 
 def _render_report_body(bundle: ReportBundle) -> str:
+    if bundle.industry.get("profile") == "holding":
+        h = bundle.target
+        lines = [f"# {h.company.name}（{h.company.key}）｜投资控股", "",
+                 f"{h.current_price_date} 报价 {_price(h.current_price, h.company.price_currency)}。{bundle.industry['profile_basis']}", ""]
+        if not bundle.valuations:
+            return "\n".join(lines + [_failure_reason(bundle)])
+        lines.extend(_business_lines(bundle, "holding"))
+        data = bundle.industry["tier2"]
+        lines += [_hurdle_table(bundle), "", "## 应占利润与现金核对", "",
+                  md_table([f"亿 {h.company.financial_currency}", str(h.latest.period_end), data["latest"]["period"]],
+                           overview(bundle, "holding")["reconciliation"]),
+                  "出售收益不外推，处置款已在存款中。中报仅作核对，不按半年翻倍。", "",
+                  f"## 实收与预测（亿 {h.company.financial_currency}，每股金额除外）", "",
+                  md_table(["年", "经营净现金", "投资收到股息", "合计", "年度每股股息", "派息率"],
+                           [[str(y.year), *[_num(v/1e8, 2) if v is not None else "—"
+                                            for v in [y.cfo, y.investment_income_cash, y.cfo+y.investment_income_cash
+                                                      if y.cfo is not None and y.investment_income_cash is not None else None]],
+                             _num(y.dps, 2), _pct(y.payout)] for y in h.years]), ""]
+        for result in bundle.valuations.values():
+            p = result.projection
+            lines += [f"### {result.label} · 回款增长 {_pct(p.perpetual_growth)}", "",
+                      md_table(["期末", "回款", "另投", "每股净回款"],
+                               [[r["period_end"], _num(r["remittance"], 2), _num(r["extra_investment"], 2),
+                                 _num(r["cash_per_share"], 4)] for r in p.bridge["operating_path"]]), ""]
+        lines += [data["policy"]["reason"], "期后按下一期回款除以折现率与增速之差，额外注资仅在预测期扣除。",
+                  "", _sensitivity_table(bundle), "", "## 披露依据", "", *data["facts"]["sources"]]
+        return "\n".join(lines)
     if bundle.driver_model.get("profile") == "tech_cycle" and bundle.driver_model.get("status") == "growth_unmodelled":
         from .tech_output import unmodelled_report
         return unmodelled_report(bundle)
