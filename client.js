@@ -25,6 +25,41 @@ window.__ModuleLoader__.load({
 
     const DICT = {
       zh: {
+        coverageGrade: '覆盖评级 {grade}', referenceGrade: '参考估值 {grade}（非完整内在价值）', ungraded: '未评级',
+        coverageDate: '证据日期 {date}', quoteDate: '报价日期 {date}', coverageBasis: '估值依据 · {basis}',
+        coverageLimits: '适用限制', coverageGaps: '缺项 · {gaps}', coverageEvidence: '来源与口径',
+        weightCoverage: '披露权重 {weight}%', verifiedWeight: '计价权重 {weight}%',
+        referenceRange: '参考区间（{unit}）', scenarioRange: '情景估值（{unit}）',
+        navOnly:'不估值，仅净值参考', navGrade:'净值参考 · 资料评级 {grade}', navOfficial:'官方净值',
+        navArchive:'历史净值复核', navShock:'金价 {change}%', navMissing:'净值参考资料缺失或冲突，已暂停展示。',
+        navQuote:'基金收盘 {price} 元/份。金价 ±5% 为敏感性假设，不预测长期金价。',
+        navPremium:'折溢价 {premium}%', navSpot:'Au99.99 {spot} 元/克',
+        navLimit:'使用基金披露的官方单位净值，未独立复算持仓与负债。',
+        noTradingAdvice: '仅供研究，不构成交易建议。', rangeUnavailable: '评级或三档数据不足，已暂停展示区间。',
+        range_low: '低档', range_base: '中档', range_high: '高档',
+        fund_sensitivity: '敏感性门槛', fund_buy: '买入门槛', fund_sell: '卖出门槛',
+        fundHolding: '{date} 前十持仓覆盖率 {weight}%，未覆盖 {rest}% 按零贡献处理。按费后盈利零增长估算，保留亏损，不放大持仓权重。',
+        fundCost: '年管理费 {management}%，托管费 {custody}%，每份合计 {fee} 元。持仓日外汇局中间价为每 100 港元 {fx} 元，仅核对市值。人民币 EPS 不重复换汇。',
+        fundTrust: '{date} 每单位 NAV {nav} SGD，除分派后 {exNav}，按最新单位数折算退出基准 {anchor} SGD。持仓覆盖率不适用。利息覆盖倍数 {icr} 倍，压力下 {stressed} 倍。',
+        fundCase: '利率压力 +{shock} bp · 净退出 {exit}% · 分派率 {yield}%',
+        fundFixed: '固定中档经营假设的门槛（{unit}）',
+        fundBasis: '利率压力 +{shock} bp，每年末分派 {dpu} SGD，零增长，第 3 年按退出基准的 {exit}% 退出。仅改变折现率。',
+        fundRisk: '浮息压力不含合营借款，退出折让含交易摩擦。管理人最新公告列表变动即暂停重核。',
+        ref_sensitivity: '参考敏感性门槛', ref_buy: '参考买入门槛', ref_sell: '参考卖出门槛',
+        refUnpriced: '未计价权重 {weight}%，按零贡献处理，不放大已计价部分。',
+        refPolicy: '{policy}，按盈利不增长估算。',
+        lifecycle_distributions: '按项目可租面积分摊，逐季折现至各项目到期',
+        lifeIncome: '四季可分配 {annual} 元/份，按季末分派 90%、零增长估算。共 {count} 期，至 {end}。{rows} 行未分类调整保留原桥净额。',
+        lifeQuote: '观测报价 {price} 元/份，仅核对分派率，未核验可成交性。',
+        lifeBackup: 'A08 · 主源不可用，改用 Yahoo',
+        lifeRejected: 'A01 · 缓存已拒用，不参与分派率或估值',
+        lifeNoReject: 'A01 · 本次无拒用缓存记录',
+        stiCash: '近一年实派 {ttm}，分派上限 {cap}，取低值 {net} SGD/份。跟踪损耗 {drag}%，不重复扣费。',
+        stiLimits: '{policy}，按分派零增长估算。缺七年 {indicators}，分派可能减少或停止。',
+        stiSource: 'SGX 除息日与每份实派（SGD） {payments}。STI 股息率观察日 {yieldDate}，基金跟踪期末 {trackingEnd}。',
+        partial_holdings: '部分持仓穿透', official_nav: '官方单位净值', sti_distribution: 'STI 股息率与基金分派',
+        specialized: '专用模型', existing_proxy: '财务代理', etf_index: '指数估值', etf_holdings: '持仓穿透',
+        sg_reit_dpu_nav: '单位分派与资产净值', lifecycle: '生命周期', five_year: '五年退出',
         reitOverview: '基金概览', reitMetrics: '核心指标', reitTermTable: '期限三档',
         reitResidualTable: '残值敏感性', reitHurdleTable: 'Hurdle 价格', reitCash: '分派与现金流',
         reitEditor: '假设编辑器', reitEvidence: '缺口与来源', reitAdvanced: '高级：快照',
@@ -71,8 +106,8 @@ window.__ModuleLoader__.load({
         reitFailed: 'REIT 重算失败', reitTerms: '成立日 / 存续期 / 份额',
         navLabel: '跨市场投研',
         title: '跨市场投研',
-        subtitle: '输入公司代码，比较跨市场同行的历史经营与估值，并计算 hurdle 买入价。',
-        inputLabel: '公司代码',
+        subtitle: '输入证券代码，查看跨市场经营数据、估值区间与覆盖评级。',
+        inputLabel: '证券代码',
         placeholder: '601088 / 600036 / D05.SI / 8306.T',
         run: '开始研究',
         refresh: '刷新数据',
@@ -312,6 +347,46 @@ window.__ModuleLoader__.load({
         peerTableTsr: 'TSR',
       },
       en: {
+        coverageGrade: 'Coverage grade {grade}', referenceGrade: 'Reference valuation {grade} (not full intrinsic value)', ungraded: 'Unrated',
+        coverageDate: 'Evidence date {date}', quoteDate: 'Quote date {date}', coverageBasis: 'Basis · {basis}',
+        coverageLimits: 'Limitations', coverageGaps: 'Missing · {gaps}', coverageEvidence: 'Sources and method',
+        weightCoverage: 'Disclosed weight {weight}%', verifiedWeight: 'Valued weight {weight}%',
+        referenceRange: 'Reference range ({unit})', scenarioRange: 'Scenario values ({unit})',
+        navOnly:'Not valued · NAV reference only', navGrade:'NAV reference · Data grade {grade}', navOfficial:'Official NAV',
+        navArchive:'Historical NAV check', navShock:'Gold {change}%', navMissing:'NAV reference withheld due to missing or conflicting data.',
+        navQuote:'Fund close {price} CNY per unit. The ±5% gold price shocks are sensitivity assumptions, not forecasts.',
+        navPremium:'Premium/discount {premium}%', navSpot:'Au99.99 {spot} CNY/g',
+        navLimit:'The fund discloses NAV per unit. Holdings and liabilities have not been independently reconciled.',
+        noTradingAdvice: 'For research only. This is not trading advice.', rangeUnavailable: 'Range withheld. Check the grade and all three scenarios.',
+        range_low: 'Low', range_base: 'Base', range_high: 'High',
+        fund_sensitivity: 'Sensitivity threshold', fund_buy: 'Buy threshold', fund_sell: 'Sell threshold',
+        holdingsSource: 'Only {years} qualifying years of index history. The top ten holdings on {date} are used with a 70% coverage requirement. Holdings may have changed.',
+        trustSource: 'SGX C38U · Delayed manager quote {price} SGD per unit. Two half-years through {date}, risk update {riskDate}, unit count as of {unitsDate}.',
+        fundHolding: 'Top ten holdings as of {date} cover {weight}%. The uncovered {rest}% contributes zero. Net earnings assume zero growth, retain losses and use original weights.',
+        fundCost: 'Annual management fee {management}%, custody fee {custody}%, total {fee} CNY per unit. The SAFE rate of {fx} CNY per HKD 100 on the holdings date checks market values only. EPS is already in CNY.',
+        fundTrust: 'NAV on {date} was {nav} SGD per unit, {exNav} after distributions. Exit anchor adjusted for latest unit count is {anchor} SGD. Holdings coverage is inapplicable. Interest coverage is {icr}×, falling to {stressed}× under stress.',
+        fundCase: 'Rate shock +{shock} bp · Net exit {exit}% · Yield {yield}%',
+        fundFixed: 'Thresholds at fixed base assumptions ({unit})',
+        fundBasis: 'Rate shock +{shock} bp, year-end distribution {dpu} SGD, zero growth and a year-three exit at {exit}% of the anchor. Only the discount rate changes.',
+        fundRisk: 'Floating-rate stress excludes joint venture debt. The exit discount includes trading costs. New manager notices require review before valuation resumes.',
+        ref_sensitivity: 'Reference sensitivity threshold', ref_buy: 'Reference buy threshold', ref_sell: 'Reference sell threshold',
+        refUnpriced: 'Unpriced weight {weight}%. Assumed zero contribution. Valued holdings are not scaled up.',
+        refPolicy: 'Zero earnings growth assumed under {policy}.',
+        lifecycle_distributions: 'Quarterly distributions weighted by rentable area through each project expiry',
+        lifeIncome: 'Four-quarter distributable amount {annual} CNY per unit. Assumed 90% payout at quarter-end and zero growth over {count} payments through {end}. Original net adjustments retained for {rows} unclassified entries.',
+        lifeQuote: 'Observed {price} CNY per unit for yield checks only. Tradability has not been verified.',
+        lifeBackup: 'A08 · Primary quote unavailable. Yahoo observation used',
+        lifeRejected: 'A01 · Cached quote excluded from yields and valuation',
+        lifeNoReject: 'A01 · No cache rejection recorded for this run',
+        lifeNote: 'Only the discount rate varies. These reference thresholds are not trading advice.',
+        stiCash: 'Paid over 12 months {ttm} SGD per unit, capped at {cap}. The calculation uses {net} SGD per unit. Tracking drag of {drag}% includes fees.',
+        stiSource: 'SGX ex-dividend dates and distributions per unit (SGD) {payments}. STI yield observed on {yieldDate}. Tracking period ended {trackingEnd}.',
+        stiLimits: '{policy} assumes zero distribution growth. Seven years of {indicators} are unavailable. Payments may fall or stop.',
+        stiNote: 'Only the discount rate varies. Reference thresholds are not trading advice.',
+        refNote: 'Only the discount rate varies. All three thresholds use the same after-fee earnings and are for research only.',
+        partial_holdings: 'Partial holdings', official_nav: 'Official NAV', sti_distribution: 'STI yield and fund distributions',
+        specialized: 'Specialized model', existing_proxy: 'Financial proxy', etf_index: 'Index valuation', etf_holdings: 'Holdings valuation',
+        sg_reit_dpu_nav: 'Distributions and NAV per unit', lifecycle: 'Life cycle', five_year: 'Five-year exit',
         reitOverview: 'Fund overview', reitMetrics: 'Key metrics', reitTermTable: 'Three term scenarios',
         reitResidualTable: 'Residual sensitivity', reitHurdleTable: 'Hurdle prices', reitCash: 'Distributions and cash flows',
         reitEditor: 'Assumptions', reitEvidence: 'Gaps and sources', reitAdvanced: 'Advanced: snapshot',
@@ -358,7 +433,7 @@ window.__ModuleLoader__.load({
         reitFailed: 'REIT recalculation failed', reitTerms: 'Founded / Contract term / Units',
         navLabel: 'Cross-market research',
         title: 'Cross-market research',
-        subtitle: 'Enter a ticker to compare historical results across markets, and calculate hurdle buy prices.',
+        subtitle: 'Enter a ticker to explore operating data, valuation ranges and coverage grades across markets.',
         inputLabel: 'Ticker',
         placeholder: '601088 / 600036 / D05.SI / 8306.T',
         run: 'Run research',
@@ -2350,6 +2425,7 @@ window.__ModuleLoader__.load({
             h('time', { className: 'xb-tech-date', dateTime: summary.asOf }, summary.asOf))),
           h('button', { type: 'button', className: 'xb-print-button xb-no-print', onClick: ()=>window.print() }, '导出 PDF')),
         h(Verdict, { summary, t, language }),
+        h(ShareBridgeNote, { caveats: summary.caveats }),
         !valid ? h('aside', { className: 'xb-growth-warning', role: 'status' }, h('strong', null, '未估值 · 缺少现金与融资依据'), h('p', null, gap)) : null,
         section('metrics','核心指标', h('div', { className: 'xb-metrics' },
           h(Metric, { label: '当前价', value: price(summary.currentPrice,summary.priceCurrency), hint: summary.asOf }),
@@ -2381,6 +2457,10 @@ window.__ModuleLoader__.load({
     }
 
     function Verdict({ summary, t, language }) {
+      if (summary.referenceOnly) {
+        return h('section', { className: 'xb-verdict' }, h('strong', null, '降级参考'),
+          h('span', null, '原模型输入不足，代理现值只供核查，不形成交易区间。'))
+      }
       if (summary.driverModel?.profile === 'tech_cycle') {
         const implied = summary.driverModel.techImpliedGrowth || {}
         return h('section', { className: 'xb-verdict' },
@@ -2439,13 +2519,6 @@ window.__ModuleLoader__.load({
         { className: 'xb-growth-warning' },
         h('strong', null, `${t('growthWarning')}（历史默认诊断；当前参数见工作台）`),
         h('p', null, reasons),
-        h(
-          'p',
-          null,
-          `${t('growthBase')}: ${pct(diagnostics.base_growth)} · ${t('growthLow')}: ${pct(
-            diagnostics.low_growth,
-          )} · ${t('growthHigh')}: ${pct(diagnostics.high_growth)}`,
-        ),
       )
     }
 
@@ -2458,7 +2531,6 @@ window.__ModuleLoader__.load({
           `${t('growthQuality')}: ${diagnostics.reason || '—'}`,
         )
       }
-      if (diagnostics.base_growth === undefined || diagnostics.base_growth === null) return null
       const rows = [
         [t('growth7y'), pct(diagnostics.reported_cagr)],
         ...(diagnostics.organic_available
@@ -2466,9 +2538,6 @@ window.__ModuleLoader__.load({
           : []),
         [t('growth2y'), pct(diagnostics.recent_2y_cagr)],
         [t('growthTtm'), pct(diagnostics.latest_yoy)],
-        [t('growthBase'), pct(diagnostics.base_growth)],
-        [t('growthLow'), pct(diagnostics.low_growth)],
-        [t('growthHigh'), pct(diagnostics.high_growth)],
         [t('growthTrendBreak'), diagnostics.trend_break ? t('growthYes') : t('growthNo')],
         [t('growthConfidence'), diagnostics.confidence || '—'],
       ]
@@ -3038,7 +3107,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${summary.terminalMode === 'holding' ? '期初净现金按面值单列，后续曲线只含剩余持股回款价值' : summary.terminalMode === 'nuclear_lifecycle' ? '核电有限运营期现金流现值；显式预测期后继续按投产及还贷表折现' : t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.driverModel?.profile === 'holding' ? '期初净现金按面值单列，后续曲线只含剩余持股回款价值' : summary.terminalMode === 'nuclear_lifecycle' ? '核电有限运营期现金流现值；显式预测期后继续按投产及还贷表折现' : t('driverBeamNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -3342,7 +3411,7 @@ window.__ModuleLoader__.load({
         h(
           'p',
           { className: 'xb-industry-note' },
-          `${summary.terminalMode === 'holding' ? '期初净现金按面值单列，后续曲线只含剩余持股回款价值' : summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含显式预测期后的现金流' : t(summary.terminalMode === 'finite_explicit_zero' ? 'finiteEnd' : 'driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
+          `${summary.driverModel?.profile === 'holding' ? '期初净现金按面值单列，后续曲线只含剩余持股回款价值' : summary.terminalMode === 'nuclear_lifecycle' ? '投产表→经营现金→建设/维护→融资→归母现金；包含显式预测期后的现金流' : t(summary.terminalMode === 'finite_explicit_zero' ? 'finiteEnd' : 'driverDcfNote')} · ${t('driverCurrent')} ${current == null ? '—' : current.toFixed(2)}`,
         ),
       )
     }
@@ -3449,9 +3518,10 @@ window.__ModuleLoader__.load({
     function DriverPanel({ summary, t }) {
       const model = summary?.driverModel
       if (!model) return null
+      const statement = model.profile === 'statement'
       const metricLabels = {
-        revenue_growth: '收入增速',
-        net_margin: '净利率',
+        revenue_growth: statement ? '首年收入增速' : '收入增速',
+        net_margin: statement ? '首年归母净利率' : '净利率',
         gross_margin: '毛利率',
         payout: '派息率',
         price_usd_bbl: '实现油价',
@@ -3461,7 +3531,7 @@ window.__ModuleLoader__.load({
         gross_profit_usd_mm: '毛利 USD mm',
         gross_profit_cny_mm: '毛利 CNY mm',
         usd_cny: 'USD/CNY',
-        net_income_cny_mm: '净利润 CNY mm',
+        net_income_cny_mm: statement ? `首年归母利润（百万 ${summary.currency}）` : '净利润 CNY mm',
         fcff_cny_mm: 'FCFF CNY mm',
         reinvestment_roe: '再投资ROE',
         steady_retention: '终值再投资占下一期盈利比例',
@@ -3469,7 +3539,7 @@ window.__ModuleLoader__.load({
         transition_years: '过渡期（年）',
         price_cny_t: '综合售价',
         unit_cost_cny_t: '单位成本',
-        revenue_cny_mm: '收入 CNY mm',
+        revenue_cny_mm: statement ? `首年收入（百万 ${summary.currency}）` : '收入 CNY mm',
         premium_cny_mm: '保费 CNY mm',
         combined_ratio: 'COR',
         underwriting_profit_cny_mm: '承保利润 CNY mm',
@@ -3502,7 +3572,7 @@ window.__ModuleLoader__.load({
       const metricValue = (key, value) => {
         if (value == null || Number.isNaN(Number(value))) return '—'
         const numeric = Number(value)
-        if (percentKeys.has(key)) return `${(numeric * 100).toFixed(1)}%`
+        if (percentKeys.has(key)) return `${(numeric * 100).toFixed(statement ? 2 : 1)}%`
         return numeric.toLocaleString(undefined, { maximumFractionDigits: 3 })
       }
       const bridges = model.bridges || {}
@@ -3526,7 +3596,7 @@ window.__ModuleLoader__.load({
                 `${t('driverUnavailable')}${model.profileLabel ? `（${model.profileLabel}）` : ''}：${t('valuationUnavailable')}`,
               )
             : null,
-        (model.overrides || []).length
+        !statement && (model.overrides || []).length
           ? h('p', { className: 'xb-industry-note' }, `${t('overrides')}: ${model.overrides.join(', ')}`)
           : null,
         model.history
@@ -4008,7 +4078,7 @@ window.__ModuleLoader__.load({
             ...Object.entries(plan.sources || {}).map(([key, value]) => h('p', {key}, String(value)))))
       }
       const advanced = new Set(['incremental_tax_rate','fcf_conversion','issue_price_fin','available_cash_fin','transition_years','perpetual_growth','loan_rate','debt_fraction'])
-      const business = output.business
+      const business = hasCompanyPrices ? output.business : null
       const draftCard = editor.business || (editor.recipe.model_id === workspace.recipe.model_id ? business : null)
       let projectDraft = projects
       if (solid) {
@@ -4154,7 +4224,7 @@ window.__ModuleLoader__.load({
               '撤销待算修改') : null,
             h('span', { role: 'status' }, message || (dirty ? '有改动待计算。上方现值和情景说明对应上次计算。' : '')))) : null,
         h(business ? 'details' : 'div', { className: business ? 'xb-research-details xb-model-details' : '' },
-        business ? h('summary', null, '模型、逐年假设与折现明细') : h('h2', null, '估值工作台'),
+        business ? h('summary', null, '估值工作台 · 模型、逐年假设与折现明细') : h('h2', null, '估值工作台'),
         business?.sources && h('details', null, h('summary', null, '经营假设的原始资料'),
           ...Object.values(business.sources).filter(s => typeof s === 'string').map((source,i) => {
             const url = source.match(/https?:\/\/[^\s，；）]+/u)?.[0]
@@ -4291,17 +4361,19 @@ window.__ModuleLoader__.load({
         table(['情景', ...displayedRates.map(r => `${(r*100).toFixed(2)}%`)], scenarios.map(sc =>
           [names[sc], ...displayedRates.map(r => {
             const key = String(r)
+            if (output.traces?.[sc]?.valuation_gap) return '不适用'
             const quote = price(output.prices?.[sc]?.[key], currency)
             const cny = output.prices_cny?.[sc]?.[key]
             return currency !== 'CNY' && cny != null ? `${quote}（${price(cny, 'CNY')}）` : quote
           })])),
         ...output.chart_notes.map((note,i) => h('p', { key: `note-${i}`, className: 'xb-industry-note' }, note)),
         ...scenarios.map(sc => h('details', { key: `trace-${sc}` }, h('summary', null, `${names[sc]}：折现率曲线与逐年推导`),
+          output.traces[sc]?.valuation_gap && h('p', {role: 'status'}, output.traces[sc].valuation_gap),
           h(KpiLineChart, { label: `${names[sc]} hurdle / 今日价值`, unit: currency,
             points: [...displayedRates].sort((a,b) => a-b).map(r => ({ x: r, period: `${editNumber(r*100)}%`, value: output.prices?.[sc]?.[String(r)] })) }),
           h('h4', null, summary.terminalMode === 'finite_explicit_zero' ? '逐年每股分红（财报币）' : '逐年每股现金（财报币，含生命周期尾部）'),
           h(KpiLineChart, { label: `${names[sc]} 每股现金`, unit: summary.currency, points: (output.traces[sc]?.years || []).map(row => ({ period: row.period_end ?? row.year, value: row.cash_per_share })) }),
-          summary.terminalMode === 'holding'
+          summary.driverModel?.profile === 'holding'
             ? table(['期间末', '持股回款（亿）', '另投（亿）', '每股净回款'], output.traces[sc].years.map(r =>
                 [r.period_end, editNumber(r.calculation.remittance), editNumber(r.calculation.extra_investment), editNumber(r.cash_per_share)]))
             : table(['现金流期间', '收入', '利润', '股本', '每股现金'], (output.traces[sc]?.years || []).map(r =>
@@ -4423,15 +4495,40 @@ window.__ModuleLoader__.load({
       return output
     }
 
+    function ShareBridgeNote({ caveats = [] }) {
+      const bridge = caveats.find(c => c.code === 'A02' && c.bridge)
+      const payout = caveats.find(c => c.code === 'H01' && c.payout_bridge)
+      const tech = caveats.find(c => c.code === 'T01')
+      const cash = caveats.find(c => c.code === 'C01')
+      const downgrade = caveats.find(c => c.code === 'D02')
+      if (!bridge && !payout && !tech && !cash && !downgrade) return null
+      const stops = caveats.filter(c => c.action === 'pause_valuation' && c !== bridge)
+      return h('p', { className: 'xb-share-bridge', role: 'status' }, bridge?.user_text || '',
+        payout ? ' ' + payout.payout_bridge.user_text : '',
+        tech ? ' ' + tech.user_text : '',
+        cash ? ' ' + cash.price_text : '',
+        downgrade ? ' ' + downgrade.user_text : '',
+        stops.length ? ' 仍暂停估值：' + stops.map(c => `${c.code}：${c.user_text}`).join('；') : '')
+    }
+
     function CaveatBanner({ caveats = [] }) {
       if (!caveats.length) return null
       const important = caveats.filter(item => item.severity !== 'info')
       const info = caveats.filter(item => item.severity === 'info')
       const row = (item, i) => h('li', { key: `${item.code}-${i}` },
-        item.code === 'A02' && item.source_detail?.display_text
-          ? [item.user_text, h('details', null, h('summary', null, '展开股数来源与口径'),
-              item.source_detail.display_text)]
+        ['A02', 'H01', 'C01', 'D02'].includes(item.code) && item.source_detail?.display_text
+          ? [item.user_text, h('details', null, h('summary', null,
+              item.code === 'D02' ? '展开降级依据与研究假设' : item.code === 'C01' ? '展开现金流逐期来源与口径' : item.code === 'H01' ? '展开派息计算与证据' : '展开股数来源与口径'),
+              item.source_detail.display_text,
+              ['H01', 'C01'].includes(item.code) ? h('pre', null, JSON.stringify(item.source_detail.evidence, null, 2)) : null)]
           : `${item.user_text} 来源：${item.source || '未知'}；日期：${item.as_of || '未知'}`)
+      const quality = caveats.find(item => item.code === 'Q01')
+      const alerts = important.filter(c => c.code === 'AH_SKIP' || c.code === 'AH_SOURCE')
+      if (quality) return h('aside', { className: 'xb-caveats', role: 'note' },
+        h('strong', null, quality.user_text),
+        alerts.length > 0 && h('ul', null, alerts.map(row)),
+        h('details', null,
+          h('summary', null, '展开缺项、降级与来源证据'), h('ul', null, caveats.filter(c => c !== quality && !alerts.includes(c)).map(row))))
       return h('aside', { className: 'xb-caveats', role: 'note' },
         h('strong', null, '提示'), h('ul', null, important.slice(0, 3).map(row)),
         important.length > 3 ? h('details', null,
@@ -4802,6 +4899,281 @@ window.__ModuleLoader__.load({
     }
 
 
+    function Coverage({ summary, t, language }) {
+      const q = summary.quality
+      const reference = summary.reference
+      const label = q?.grade || t('ungraded')
+      const date = q?.as_of || q?.evidence?.as_of || q?.evidence?.inputs?.checked_at || q?.evidence?.inputs?.checked
+      const gold = summary.valuation_status === 'not_valued'
+      const limits = gold ? (summary.goldNav && !summary.goldNav.archive ? [t('navLimit')] : []) : summary.trust ? [t('fundRisk')] :
+        [q?.limitations ?? q?.evidence?.limitations].flat().filter(value => typeof value === 'string')
+      const missing = [...(q?.missing || []), ...(q?.missing_core_fields || []), ...(q?.missing_secondary_fields || [])]
+      const life = summary.referenceThresholds?.lifecycle
+      const basis = life ? q.selected_route : q?.reference_basis || q?.selected_route
+      const sti = summary.referenceThresholds?.cash
+      const localLimit = value => {
+        if (life && language === 'en') return ({
+          '未分类调整保留原桥净额，延续性未证。面积代理现金权重，季末分派率 90%，增长假设 0%。':'Cash is allocated by area. Unclassified adjustments may not recur.',
+          '费用与清算成本未核，按零费用税前比较，成本可能压低价值。':'Fees and liquidation costs are unverified. Zero fees are assumed before tax. Costs may reduce value.',
+          '退出/残值为研究假设，期末残值及留存回收均取零，不采用五年出售价格。':'Residual value and recovery of retained cash are assumed zero. A five-year sale is excluded.',
+          '参考估值非完整内在价值或交易保证。':'This reference does not establish intrinsic value or guarantee returns.',
+          'A08 备用报价未经交易有效性核验，仅用于分派率核对。':'A08 backup quote is for checking yields only. Tradability is unverified.',
+        })[value] || value
+        if (!sti || language !== 'en') return value
+        if (value === '缺七年 PE/PB、EPS，按分派不增长估算，分派可能减少或停止')
+          return 'Seven years of PE/PB/EPS are unavailable. Distributions may fall or stop despite the zero-growth assumption.'
+        if (value === '仅供参考，不能代表完整内在价值或保证交易收益')
+          return 'This reference does not establish intrinsic value or guarantee returns.'
+        return value
+      }
+      const evidence = language === 'en' && summary.holdings ? t('holdingsSource',summary.holdings)
+        : language === 'en' && summary.trust ? t('trustSource',{...summary.trust,price:summary.currentPrice.toFixed(3)})
+        : sti ? t('stiSource', {
+        payments:Object.entries(q.evidence.series.distributions).map(([day,amount]) => day+' · '+amount.toFixed(4)).join(' / '),
+        yieldDate:q.sources.yield_sheet.observed, trackingEnd:q.sources.manager.tracking_end,
+      }) : life ? null : q?.evidence?.summary
+      return h('section', { className: 'xb-coverage', 'data-reference': summary.fundThresholds ? String(reference) : Boolean(reference), 'data-grade': q?.grade || '' },
+        h('div', { className: 'xb-coverage-title' },
+          h('strong', null, t(gold ? 'navGrade' : reference ? 'referenceGrade' : 'coverageGrade', { grade: label })),
+          date ? h('span', null, t('coverageDate', { date })) : null,
+          summary.asOf ? h('span', null, t('quoteDate', { date: summary.asOf })) : null),
+        gold ? h('b', null, t('navOnly')) : reference ? h('b', null, t('noTradingAdvice')) : null,
+        basis ? h('span', null, t('coverageBasis', { basis: Object.hasOwn(DICT.zh, basis) ? t(basis) : basis })) : null,
+        Number.isFinite(q?.coverage) ? h('span', null, t('weightCoverage', { weight: (q.coverage * 100).toFixed(4) })) : null,
+        Number.isFinite(q?.verified_weight) ? h('span', null, t('verifiedWeight', { weight: (q.verified_weight * 100).toFixed(4) })) : null,
+        q?.reason && (q.grade === 'C' || !q.grade) ? h('div', null, q.reason) : null,
+        missing.length ? h('div', null, t('coverageGaps', { gaps: missing.join(' · ') })) : null,
+        limits.length ? h('div', null, h('strong', null, t('coverageLimits')),
+          h('ul', null, limits.map((value, i) => h('li', { key: i }, localLimit(value))))) : null,
+        evidence && !gold ? h('details', null, h('summary', null, t('coverageEvidence')), evidence) : null)
+    }
+
+    function FundValues({ summary, t, unit }) {
+      const {fundThresholds:rows, holdings, trust} = summary
+      const pct = (v,n=2) => (v*100).toFixed(n)
+      const grid = fixed => h('dl', { className: 'xb-range-values' }, rows.map(r =>
+        h('div', { key:r.key },
+          h('dt', null, fixed ? t('fund_'+r.role) : t('range_'+r.key), ' · ', pct(r.rate),'%',
+            holdings && ' · '+t('fund_'+r.role)),
+          h('dd', null, (fixed ? r.threshold : r.value).toFixed(6)),
+          trust && !fixed && h('small', null, t('fundCase', {
+            shock:r.shock, exit:pct(r.exit,0), yield:pct(r.yield,3),
+          })))))
+      if (holdings) return h('div', null,
+        h('p', null, t('fundHolding', {date:holdings.date, weight:pct(summary.coverage,4), rest:pct(holdings.residual,4)})),
+        h('p', null, t('fundCost', {management:pct(holdings.management), custody:pct(holdings.custody),
+          fee:holdings.fee.toFixed(6), fx:holdings.fx})), grid(false))
+      const base = rows[1]
+      return h('div', null,
+        h('p', null, t('fundTrust', {...trust, anchor:trust.anchor.toFixed(6)})), grid(false),
+        h('h3', null, t('fundFixed', {unit})),
+        h('p', null, t('fundBasis', {shock:base.shock, exit:pct(base.exit,0), dpu:trust.dpu.toFixed(6)})),
+        grid(true))
+    }
+
+    function GoldNav({ summary, unit, t }) {
+      if (!summary.goldNav) return h('p', {role:'status'}, t('navMissing'))
+      const {rows, archive} = summary.goldNav
+      return h('div', null,
+        h('p', null, t('navQuote', {price:summary.currentPrice})),
+        h('dl', {className:'xb-range-values'}, rows.map((r,n) =>
+          h('div', {key:n},
+            h('dt', null, n===1 ? t(archive ? 'navArchive' : 'navOfficial') : t('navShock',{change:n ? '+5' : '−5'})),
+            h('dd', null, r.nav_cny.toFixed(4), ' ', unit),
+            h('p', null, t('navPremium',{premium:(r.premium>0 ? '+' : '')+(r.premium*100).toFixed(4)})),
+            h('small', null, t('navSpot',{spot:r.gold_cny_g.toFixed(4)}))))))
+    }
+
+    function RangePanel({ summary, result, t, language, onDownload }) {
+      const range = summary.reference ? summary.referenceRange : summary.scenarioRange
+      const thresholds = summary.referenceThresholds
+      const cash = thresholds?.cash
+      const life = thresholds?.lifecycle
+      const rejected = life && summary.caveats.filter(c => c.code === 'A01')
+      const policy = cash && summary.quality.evidence.policy
+      const localPolicy = cash && language === 'en'
+        ? policy.replace(/^XBorder 参考估值 (\d{4}-\d{2}-\d{2}) 假设$/, 'XBorder reference policy ($1)') : policy
+      const unit = language === 'zh'
+        ? summary.unit.replace('CNY/', '元/')
+        : summary.unit.replace('/份', ' per unit').replace('/股', ' per share')
+      return h('section', { className: 'xb-result xb-print-area xb-range' },
+        h('h2', { className: 'xb-company-name' }, [summary.symbol, summary.name].filter(Boolean).join(' · ')),
+        h(Coverage, { summary, t, language }),
+        summary.valuation_status === 'not_valued' ? h(GoldNav, {summary, unit, t}) : range ? h('div', null,
+          h('h3', null, t(summary.reference ? 'referenceRange' : 'scenarioRange', { unit })),
+          life ? h('div', null,
+            h('p', null, t('lifeIncome', {annual:life.annual.toFixed(8), count:life.count,
+              end:life.horizon, rows:life.unclassified}), ' ', language === 'zh' ? thresholds.note : t('lifeNote')),
+            h('p', null, life.backup ? t('lifeBackup') : 'Eastmoney', ' · ', summary.asOf, ' · ',
+              t('lifeQuote', {price:summary.currentPrice})),
+            rejected.length ? rejected.map((c,n) => h('p',{key:n},t('lifeRejected'),' · ',c.as_of,' · ',c.reason))
+              : h('p',null,t('lifeNoReject')))
+          : cash ? h('div', null,
+            h('p', null, t('stiCash', {
+              ttm:cash.ttm_sgd.toFixed(4),
+              cap:cash.cap_sgd.toFixed(4),
+              net:cash.net_sgd.toFixed(4),
+              drag:(cash.drag * 100).toFixed(2),
+            })),
+            h('p', null, t('stiLimits', {
+              policy:localPolicy,
+              indicators:thresholds.indicators.join('/'),
+            }), ' ', language === 'zh' ? thresholds.note : t('stiNote')))
+          : thresholds && h('p', null, t('refPolicy', {policy:summary.quality.evidence.policy}), ' ',
+            t('refUnpriced', {weight:(thresholds.unpricedWeight * 100).toFixed(4)}),
+            ' ', language === 'zh' ? thresholds.note : t('refNote')),
+          summary.fundThresholds ? h(FundValues, {summary, t, unit}) :
+          h('dl', { className: 'xb-range-values' }, ['low','base','high'].map(key =>
+            h('div', { key }, h('dt', null, t('range_' + key), thresholds &&
+              ` · ${(thresholds.rows[key].rate * 100).toFixed(2)}% · ${t('ref_' + thresholds.rows[key].role)}`),
+              h('dd', null, range[key].toLocaleString('en-US', { minimumFractionDigits: 4, maximumFractionDigits: cash ? 4 : 6 }))))))
+          : h('p', { role: 'status' }, t('rangeUnavailable')),
+        life ? h('details', null, h('summary', null, t('coverageEvidence')),
+          h('p', null, language === 'en' ? summary.quality.policy.replace(/^参考估值 (.+)（(.+) 研究假设）$/, 'Reference policy $1 ($2 research assumptions)') : summary.quality.policy),
+          h('p', null, life.source),
+          h(CaveatBanner, { caveats: summary.caveats })) : h(CaveatBanner, { caveats: summary.caveats }),
+        h('details', { className: 'xb-report' }, h('summary', null, t('report')),
+          h(MarkdownReport, { markdown: result.report || '', t, onDownload })))
+    }
+
+    function BasketPanel({ leg, blocked, problem }) {
+      const [form, setForm] = useState({ rows: [], rate:'7', mode:'current', issuer:'', group:'', objective:'base' })
+      const [last, setLast] = useState(null)
+      const [error, setError] = useState('')
+      const [pending, setPending] = useState(false)
+      const request = useRef(null)
+      useEffect(() => () => { request.current?.abort(); request.current = null }, [])
+      const { rows, mode } = form
+      const active = leg && rows.find(row => row.leg.data.code === leg.data.code)
+      const update = change => {
+        request.current?.abort(); request.current = null
+        setError(''); setPending(false); setForm({ ...form, ...change })
+      }
+      const modify = (i, change) => update({ rows:rows.map((row, j) => i === j ? { ...row, ...change } : row) })
+      const add = () => {
+        if (active) modify(rows.indexOf(active), {leg})
+        else update({rows: [...rows, {leg, group:leg.data.exposure, unit:'shares', amount:'', target:''}]})
+      }
+      const numeric = (value, title) => {
+        if (String(value).trim() === '' || !Number.isFinite(Number(value))) throw Error('请填写' + title)
+        return Number(value)
+      }
+      const calculate = async () => {
+        const controller = new AbortController()
+        request.current?.abort(); request.current = controller
+        setPending(true); setError('')
+        try {
+          const data = {action:'portfolio', hurdle:numeric(form.rate, '折现率') / 100,
+            positions:rows.map(r => ({leg:r.leg, group:r.group, [r.unit]:numeric(r.amount, r.leg.data.code + ' 数量或市值'),
+              ...(mode === 'manual' ? {target:numeric(r.target, '目标权重')/100} : {})}))}
+          if (mode === 'optimize') {
+            data.optimize = form.objective
+            data.limits = Object.fromEntries(['issuer','group'].filter(k => form[k] !== '')
+              .map(k => [k, numeric(form[k], '上限')/100]))
+          }
+          const response = await fetch('/xborder/recalculate', {method:'POST', credentials:'same-origin',
+            headers:{'content-type':'application/json','x-xborder-client':'web'},
+            cache:'no-store', signal:controller.signal, body:JSON.stringify(data)})
+          const body = await response.json()
+          if (!response.ok || !body.ok || !body.portfolio) throw Error(body.message || '组合计算失败')
+          if (request.current === controller) setLast({form, data, result:body.portfolio, report:body.report})
+        } catch (e) {
+          if (request.current === controller) setError(e.message)
+        } finally {
+          if (request.current === controller) { request.current = null; setPending(false) }
+        }
+      }
+      const save = (content, format) => {
+        const url = URL.createObjectURL(new Blob([content], {type:'text/plain;charset=utf-8'}))
+        const a = document.createElement('a')
+        a.href = url; a.download = 'xborder-portfolio.' + format; a.click(); URL.revokeObjectURL(url)
+      }
+      const load = async e => {
+        const file = e.target.files?.[0]; e.target.value = ''
+        if (!file) return
+        try {
+          const data = JSON.parse(await file.text())
+          if (data.action !== 'portfolio' || !data.positions?.length) throw Error('请选择组合 JSON')
+          const asPct = value => Number((100 * value).toPrecision(15))
+          const restored = data.positions.map(p => {
+            if (!p.leg?.data?.code || (p.amount == null) === (p.shares == null)) throw Error('持仓格式错误')
+            return {leg:p.leg, group:p.group ?? p.leg.data.exposure, unit:p.amount == null ? 'shares' : 'amount',
+              amount:p.amount ?? p.shares, target:p.target == null ? '' : asPct(p.target)}
+          })
+          const limit = k => data.limits?.[k] == null ? '' : asPct(data.limits[k])
+          update({rows:restored,rate:asPct(data.hurdle),issuer:limit('issuer'),group:limit('group'),
+            mode:data.optimize ? 'optimize' : restored.some(r => r.target !== '') ? 'manual' : 'current',
+            objective:data.optimize || 'base'})
+        } catch (e) { setError(e.message) }
+      }
+      const input = (title, value, change, type='number') => h('input', {type, value, 'aria-label':title,
+        ...(type === 'number' ? {min:0, step:'any'} : {}), onChange:e=>change(e.target.value)})
+      const choose = (title, opt, value, change) => h('select', {'aria-label':title,value,onChange:e=>change(e.target.value)},
+        Object.entries(opt).map(([k,v])=>h('option',{key:k,value:k},v)))
+      const button = (text, onClick, disabled=false) => h('button',{type:'button',onClick,disabled},text)
+      const table = (headers, body) => h('div',{className:'xb-table-wrap'},
+        h('table',{className:'xb-table'}, h('thead',null,h('tr',null,...headers.map((v,i)=>h('th',{key:i},v)))),
+          h('tbody',null,...body.map((r,i)=>h('tr',{key:i},...r.map((v,j)=>h('td',{key:j},v)))))))
+      const money = n => '¥' + n.toLocaleString('zh-CN',{maximumFractionDigits:2})
+      const percent = n => (100*n).toFixed(2)+'%'
+      const cases = {low:'悲观',base:'基准',high:'乐观'}
+      const result = last?.result
+      const view = (label, summary) => summary && h('div', {className:'xb-basket-view'},
+        h('strong',null,label + ' · 最大发行人 ' + percent(summary.top1)+' · 前五 '+percent(summary.top5)),
+        table(['情景','组合现值','相对市值','隐含折现率'],Object.entries(cases).map(([k,name])=>{
+          const c = summary.cases[k]
+          return [name,money(c.value),percent(c.gap),c.reason || percent(c.implied)]
+        })),
+        Object.keys(result.current.exposure.group).map(g=>h('div',{key:g,className:'xb-risk'},
+          h('span',null,g),h('span',{className:'xb-track'},h('i',{style:{width:percent(summary.exposure.group[g])}})),
+          percent(summary.exposure.group[g]))),
+        h('small',null,'报价币种 · '+Object.entries(summary.exposure.currency).map(([k,w])=>k+' '+percent(w)).join(' / ')))
+      return h('details',{className:'xb-workbench xb-basket'},
+        h('summary',null,'组合研究 · '+rows.length+' 只'+(last && last.form !== form ? ' · 尚未计算' : '')),
+        h('p',null,'逐只研究后加入组合。调权只比较已投入的资金，退出页面前可导出 JSON。'),
+        h('div',{className:'xb-toolbar'},
+          button(leg ? (active ? '更新 ' : '加入 ')+leg.data.name : '加入当前标的',add,blocked || !leg),
+          h('label',null,'导入组合 ',h('input',{type:'file',accept:'.json',onChange:load}))),
+        !leg && problem && h('p',{className:'xb-warning'},problem),
+        active && active.leg.digest !== leg.digest && h('p',null,'已有持仓使用上次加入的假设，点更新可替换。'),
+        rows.length>0 && table(['证券 / 报价日','风险组','口径','数量 / 市值',...(mode==='manual'?['目标 %']:[]),''],
+          rows.map((r,i)=>{
+            const d=r.leg.data
+            return [d.name+' '+d.code+' · '+d.date,input(d.code+' 风险组',r.group,group=>modify(i,{group}),'text'),
+              choose(d.code+' 口径',{shares:'股数',amount:'市值 ¥'},r.unit,unit=>modify(i,{unit,amount:''})),
+              input(d.code+' 数量',r.amount,amount=>modify(i,{amount})),
+              ...(mode==='manual'?[input(d.code+' 目标',r.target,target=>modify(i,{target}))]:[]),
+              button('移除',()=>update({rows:rows.filter((_,j)=>i!==j)}))]
+          })),
+        rows.length>0 && h('div',{className:'xb-toolbar'},
+          h('label',null,'折现率 % ',input('组合折现率',form.rate,rate=>update({rate}))),
+          choose('比较方式',{current:'当前持仓',manual:'手动调权',optimize:'约束优化'},mode,m=>update({mode:m})),
+          mode==='optimize' && h('label',null,'最大化现值 ',choose('目标情景',cases,form.objective,objective=>update({objective}))),
+          mode==='optimize' && h('label',null,'单发行人上限 % ',input('发行人上限',form.issuer,issuer=>update({issuer}))),
+          mode==='optimize' && h('label',null,'单组上限 % ',input('风险组上限',form.group,group=>update({group}))),
+          button(pending?'计算中…':'计算组合',calculate,pending)),
+        error && h('p',{role:'alert',className:'xb-warning'},error),
+        last && h('section',null,
+          last.form !== form && h('p',{className:'xb-warning'},'尚未计算，下方结果和导出对应上次成功的配置。'),
+          h('div',{className:'xb-toolbar'},h('strong',null,'已投入 '+money(result.budget)+' · '+percent(result.hurdle)+' 折现'),
+            button('导出组合 JSON',()=>save(JSON.stringify(last.data),'json')),
+            button('导出组合报告',()=>save(last.report,'md'))),
+          h('p',null,result.policy),
+          h('div',{className:'xb-basket-grid'},view('当前',result.current),view('调权后',result.proposed)),
+          h('details',null,h('summary',null,'按发行人合并查看 A/H 暴露'),
+            table(['发行人','上市证券','当前','调权后'],Object.entries(result.current.exposure.issuer).map(([key,w])=>{
+              const stocks = result.positions.filter(p=>p.issuer===key)
+              return [stocks[0].name,stocks.map(s=>s.code).join(' / '),percent(w),
+                result.proposed ? percent(result.proposed.exposure.issuer[key]) : '—']
+            }))),
+          result.proposed && h('p',null,'单边换手 '+percent(result.turnover)),
+          table(['证券','市值','当前权重','目标权重','市值变化','风险组','估值依据'],result.positions.map(p=>[
+            p.code,money(p.amount),percent(p.weight),p.target==null?'—':percent(p.target),
+            p.delta==null?'—':money(p.delta),p.group,h('details',null,
+              h('summary',null,(p.profile==='statement'?'财务代理':p.model_label||p.profile)+' · '+p.basis),
+              p.date+' '+p.currency+' '+p.quote+' × '+p.fx,
+              p.notes.map((note,i)=>h('p',{key:i},note)))]))))
+    }
     function Page(props) {
       const { locale } = props || {}
       const language = activeLanguage(locale)
@@ -4888,20 +5260,25 @@ window.__ModuleLoader__.load({
               credentials: 'same-origin',
             })
             const body = await response.json().catch(() => null)
+            if (!aliveRef.current || requestRef.current !== controller) return
             if (!response.ok || !body?.ok) {
+              if (body?.code === 'ah_quote_unavailable') {
+                const failed = new Set([value, body.target?.company, body.caveats?.[0]?.original_input])
+                setCached(old => old.filter(item => !failed.has(item.symbol)))
+              }
               const failure = new Error(
                 body?.message || body?.error || `HTTP ${response.status}`,
               )
               failure.detail = body?.detail || null
               throw failure
             }
-            if (!aliveRef.current || requestRef.current !== controller) return
             setExperimentDirty(false)
             setResult(body)
             setStatus('done')
             void loadCached()
           } catch (caught) {
-            if (!aliveRef.current || caught?.name === 'AbortError') return
+            if (!aliveRef.current || requestRef.current !== controller || caught?.name === 'AbortError') return
+            setResult(null)
             setError(String(caught?.message || caught))
             setErrorDetail(caught?.detail || null)
             setStatus('error')
@@ -4910,6 +5287,17 @@ window.__ModuleLoader__.load({
         [status, symbol, loadCached],
       )
 
+      const downloadReport = () => {
+        if (!result.report) return
+        const stamp = (result.generatedAt || new Date().toISOString()).slice(0, 10)
+        const blob = new Blob([result.report], { type: 'text/markdown;charset=utf-8' })
+        const url = URL.createObjectURL(blob)
+        const anchor = document.createElement('a')
+        anchor.href = url
+        anchor.download = `${result.summary?.symbol || 'xborder'}-${stamp}.md`
+        anchor.click()
+        URL.revokeObjectURL(url)
+      }
       const summary = result?.summary
       const ttmSource = summary?.ttmProvenance
       const hasTtmText = value => typeof value === 'string' && Boolean(value.trim())
@@ -5072,6 +5460,8 @@ window.__ModuleLoader__.load({
                 ),
               )
             : null,
+          h(BasketPanel,{key:'basket',leg:result?.position, blocked:busy || experimentDirty,
+            problem:summary && !busy ? result?.positionReason || '仅支持可用的股票三情景现金流。参考值、基金净值和缺资料标的不能加入。' : null}),
           !summary && status !== 'running' && status !== 'error'
             ? h(
                 'div',
@@ -5081,7 +5471,10 @@ window.__ModuleLoader__.load({
                 h('span', null, t('emptyHint')),
               )
             : null,
-          summary?.instrumentType === 'reit'
+          summary && !summary.rangeOnly && !summary.fundThresholds ? h(Coverage, { summary, t }) : null,
+          summary?.rangeOnly || summary?.fundThresholds
+            ? h(RangePanel, { summary, result, t, language, onDownload: downloadReport })
+            : summary?.instrumentType === 'reit'
             ? h(ReitPanel, { key: researchEpoch, summary, result, t, onResult: setResult })
             : summary?.driverModel?.profile === 'tech_cycle' && summary.driverModel.status === 'growth_unmodelled'
             ? h(GrowthUnmodelledPanel, { summary, result })
@@ -5155,6 +5548,7 @@ window.__ModuleLoader__.load({
                     )
                   : null,
                 h(GrowthWarning, { summary, t }),
+                h(ShareBridgeNote, { caveats: summary.caveats }),
                 summary.cache?.stale || summary.cache?.refreshFailed
                   ? h(
                       'div',
@@ -5176,23 +5570,23 @@ window.__ModuleLoader__.load({
                       : undefined,
                   }),
                   summary.driverModel?.profile === 'tech_cycle' ? h(TechMetrics, { summary }) : h(Metric, {
-                    label: dividendLabel(summary) ? t('buyDps') : t('buyPriceLabel'),
+                    label: summary.referenceOnly ? hurdlePercent(summary.hurdles.buy) + ' 参考现值' : dividendLabel(summary) ? t('buyDps') : t('buyPriceLabel'),
                     value: price(summary.buyPrice, summary.priceCurrency),
                     hint: summary.priceCurrency !== 'CNY' && summary.buyPriceCny != null ? price(summary.buyPriceCny, 'CNY') : undefined,
-                    tone: valuationUnavailable || dividendLabel(summary) ? undefined : 'buy',
+                    tone: valuationUnavailable || summary.referenceOnly || dividendLabel(summary) ? undefined : 'buy',
                   }),
                   h(Metric, {
-                    label: dividendLabel(summary) ? t('sellDps') : t('sellPriceLabel'),
+                    label: summary.referenceOnly ? hurdlePercent(summary.hurdles.sell) + ' 参考现值' : dividendLabel(summary) ? t('sellDps') : t('sellPriceLabel'),
                     value: price(summary.sellPrice, summary.priceCurrency),
                     hint: summary.priceCurrency !== 'CNY' && summary.sellPriceCny != null ? price(summary.sellPriceCny, 'CNY') : undefined,
-                    tone: valuationUnavailable || dividendLabel(summary) ? undefined : 'sell',
+                    tone: valuationUnavailable || summary.referenceOnly || dividendLabel(summary) ? undefined : 'sell',
                   }),
                   h(Metric, {
                     label: dividendLabel(summary) ? '仅按计划股息反解的折现率' : t('irr'),
                     value: pct(summary.impliedDiscountRate),
                     hint: summary.cashFlowBasis === 'fcff' ? t('proxyRate') : undefined,
                     tone:
-                      summary.impliedDiscountRate == null || dividendLabel(summary) ||
+                      summary.referenceOnly || summary.impliedDiscountRate == null || dividendLabel(summary) ||
                       !Number.isFinite(summary.hurdles?.buy) || !Number.isFinite(summary.hurdles?.sell)
                         ? undefined
                         : Number(summary.impliedDiscountRate) >= summary.hurdles.buy
@@ -5202,7 +5596,7 @@ window.__ModuleLoader__.load({
                             : 'sell',
                   }),
                 ),
-                valuationUnavailable || summary.driverModel?.profile === 'tech_cycle' || summary.fixedDividends || ['holding','coal_finite','exhaustible'].includes(summary.terminalMode)
+                valuationUnavailable || summary.referenceOnly || summary.driverModel?.profile === 'tech_cycle' || summary.fixedDividends || summary.driverModel?.profile === 'holding' || ['coal_finite','exhaustible'].includes(summary.terminalMode)
                   ? null
                   : h('p', { className: 'xb-implied' }, impliedText),
                 h(
@@ -5357,17 +5751,7 @@ window.__ModuleLoader__.load({
                     caveats: summary.caveats,
                     markdown: result.report,
                     t,
-                    onDownload: () => {
-                      if (!result.report) return
-                      const stamp = (result.generatedAt || new Date().toISOString()).slice(0, 10)
-                      const blob = new Blob([result.report], { type: 'text/markdown;charset=utf-8' })
-                      const url = URL.createObjectURL(blob)
-                      const anchor = document.createElement('a')
-                      anchor.href = url
-                      anchor.download = `${result.summary?.symbol || 'xborder'}-${stamp}.md`
-                      anchor.click()
-                      URL.revokeObjectURL(url)
-                    },
+                    onDownload: downloadReport,
                   }),
                 ),
                 h('p', { className: 'xb-disclaimer' }, t('disclaimer')),
@@ -5378,6 +5762,16 @@ window.__ModuleLoader__.load({
     }
 
     const CSS = `
+.xb-coverage { border: 1px solid var(--dsw-alias-border-l1, #c9d5dd); border-inline-start: 4px solid #428688; border-radius: 12px; margin: 14px 0; padding: 14px 18px; line-height: 1.65; font-size: 13px; overflow-wrap: anywhere; }
+.xb-coverage[data-reference=true], .xb-coverage[data-grade=C] { border-inline-start-color: #ca8925; background: rgba(220,157,42,.07); }
+.xb-coverage-title { display: flex; gap: 4px 18px; flex-wrap: wrap; align-items: baseline; }
+.xb-coverage-title strong { font-size: 16px; }
+.xb-coverage > span, .xb-coverage > b { margin-inline-end: 14px; }
+.xb-coverage ul { padding-inline-start: 1.4em; margin: 2px 0 6px; }
+.xb-coverage summary { cursor: pointer; }
+.xb-range-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: 10px; }
+.xb-range-values div { border-radius: 10px; padding: 12px 16px; background: rgba(121,134,151,.09); }
+.xb-range-values dd { margin: 4px 0 0; font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .xb-workbench { color: inherit; }
 .xb-business { padding: clamp(14px, 3vw, 26px); border: 1px solid var(--dsw-alias-border-l1, #d5dbe1); border-radius: 15px; }
 .xb-business-heading, .xb-business-action { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -5466,6 +5860,18 @@ window.__ModuleLoader__.load({
 .xb-analysis, .xb-charts-details[open] { display: grid; gap: 12px; }
 .xb-print-business { display: none; }
 
+.xb-basket { margin:14px 0; border:1px solid var(--border-color,#dce1e8); padding:12px; border-radius:12px; font-size:13px; }
+.xb-basket > summary { font-weight:600; cursor:pointer; }
+.xb-basket .xb-table-wrap { overflow:auto; max-height:380px; margin:10px 0; }
+.xb-basket input[type=number] { width:100px; }
+.xb-basket input[type=text] { width:122px; }
+.xb-basket input[type=file] { max-width:100%; }
+.xb-basket-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,390px),1fr)); gap:16px; }
+.xb-basket-view { min-width:0; }
+.xb-risk { display:grid; grid-template-columns:minmax(80px,1fr) 2fr 64px; gap:8px; margin:6px 0; align-items:center; overflow-wrap:anywhere; }
+.xb-track { height:7px; background:rgba(120,130,155,.15); border-radius:8px; }
+.xb-track i { display:block; height:100%; border-radius:8px; background:var(--dsw-alias-brand-primary,#5063d8); }
+.xb-basket-view:nth-child(2) .xb-track i { background:#179885; }
 .xb-workbench .xb-toolbar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:16px 0; }
 .xb-workbench button, .xb-workbench select, .xb-workbench input:not([type=range]) {
   font:inherit; color:inherit; border:1px solid var(--border-color,#dce1e8); border-radius:8px; padding:8px 10px; background:var(--background-color,#fff); box-sizing:border-box;
@@ -5885,6 +6291,7 @@ window.__ModuleLoader__.load({
         Verdict,
         ReitPlot, CSS,
         ReitPanel,
+        BasketPanel,
         Page,
         parameterView, toDisplay, fromDisplay, sliderTravel,
         ValuationWorkbench,
@@ -5901,6 +6308,7 @@ window.__ModuleLoader__.load({
         ChartSection,
         MarkdownReport,
         CaveatBanner,
+        ShareBridgeNote,
         renderMarkdown,
         BvpsDpsChart,
         TsrWaterfall,

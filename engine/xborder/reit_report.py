@@ -37,17 +37,43 @@ def value(x, percent=False):
     return "—" if x is None else f"{x * 100:.2f}%" if percent else f"{x:.4f}"
 
 
+def _primary_income(income):
+    annual = income.get("annual_available", {})
+    forecast = income.get("forward_12m", {})
+    status = annual.get("status")
+    if annual.get("rate") is not None and status in (
+            "reported_ttm", "annualized_estimate", "annualized_reference"):
+        row = annual
+        label = "年化可供分配率（TTM）"
+        if status != "reported_ttm":
+            label += "（年化估算，非四季实绩）"
+        else:
+            label += "（估算）" if row["estimated"] else "（四季披露，非估算）"
+    elif forecast.get("rate") is not None:
+        row = forecast
+        reason = annual.get("reason") or ("比率缺失" if annual.get("rate") is None else f"状态 {status} 不适用")
+        label = f"可供分配率不可用（{reason}），改用未来12个月预测分派率（条件估算，非已实现）"
+    else:
+        return "**分派率主口径**　TTM 可供分配与未来12个月预测均不可用，不提供主口径分派率。"
+    return (f"**分派率主口径**　{label} **{value(row['rate'], True)}**。"
+            f"每份 {value(row['per_unit'])} 元，期间 {row['period_start']} 至 {row['period_end']}，"
+            f"状态 `{row['status']}`。依据为{row.get('basis') or '未知（未提供依据）'}。")
+
+
 def render_reit_report(result):
     from .caveats import banner
     return banner(result.get("caveats", [])) + _render_reit_body(result)
 
 
 def _render_reit_body(result):
+    from .fund_coverage import coverage_text
     fund = result["fund"]
     rates = result["hurdles"]["grid"]
     lines = [f"# {fund['name']}（{fund['code']}）REIT 研究", "", "## 标的与可用性", "",
              f"估值日：{result['as_of']}；状态：**{result['status']}**；现价：{value(result['price'])} 元/份。",
              f"交易所：{fund['exchange']}；成立日：{fund['founded']}；存续期：{fund['contract_term']}；当前份额：{fund['shares']}。"]
+    if result.get("quality"):
+        lines.append(coverage_text(result["quality"]))
     lines.append("本次使用的门槛：" + " / ".join(f"{h * 100:g}%" for h in rates) + "；" + result["hurdle_note"] + "。")
     lines.append(f"基准现金增长率：{value(result.get('assumptions', {}).get('growth'), True)}（来源：{growth_source_label(result)}）。")
     def detail(title, content):
@@ -93,16 +119,19 @@ def _render_reit_body(result):
         if trend["baseline_selection"]["requested"] and not trend["baseline_selection"]["applied"]:
             lines.append("\n未切换基准增长，保持零增长：" + trend["baseline_selection"]["reason"] + "。")
     if result["status"] == "unavailable":
-        lines.extend(["", result.get("refusal", "无完整季度，拒绝估值。")])
+        lines.extend(["", result.get("refusal", "无完整季度，拒绝估值。"), "", _primary_income(result["income"])])
         detail("身份与募集资料来源", fund["source"])
         detail("资产与权利摘要（非合同原文）", result["rights"])
     else:
-        lines.extend(["", "## 三口径分派率", "", "| 口径 | 每份金额 | 比率 | 数据期间 | 是否估计 / 可用性 |",
+        lines.extend(["", "## 三口径分派率", "", _primary_income(result["income"]), "",
+                      "| 口径 | 每份金额 | 比率 | 数据期间 | 是否估计 / 可用性 |",
                       "|---|---:|---:|---|---|"])
         for key, label in (("historical_paid", "历史实派率"), ("annual_available", "年化可供分配率"), ("forward_12m", "未来12个月预测分派率")):
             row = result["income"].get(key, {})
+            if key == "historical_paid" and row.get("status") == "observed_interval_not_ttm":
+                label += "（非 TTM、未年化）"
             lines.append(f"| {label} | {value(row.get('per_unit'))} | {value(row.get('rate'), True)} | {row.get('period_start')} 至 {row.get('period_end')} | {row.get('estimated')} / {row.get('status')} |")
-        lines.extend(["", "历史不足12个月时为观察区间实派，未倍乘成年化实派。可供分配与预测分派分别列示，不混称。",
+        lines.extend(["", "历史实派仅作补充。历史不足12个月时只列观察区间实派，未年化。",
                       "", "## 期限三档与残值敏感性", ""])
         paths([("基准", result["lifecycle"])] + [(label, result["term_scenarios"].get(key, {}).get("lifecycle"))
                for key, label in (("contract_reference", "合同期参照"), ("asset_expiry_stress", "最早资产到期压力"))])

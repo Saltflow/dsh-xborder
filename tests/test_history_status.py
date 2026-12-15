@@ -82,13 +82,12 @@ def test_pipeline_gate_and_report_are_visible(sg_source, monkeypatch, count):
     monkeypatch.setattr(pipeline,"ResearchRepository",lambda settings: repo)
     if count < 3:
         monkeypatch.setattr(pipeline,"build_driver_model",lambda *a,**k: pytest.fail("model must not run"))
-        monkeypatch.setattr("xborder.workbench.prepare",lambda *a,**k: pytest.fail("automatic scenarios must not run"))
     bundle = pipeline.build_bundle(h.company,Settings(offline=True))
     if count < 3:
-        assert bundle.valuations == {} and bundle.driver_model["history_blocked"]
+        assert len(bundle.valuations) == 3 and bundle.quality['status']=='degraded'
         payload = cli._bundle_json(bundle)
-        assert not payload["valuations"] and not payload["workbench"]
-        assert "history_insufficient" in bundle.driver_model["reason"]
+        assert payload["valuations"] and payload["workbench"]
+        assert "history_insufficient" in next(c for c in payload['caveats'] if c['code']=='D02')['reason']
     else:
         assert bundle.valuations
     text = render_report(bundle)

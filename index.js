@@ -20,6 +20,7 @@ import {
 import { homedir, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 
 export const name = 'xborder'
 export const inject = ['webServer']
@@ -207,14 +208,15 @@ function historySeries(history) {
   const markets = new Map((history?.market || []).map((point) => [point.year, point]))
   return (history?.years || []).map((year) => {
     const point = markets.get(year.year) || {}
+    const comparable = history?.comparable_per_share?.[String(year.year)] || year
     return {
       year: year.year,
       periodEnd: year.period_end,
       revenue: number(year.revenue),
       netIncome: number(year.net_income),
-      eps: number(year.eps),
-      bvps: number(year.bvps),
-      dps: number(year.dps),
+      eps: number(comparable.eps),
+      bvps: number(comparable.bvps),
+      dps: number(comparable.dps),
       roe: number(year.roe),
       fcf: number(year.fcf),
       price: number(point.price),
@@ -296,7 +298,340 @@ function annualReitCash(path) {
   return [...years.values()].sort((a, b) => a.year.localeCompare(b.year))
 }
 
+function coverageInfo(bundle) {
+  const coverage = bundle?.coverage ?? bundle?.quality?.coverage ?? null
+  const quality = bundle?.quality ?? (coverage && typeof coverage === 'object' ? coverage : null)
+  const reference = quality?.reference === true || quality?.reference_basis === 'partial_holdings' || coverage?.reference === true ||
+    bundle?.target?.company === 'G3B.SI' ||
+    bundle?.reference === true || bundle?.etf_metrics?.reference === true ||
+    bundle?.schema_version === 'reference-report-1' ||
+    ['partial_holdings', 'official_nav', 'sti_distribution', 'group_shareholder_return',
+      'lifecycle_distributions'].includes(bundle?.valuation_basis)
+  return { quality, coverage, reference }
+}
+
+// Only accept thresholds attached to the same verified holdings and discount rates.
+function holdingsThresholds(bundle, q, range) {
+  const m = bundle.etf_metrics
+  const calc = q?.evidence?.calculation
+  const sources = q?.sources
+  const roles = {low:'sensitivity', base:'buy', high:'sell'}
+  const fresh = s => s?.sha256 && s.retrieved && s.stale === false && s.refresh_failed === false
+  const components = Object.values(sources?.components ?? {})
+  if (!range || q.grade !== 'B' || q.status !== 'qualified' || q.reference !== true ||
+      q.reference_basis !== 'partial_holdings' || q.selected_route !== q.reference_basis ||
+      bundle.valuation_basis !== q.reference_basis || bundle.target.price_currency !== 'CNY' ||
+      bundle.target.company !== m?.fund_code + '.SS' || m.reference !== true || m.index_code ||
+      bundle.model_failure?.length || !m.reference_note || m.zone !== 'unknown' ||
+      !q.as_of || q.as_of !== q.evidence?.inputs?.book?.as_of || !q.evidence.policy || calc?.growth !== 0 ||
+      !q.limitations?.length || !q.residual_treatment || !sources?.portfolio?.sha256 ||
+      !fresh(sources.fees) || !fresh(sources.reports) || components.length !== 10 ||
+      !components.every(c => fresh(c?.market) && fresh(c?.financial)) ||
+      !(q.verified_weight > 0 && q.verified_weight <= q.coverage && q.coverage <= 1) ||
+      calc?.coverage !== q.coverage || calc.verified_weight !== q.verified_weight ||
+      calc.zero_weight !== 1 - q.verified_weight || calc.residual_contribution !== 0) return null
+  const rows = {}
+  let previous = 1
+  for (const [key, role] of Object.entries(roles)) {
+    const row = m.scenarios?.[key]
+    if (row?.role !== role || !Number.isFinite(row.rate) || !(previous > row.rate && row.rate > 0) ||
+        row.rate !== bundle.hurdles?.[role] || row.value_cny !== range[key] ||
+        row.value_cny !== calc.scenarios?.[key]?.value_cny || row.value_cny !== m[role + '_price_reference'] ||
+        row.coverage !== q.verified_weight || row.unpriced_weight !== calc.zero_weight ||
+        row.residual_treatment !== q.residual_treatment) return null
+    rows[key] = {role, rate:row.rate}
+    previous = row.rate
+  }
+  return {rows, unpricedWeight:calc.zero_weight, note:m.reference_note}
+}
+
+function stiThresholds(bundle, q, range) {
+  const {target, etf_metrics:m} = bundle
+  const series = q?.evidence?.series
+  const cash = m?.distribution
+  const sources = q?.sources
+  const dates = Object.keys(series?.distributions ?? {})
+  const validSource = s => (s?.url || s?.source) && s.sha256 && s.retrieved && !s.stale && !s.refresh_failed
+  const records = ['quote','index_quote','manager','yield_sheet']
+  if (!series || !sources || !records.every(k => validSource(sources[k]) && isDeepStrictEqual(sources[k],series[k])) ||
+      series.failure || series.request_code !== '^STI' || series.index_currency !== 'SGD' ||
+      !series.manager.tracking_end || !series.yield_sheet.observed ||
+      series.observed !== q.as_of || series.yield_sheet.index !== 'STI' ||
+      dates.length !== 2 || Object.keys(series.payments ?? {}).length !== dates.length ||
+      dates.some(d => !sources[d]?.source || !sources[d].reviewed || !isDeepStrictEqual(series.payments[d],sources[d]) ||
+        sources[d].amount !== series.distributions[d] || !Number.isFinite(sources[d].amount) || !(sources[d].amount > 0))) return null
+
+  if (!range || q?.grade !== 'B' || q.status !== 'qualified' || q.reference !== true ||
+      q.reference_basis !== 'sti_distribution' || q.selected_route !== q.reference_basis ||
+      bundle.valuation_basis !== q.reference_basis || bundle.model_failure?.length ||
+      Object.keys(bundle.valuations ?? {}).length || Object.keys(bundle.workbench ?? {}).length ||
+      target.company !== 'G3B.SI' || target.price_currency !== 'SGD' || target.financial_currency !== 'SGD' ||
+      m?.reference !== true || !m.reference_note || m.zone !== 'unknown' || m.unit !== 'SGD/份' ||
+      m.index_code !== 'STI' || series?.index_code !== 'STI' || series.unit !== m.unit ||
+      sources?.index_quote?.symbol !== '^STI' || sources.quote?.symbol !== target.company ||
+      ['target_price','distance','buy_price','sell_price'].some(k => k in m) ||
+      !q.as_of || q.as_of !== target.current_price_date || q.as_of !== sources.quote.observed ||
+      !(target.current_price > 0) || target.current_price !== sources.quote.price ||
+      !q.evidence.policy || !q.limitations?.length || m.missing_indicators?.join('/') !== 'PE/PB/EPS' ||
+      !isDeepStrictEqual(cash,q.evidence.calculation) ||
+      cash?.growth !== 0 || cash.ttm_sgd !== series.ttm || cash.ttm_sgd !== dates.reduce((a,d) => a+sources[d].amount,0) ||
+      cash.net_sgd !== Math.min(cash.ttm_sgd,cash.cap_sgd) ||
+      !['ttm_sgd','drag','cap_sgd','net_sgd'].every(k => Number.isFinite(cash[k]) && cash[k] > 0)) return null
+  const rows = {}
+  let previous = 1
+  for (const [key,role] of Object.entries({low:'sensitivity',base:'buy',high:'sell'})) {
+    const row = m.scenarios?.[key]
+    if (row?.role !== role || !(previous > row.rate && row.rate > 0) || row.rate !== bundle.hurdles?.[role] ||
+        row.value_sgd !== range[key] || row.value_sgd !== m[role+'_price_reference'] ||
+        row.value_sgd !== cash.net_sgd / row.rate) return null
+    rows[key] = {role, rate:row.rate}
+    previous = row.rate
+  }
+  return {rows, cash, note:m.reference_note, indicators:m.missing_indicators}
+}
+
+function lifecycleThresholds(bundle, q, range) {
+  const {inputs:i, target, caveats, as_of:day} = bundle
+  if (!range || bundle.code !== '508091' || target.company !== bundle.code || bundle.unit !== 'CNY/份' ||
+      bundle.schema_version !== 'reference-report-1' || bundle.valuation_basis !== 'lifecycle_distributions' ||
+      q.selected_route !== bundle.valuation_basis || q.grade !== 'B' || q.status !== 'reference' ||
+      bundle.status !== q.status || q.as_of !== day || !q.policy || !q.limitations?.length ||
+      !bundle.reference_note || bundle.zone !== 'unknown' || Object.keys(bundle.valuations ?? {}).length ||
+      !Array.isArray(caveats) || typeof q.policy !== 'string' || !q.reference_basis ||
+      ['target_price','distance','five_year','workbench'].some(k => k in bundle)) return null
+  const source = i?.quote_source
+  const backup = i?.quote_status === 'fallback_yahoo_observed_quote_not_trade_validation'
+  const receipts = caveats.filter(c => c.code === 'A08')
+  const verified = (record, observed) => record?.sha256 && !record.stale && !record.refresh_failed &&
+    q.sources?.some(s => s.url === (record.url || record.source_url) && s.sha256 === record.sha256 && s.observed === observed)
+  const age = Date.parse(day) - Date.parse(i?.quote_date?.slice(0,10))
+  if (!source?.sha256 || !source.url?.includes('508091') || source.stale || source.refresh_failed ||
+      !verified(source,i.quote_date.slice(0,10)) ||
+      i.quote_use !== 'distribution_rates_only' || !(i.quote > 0) || i.quote !== target.current_price ||
+      i.quote_date !== target.current_price_date || !(age >= 0 && age <= 4*86400000) ||
+      caveats.some(c => c.code === 'A01' && (c.action !== 'reject_cache' || c.status !== 'rejected' ||
+        !c.reason || !c.source || !c.as_of || c.replacement_input))) return null
+  if (backup) {
+    const [a] = receipts
+    if (source.provider !== 'yahoo' || receipts.length !== 1 || a.action !== 'use_backup_quote' || !a.reason ||
+        ('status' in a && a.status !== 'substituted') || ('trigger' in a && a.trigger !== 'primary_unavailable') ||
+        a.source !== source.url || a.as_of !== i.quote_date || Number(a.replacement_input?.price) !== i.quote ||
+        !isDeepStrictEqual(a.replacement_input,{...source,price:a.replacement_input.price,timestamp:i.quote_date})) return null
+  } else if (receipts.length || source.provider !== 'eastmoney' || i.quote_status !== 'observed_quote_not_trade_validation') return null
+
+  const flows = i.cash_flows
+  const bridge = i.cash_basis?.adjustments
+  if (bridge?.length !== 4 || bridge.some(r => !verified(r.source,r.end) || !r.adjustment_items?.length ||
+      r.adjustment_coverage?.unclassified_rows !== r.adjustment_items.filter(x => x.unclassified_adjustment).length) ||
+      bridge.reduce((n,r) => n+r.adjustment_coverage.unclassified_rows,0) !== i.unclassified_rows ||
+      i.payment_schedule !== 'quarter_end') return null
+  const annual = bridge.reduce((sum,r) => sum + r.adjusted/r.shares,0)
+  if (!(annual > 0 && [i.cash_basis.adjusted_annual_per_unit, i.cash_basis.effective_annual_per_unit,
+      i.income?.recurring_annual_reference?.per_unit].every(v => Math.abs(v-annual) < 1e-9))) return null
+  if (!flows?.length || flows.at(-1).date !== i.horizon || i.projects?.length !== 2 ||
+      i.projects.some(p => !(p.weight > 0 && p.weight < 1) || p.weight_basis !== 'rentable_area_sqm' ||
+        !verified(p.source,p.source?.observed)) || Math.abs(i.projects[0].weight+i.projects[1].weight-1) > 1e-9 ||
+      !i.projects.some(p => p.rights_end === i.horizon) || i.projects.some(p => !(p.rights_end > day && p.rights_end <= i.horizon)) ||
+      flows.some(f => f.kind !== 'forecast_distribution' || !(f.amount > 0) || !(f.date > day && f.date <= i.horizon)) ||
+      i.growth !== 0 || i.payout !== .9 || i.terminal !== 0 || i.retained_recovery !== 0 || i.residual !== 0 ||
+      i.fees !== 0 || i.fees_verified !== false || i.liquidation_cost_verified !== false ||
+      i.adjustment_treatment !== 'original_bridge_net' || !Number.isInteger(i.unclassified_rows)) return null
+  for (const key of ['historical_paid','annual_available','forward_12m']) {
+    const d = i.income?.[key]
+    if (!(d?.per_unit > 0 && d.rate > 0 && Math.abs(d.rate*i.quote-d.per_unit) < 1e-9)) return null
+  }
+  const rows = {}
+  let previous = 1
+  for (const [key,role] of Object.entries({low:'sensitivity',base:'buy',high:'sell'})) {
+    const {rate,price,role:actual} = bundle.scenarios[key]
+    if (actual !== role || !(previous > rate && rate > 0) || price !== bundle[role+'_price_reference']) return null
+    const pv = flows.reduce((v,f) => v + f.amount / (1+rate)**((Date.parse(f.date)-Date.parse(day))/31536000000),0)
+    if (!Number.isFinite(pv) || Math.abs(pv-price) > 1e-9) return null
+    rows[key] = {role, rate}
+    previous = rate
+  }
+  return {rows, note:bundle.reference_note, lifecycle:{horizon:i.horizon, count:flows.length,
+    unclassified:i.unclassified_rows, annual, backup, source:source.url}}
+}
+
+// Never merge legacy valuations, workbench recipes or trading signals into this projection.
+function rangeSummary(bundle, info) {
+  const {quality, reference} = info
+  const target = bundle.target ?? {}
+  const currency = target.price_currency ?? bundle.currency
+  const scenarios = bundle.scenarios ?? bundle.etf_metrics?.scenarios ?? bundle.model?.scenarios
+  const values = ['low', 'base', 'high'].map(key => {
+    const row = scenarios?.[key]
+    return row?.price ?? row?.[`value_${currency?.toLowerCase()}`] ?? (currency === 'CNY' ? row?.nav_cny : null)
+  })
+  const [low, base, high] = values
+  const valid = ['A', 'B'].includes(quality?.grade) && !quality.missing?.length &&
+    (quality.status == null || ['qualified', 'reference'].includes(quality.status)) &&
+    (!reference || quality.reference === true) && values.every(x => Number.isFinite(x) && x > 0) &&
+    low <= base && base <= high && currency && (!bundle.unit || bundle.unit.startsWith(currency + '/'))
+  const range = valid ? {low, base, high} : null
+  let thresholds = null
+  if ((bundle.valuation_basis === 'lifecycle_distributions' || bundle.code === '508091') &&
+      (bundle.reference_note || bundle.scenarios?.base?.role || bundle.inputs?.quote_use ||
+       Object.keys(bundle).some(k => k.endsWith('_price_reference')))) {
+    thresholds = lifecycleThresholds(bundle, quality, range)
+    if (!thresholds) return {...info, rangeOnly:true, referenceRange:null, zone:'unknown', invalidThresholds:true}
+  }
+  const metrics = bundle.etf_metrics
+  const sti = target.company === 'G3B.SI' || bundle.valuation_basis === 'sti_distribution'
+  if (reference && (sti || quality?.reference_basis === 'partial_holdings' || bundle.valuation_basis === 'partial_holdings') &&
+      (metrics?.index_code || metrics?.reference_note || metrics?.scenarios?.base?.role ||
+       Object.keys(metrics ?? {}).some(k => k.endsWith('_price_reference')))) {
+    thresholds = sti ? stiThresholds(bundle, quality, range) : holdingsThresholds(bundle, quality, range)
+    if (!thresholds) return {...info, rangeOnly:true, referenceRange:null, zone:'unknown', invalidThresholds:true}
+  }
+  return {
+    ...(thresholds ? {referenceThresholds: thresholds} : {}),
+    ...info, rangeOnly: true, referenceRange: reference ? range : null, scenarioRange: reference ? null : range,
+    symbol: target.company ?? bundle.code, name: target.name ?? bundle.name,
+    currency, priceCurrency: currency, unit: bundle.unit ?? (currency ? `${currency}/份` : ''),
+    asOf: target.current_price_date ?? quality?.evidence?.inputs?.quote?.observed ?? null,
+    currentPrice: number(target.current_price ?? bundle.price),
+    valuationBasis: bundle.valuation_basis, caveats: bundle.caveats ?? [],
+    buyPrice: null, sellPrice: null, sensitivityPrice: null, buyPriceCny: null, sellPriceCny: null,
+    zone: 'unknown', distance: null, distanceKind: 'unknown', scenarios: [],
+  }
+}
+
+// Normal B funds keep their own scenario values. Only CICT needs a separate fixed-base grid.
+function qualifiedFund(bundle, info) {
+  const summary = rangeSummary(bundle, info)
+  const q = info.quality
+  const {inputs:i, calculation:c, unit, policy} = q.evidence
+  const b = i.book
+  const etf = bundle.valuation_basis === 'etf_holdings'
+  const {scenarioRange:values, currentPrice, asOf} = summary
+  const positive = v => Number.isFinite(v) && v > 0
+  const near = (a,b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a-b) < 1e-9
+  const fresh = s => s?.url && s.sha256 && s.retrieved && s.stale === false && s.refresh_failed === false
+  const age = Date.parse((i.checked || i.checked_at)?.slice(0,10)) - Date.parse(asOf?.slice(0,10))
+  if (!values || info.reference || q.reference_basis || q.status !== 'qualified' || q.grade !== 'B' ||
+      q.selected_route !== bundle.valuation_basis || !policy || !positive(currentPrice) || !(age >= 0 && age <= 4*86400000) ||
+      Object.keys(bundle.valuations ?? {}).length || bundle.model_failure?.length) return null
+  const rows = []
+  const roles = ['sensitivity','buy','sell']
+  let previous = 1
+  for (const [n,key] of ['low','base','high'].entries()) {
+    const role = roles[n]
+    const rate = etf ? bundle.hurdles[role] : bundle.discount_rates[n]
+    if (!positive(rate) || rate >= previous) return null
+    rows.push({key, role, rate, value:values[key]})
+    previous = rate
+  }
+  if (etf) {
+    const m = bundle.etf_metrics
+    if (bundle.target.company !== '520650.SS' || m.fund_code !== '520650' || m.reference_note || m.index_code ||
+        b.symbol !== bundle.target.company || unit !== 'CNY/份' || b.unit !== unit || summary.currency !== 'CNY' ||
+        !b.sha256 || !b.as_of || !(b.history?.years > 0 && b.history.years < 7) ||
+        b.currency !== 'HKD' || !b.fx?.sha256 || b.fx.date !== b.as_of || b.fx.currency !== 'HKD' ||
+        !positive(b.fx.cny_per_100) || i.errors.length || !fresh(i.fees) || !fresh(i.reports) ||
+        i.components.length !== 10 || i.components.some(x => !fresh(x.market) || !fresh(x.financial)) ||
+        !(c.coverage >= b.threshold && b.threshold === .7 && c.coverage <= 1) || c.verified.length !== 10 ||
+        !near(c.coverage,c.verified_weight) || !near(c.residual,1-c.coverage) || c.residual_contribution !== 0 ||
+        !near(c.coverage,c.verified.reduce((sum,x) => sum+x.weight,0)) || c.growth !== 0 ||
+        !near(c.earnings_cny,c.verified.reduce((sum,x) => sum+x.contribution,0)) ||
+        !positive(i.management) || !positive(i.custody) || !near(c.annual_fee_cny,b.nav*(i.management+i.custody)) ||
+        !isDeepStrictEqual(m.scenarios,c.scenarios) || rows.some(({key,rate,value}) =>
+          m.scenarios[key].rate !== rate || m.scenarios[key].value_cny !== value ||
+          !near(value*rate,c.earnings_cny-c.annual_fee_cny))) return null
+    summary.coverage = c.coverage
+    summary.buyPriceCny = values.base
+    summary.sellPriceCny = values.high
+    summary.holdings = {date:b.as_of, years:b.history.years, residual:c.residual, fx:b.fx.cny_per_100,
+      management:i.management, custody:i.custody, fee:c.annual_fee_cny}
+  } else {
+    const {model, price} = bundle
+    const {group, latest, risk} = b
+    const base = model.scenarios.base
+    if (bundle.code !== 'C38U.SI' || bundle.exchange !== 'SGX' || bundle.currency !== 'SGD' || bundle.status !== 'ok' ||
+        unit !== 'SGD/trust_unit' || b.currency !== 'SGD' || b.unit !== 'trust_unit' || i.quote.counter !== 'C38U' ||
+        i.quote.currency !== 'SGD' || i.quote.unit !== b.unit || i.quote.price !== price || i.failure ||
+        ['exchange','quote','distributions','notices'].some(k => !fresh(i.sources[k])) ||
+        model.horizon_years !== 3 || model.growth !== 0 || !positive(group.nav_sgd) || !group.as_of ||
+        !latest.as_of || !risk.as_of || !near(group.nav_sgd,Math.round(group.nav*100000/group.issued)/100) ||
+        !positive(group.ex_distribution_sgd) || !near(model.exit_anchor,group.ex_distribution_sgd*group.issued/latest.issued) ||
+        !(risk.icr >= risk.stressed_icr && risk.stressed_icr > 1) || !positive(model.loss_100bp)) return null
+    const pv = (s,r) => [1,2,3].reduce((sum,y) => sum+s.dpu/(1+r)**y,0) + s.exit_sgd/(1+r)**3
+    for (const [n,row] of rows.entries()) {
+      const s = model.scenarios[row.key]
+      if (s.discount !== row.rate || s.rate_shock_bp !== [100,50,0][n] || s.net_exit_ratio !== [.8,.9,1][n] ||
+          !positive(s.dpu) || !near(s.dpu,model.annual_dpu-model.loss_100bp*s.rate_shock_bp/100) ||
+          !near(s.distribution_yield,s.dpu/price) || !near(s.exit_sgd,model.exit_anchor*s.net_exit_ratio) ||
+          !near(s.value_sgd,row.value) || !near(row.value,pv(s,row.rate))) return null
+      Object.assign(row,{shock:s.rate_shock_bp, exit:s.net_exit_ratio, yield:s.distribution_yield,
+        threshold:row.key === 'base' ? base.value_sgd : pv(base,row.rate)})
+    }
+    summary.trust = {date:group.as_of, unitsDate:latest.as_of, riskDate:risk.as_of,
+      nav:group.nav_sgd, exNav:group.ex_distribution_sgd, anchor:model.exit_anchor,
+      dpu:base.dpu, icr:risk.icr, stressed:risk.stressed_icr}
+  }
+  const [sensitivityPrice,buyPrice,sellPrice] = rows.map(r => etf ? r.value : r.threshold)
+  return {...summary, rangeOnly:false, fundThresholds:rows, sensitivityPrice, buyPrice, sellPrice,
+    hurdles:Object.fromEntries(rows.map(r => [r.role,r.rate]))}
+}
+
+function sgReitReport(bundle) {
+  return bundle?.valuation_basis === 'sg_reit_dpu_nav' ||
+    (bundle?.instrument_type === 'reit' && bundle.exchange === 'SGX' && bundle.valuation_basis === 'unavailable')
+}
+
+function goldSummary(bundle, info) {
+  const {quality:q, target:t, etf_metrics:m, valuation_basis:basis} = bundle
+  const invalid = {invalidGold:true}
+  if (t?.company !== '518660.SS' || t.price_currency !== 'CNY' || t.financial_currency !== 'CNY' ||
+      q?.valuation_status !== 'not_valued' || bundle.valuation_status !== q.valuation_status ||
+      Object.keys(bundle.valuations ?? {}).length || bundle.scenarios || bundle.model?.scenarios ||
+      ['zone','distance','target_price','reference_note'].some(k => k in bundle)) return invalid
+  const summary = {...rangeSummary(bundle,info), valuation_status:q.valuation_status,
+    referenceRange:null, scenarioRange:null, goldNav:null}
+  if (q.grade === 'C' && basis === 'unavailable' && !m?.scenarios) return summary
+  const {inputs:i, calculation:c, comparison} = q.evidence
+  const archive = basis === 'commodity_nav'
+  const day = t.current_price_date
+  const near = (a,b) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a-b)<1e-10
+  if (q.grade !== 'B' || q.status !== 'qualified' || q.missing?.length || q.selected_route !== basis ||
+      !day || day !== i.date || day !== i.gold.date || t.current_price !== i.price || !(i.price>0) ||
+      i.gold.contract !== 'Au99.99' || i.gold.unit !== 'CNY/g' || !(i.gold.close>0) ||
+      Object.keys(m.scenarios).length !== 3 || Object.keys(m).length !== 2) return invalid
+  if (archive) {
+    if (m.fund_code !== '518660' || !near(comparison.disclosed_nav,Number(i.nav_history[day]))) return invalid
+  } else {
+    const nav = i.official
+    if (basis !== 'official_nav' || q.reference_basis !== basis || q.reference !== true || m.reference !== true ||
+        q.as_of !== day || nav.date !== day || nav.code !== '518660' || nav.field !== 'unitNetValue' ||
+        nav.currency !== '156' || nav.value !== c.disclosed_nav || c.gold_cny_g !== i.gold.close ||
+        !near(c.premium,i.price/nav.value-1) || !q.limitations.includes('不估值，仅净值参考') ||
+        ['identity','quote_source','nav_source','gold_source'].some(k => !i[k]?.sha256 || !i[k].url ||
+          !i[k].retrieved || i[k].stale || i[k].refresh_failed || !isDeepStrictEqual(i[k],q.sources[k]))) return invalid
+  }
+  const rows = ['low','base','high'].map(k => m.scenarios[k])
+  for (const [n,r] of rows.entries()) {
+    const factor = [.95,1,1.05][n]
+    const value = archive ? (i.portfolio.net_assets+(factor-1)*i.portfolio.gold_value)/i.portfolio.shares
+      : c.disclosed_nav*factor
+    if (Object.keys(r).length !== 3 || !(r.nav_cny>0) || !near(r.nav_cny,value) ||
+        !near(r.gold_cny_g,i.gold.close*factor) || !near(r.premium,i.price/value-1)) return invalid
+  }
+  return {...summary, goldNav:{rows,archive}}
+}
+
 function summarize(bundle) {
+  const info = coverageInfo(bundle)
+  if (bundle.target?.company === '518660.SS' || bundle.valuation_basis === 'official_nav') return goldSummary(bundle,info)
+  const normalFund = (bundle.valuation_basis === 'etf_holdings' && bundle.target?.company === '520650.SS') ||
+    (bundle.valuation_basis === 'sg_reit_dpu_nav' && bundle.code === 'C38U.SI')
+  if (normalFund && info.quality?.grade === 'B' && (info.quality.evidence || info.quality.status ||
+      bundle.hurdles || bundle.discount_rates)) {
+    return qualifiedFund(bundle,info) ?? {invalidFund:true}
+  }
+  if (info.reference || sgReitReport(bundle) || bundle?.valuation_basis === 'etf_holdings') {
+    return rangeSummary(bundle, info)
+  }
   if (bundle?.instrument_type === 'reit') {
     const hurdles = bundle.hurdles
     if (!hurdles || !['buy', 'sell', 'sensitivity'].every(role =>
@@ -304,7 +639,7 @@ function summarize(bundle) {
       throw new Error('REIT 引擎结果缺少有效门槛配置，请重新计算')
     }
     const frozen = bundle.workbench?.recipe?.snapshot?.data?.reit_data || {}
-    return { caveats: bundle.caveats || [], instrumentType: 'reit', symbol: bundle.code, name: bundle.fund.name,
+    return { ...info, caveats: bundle.caveats || [], instrumentType: 'reit', symbol: bundle.code, name: bundle.fund.name,
       market: bundle.fund.exchange, sector: 'reit', valuationBasis: 'reit',
       currentPrice: bundle.price, priceCurrency: 'CNY', currency: 'CNY', asOf: bundle.as_of,
       buyPrice: bundle.lifecycle?.hurdle_prices?.[String(hurdles.buy)]?.price ?? null,
@@ -340,18 +675,18 @@ function summarize(bundle) {
     pointInTimeWarning: sourceText('ttm_point_in_time_warning'),
   }
   const ttmProvenance = Object.values(ttmFields).some(value => value !== null) ? ttmFields : null
-  const modes = ['holding', 'perpetual', 'equity_reinvestment', 'finite_explicit_zero', 'exhaustible', 'coal_finite', 'nuclear_lifecycle']
+  const modes = ['perpetual', 'equity_reinvestment', 'finite_explicit_zero', 'exhaustible', 'coal_finite', 'nuclear_lifecycle']
   const basisLabels = { fcff: 'FCFF 代理', fcfe: 'FCFE 代理', dps: 'DPS' }
   const validTerminal = bundle?.valuation_basis !== 'unavailable' &&
     modes.includes(base.terminal_mode) && Object.hasOwn(basisLabels, base.cash_flow_basis) &&
-    (!['nuclear_lifecycle','holding'].includes(base.terminal_mode) || base.cash_flow_basis === 'fcfe') &&
+    (base.terminal_mode !== 'nuclear_lifecycle' || base.cash_flow_basis === 'fcfe') &&
     (base.terminal_mode !== 'finite_explicit_zero' || base.cash_flow_basis === 'dps')
   const mode = validTerminal ? base.terminal_mode : null
   const basis = validTerminal ? base.cash_flow_basis : null
   const model = bundle?.workbench?.recipe?.model_id ?? bundle?.driver_model?.profile
   const fixedDividends = model === 'insurance_sotp' && mode === 'perpetual' && basis === 'dps' && base.perpetual_growth === 0
   let terminalBasis = null
-  if (mode === 'holding' && basis === 'fcfe') {
+  if (model === 'holding' && mode === 'perpetual' && basis === 'fcfe') {
     terminalBasis = '控股净现金仅在期初计入一次，剩余持股回款按情景增速延续'
   } else if (mode === 'nuclear_lifecycle' && basis === 'fcfe') {
     terminalBasis = '核电投产表 · 有限期股东现金流（含融资估算）'
@@ -373,9 +708,11 @@ function summarize(bundle) {
   const hurdles = bundle?.hurdles ?? {}
   const current = number(base.current_price ?? target.current_price)
   const financial = bundle?.assumptions?.sector === 'financial'
-  const zone = !fixedDividends && ['buy', 'hold', 'sell'].includes(base.zone) ? base.zone : 'unknown'
-  const distance = fixedDividends ? null : number(base.distance)
-  const distanceKind = !fixedDividends && ['drop', 'margin'].includes(base.distance_kind)
+  const referenceOnly = ['statement_proxy', 'core_estimate'].includes(bundle.valuation_basis) ||
+    ['statement_proxy', 'core_estimate'].includes(info.quality?.selected_route)
+  const zone = !fixedDividends && !referenceOnly && ['buy', 'hold', 'sell'].includes(base.zone) ? base.zone : 'unknown'
+  const distance = fixedDividends || referenceOnly ? null : number(base.distance)
+  const distanceKind = !fixedDividends && !referenceOnly && ['drop', 'margin'].includes(base.distance_kind)
     ? base.distance_kind
     : 'unknown'
   const scenarios = ['low', 'base', 'high']
@@ -408,10 +745,12 @@ function summarize(bundle) {
   }, 0)
   return {
     caveats: bundle?.caveats || [],
+    ...info,
     schemaVersion: bundle?.schema_version ?? null,
     engineVersion: bundle?.engine_version ?? null,
     finiteDistributions: mode === 'coal_finite' && basis === 'dps',
     fixedDividends,
+    referenceOnly,
     generatedAt: bundle?.generated_at ?? null,
     symbol: target.company ?? null,
     name: target.name ?? null,
@@ -541,9 +880,15 @@ function engineResponse(bundle, markdown) {
   const object = value => value && typeof value === 'object' && !Array.isArray(value)
   try {
     if (!object(bundle)) throw Error('bundle')
+    if (object(bundle.portfolio) && Array.isArray(bundle.portfolio.positions) && bundle.portfolio.current)
+      return {ok:true, portfolio:bundle.portfolio, report:markdown}
     if (bundle.ok === false && bundle.code && bundle.message) return bundle
     if (bundle.defaults) {
       if (!object(bundle.defaults.recipe)) throw Error('defaults.recipe')
+    } else if (coverageInfo(bundle).reference) {
+      if (!object(bundle.target) || !bundle.target.company) throw Error('reference identity')
+    } else if (sgReitReport(bundle)) {
+      if (bundle.instrument_type !== 'reit' || !bundle.code || !bundle.name || !bundle.quality) throw Error('SG REIT identity')
     } else if (bundle.instrument_type === 'reit') {
       for (const key of ['fund', 'rights', 'income', 'lifecycle', 'five_year', 'residual_sensitivity']) {
         if (!object(bundle[key])) throw Error(`REIT ${key}`)
@@ -553,8 +898,12 @@ function engineResponse(bundle, markdown) {
                (bundle.instrument_type && !['stock', 'etf'].includes(bundle.instrument_type))) {
       throw Error('unknown bundle schema')
     }
-    return {ok: true, summary: bundle.defaults ? null : summarize(bundle),
-      workbench: bundle.defaults || bundle.workbench || null, report: markdown,
+    const summary = bundle.defaults ? null : summarize(bundle)
+    if (summary?.invalidGold) return outputError('黄金不估值标记或净值参考数据冲突，已暂停展示。')
+    if (summary?.invalidFund) return outputError('基金估值与门槛依据不一致，已暂停展示。')
+    if (summary?.invalidThresholds) return outputError('基金参考门槛与证据不一致，已暂停展示。')
+    return {ok: true, summary, position:bundle.position ?? null, positionReason:bundle.position_reason,
+      workbench: summary?.rangeOnly || summary?.fundThresholds ? null : bundle.defaults || bundle.workbench || null, report: markdown,
       generatedAt: new Date().toISOString()}
   } catch (error) { return outputError(error) }
 }
@@ -617,6 +966,10 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
     const finish = (value) => {
       if (settled) return
       settled = true
+      if (!experiment && value?.code === 'ah_quote_unavailable') {
+        const failed = new Set([symbol, value.target?.company, value.caveats?.[0]?.original_input])
+        writeResearchIndex(settings, readResearchIndex(settings).filter(item => !failed.has(item?.symbol)))
+      }
       if (timer) clearTimeout(timer)
       try { rmSync(tempDir, { recursive: true, force: true }) } catch { /* cleanup must not swallow a response */ }
       resolvePromise(value)
@@ -646,6 +999,10 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
       if (code !== 0) {
         try {
           const failure = JSON.parse(readFileSync(jsonPath, 'utf8'))
+          if (failure.schema_version === 'reference-report-1' && failure.quality?.grade === 'C') {
+            finish(engineResponse(failure, readFileSync(markdownPath, 'utf8')))
+            return
+          }
           if (failure.ok === false && failure.status === 'error' && failure.code && failure.message) {
             finish(failure)
             return
@@ -824,6 +1181,7 @@ function recordResearch(settings, result) {
   if (!summary?.symbol) return
   const entry = {
     symbol: summary.symbol,
+    grade: summary.quality?.grade ?? null, reference: summary.reference === true,
     name: summary.name ?? summary.symbol,
     generatedAt: result.generatedAt || new Date().toISOString(),
     currentPrice: summary.currentPrice ?? null,

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
+from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from .reit_math import evaluate_path, npv, number, hurdle_settings, HURDLE_KEYS
@@ -196,6 +197,162 @@ def path_summary(path):
                 "exit_per_unit": sum(r["amount"] for r in rows if r["kind"] in ("net_liquidation", "fund_units_sale"))}}
 
 
+def _observation_text(row):
+    stamp, price = row.get("timestamp"), row.get("price")
+    when = (datetime.fromisoformat(stamp).astimezone(ZoneInfo("Asia/Shanghai"))
+            .strftime("%Y-%m-%d %H:%M:%S（北京时间）") if stamp else "观察时刻未知")
+    if price is None:
+        return f"{when}，价格未知"
+    whole, _, fraction = str(price).partition(".")
+    return f"{when}观察到的 {whole}.{fraction.ljust(3, '0')} 元/份报价"
+
+
+def _quote_reason(raw):
+    """Only render known diagnostics. The original provider receipts stay intact."""
+    if not raw:
+        return "原因未知"
+    http = re.match(r"HTTP\s+(\d{3})\b", raw)
+    if http:
+        return f"HTTP {http[1]}"
+    if raw.startswith("JSON 解析失败"):
+        return "JSON 解析失败"
+    if raw.startswith("报价解析或校验失败"):
+        detail = raw.removeprefix("报价解析或校验失败（").removesuffix("）")
+        for label in ("报价超过四个自然日", "未来报价", "报价缺失或不是正有限数", "缺少有效报价时刻",
+                      "主源缺证券代码", "主源未返回有效证券数据", "Yahoo 未返回唯一有效结果",
+                      "Yahoo 代码、交易所或币种不匹配", "Yahoo 交易所不匹配", "Yahoo 缺少有效交易所时区",
+                      "Yahoo 缺少有效常规市场价格"):
+            if detail.startswith(label):
+                return label
+        return "报价解析或校验失败"
+    if raw in ("无缓存", "缓存状态或抓取时间无效", "报价总预算已耗尽", "同一观察时刻的报价冲突"):
+        return raw
+    if re.search(r"timeout|timed out|超时", raw, re.I):
+        return "请求超时"
+    if raw.startswith("SSLError"):
+        return "安全连接失败"
+    if re.search(r"ConnectionError|RemoteDisconnected|ConnectionReset|ChunkedEncodingError|连接中断", raw):
+        return "连接中断"
+    return "报价请求失败"
+
+
+def _quote_caveats(result):
+    """Derive decisions from frozen receipts. Never reselect a quote on replay."""
+    quote = result["quote"]
+    source = quote.get("source") or {}
+    attempts, reads = quote.get("attempts", []), quote.get("cache_reads", [])
+    affected = ["现价", "历史实派率", "年化可供分配率", "未来12个月预测分派率", "生命周期估值", "五年出售估值"]
+    names = {"eastmoney": "东方财富", "yahoo": "Yahoo"}
+    chosen = names.get(source.get("provider"), source.get("url") or "来源未知")
+    selected = result["price"] is not None
+    conflict = quote.get("conflict", False)
+    cached = source.get("from_cache")
+    stale = source.get("stale") or source.get("refresh_failed")
+    receipts = []
+
+    def add(code, action, status, trigger, original, replacement, reason, url, stamp, text):
+        receipts.append(dict(code=code, action=action, status=status, trigger=trigger,
+            severity="error" if status == "unavailable" else "warning", affected=affected,
+            original_input=original, replacement_input=replacement, reason=reason,
+            source=url or "未知", as_of=stamp or "未知", user_text=text))
+
+    def failures(vendor, fallback):
+        reasons = [a["reason"] for a in attempts if a["provider"] == vendor and a.get("reason")]
+        if fallback:
+            reasons.append(fallback)
+        return "、".join(dict.fromkeys(_quote_reason(r) for r in reasons))
+
+    primary = failures("eastmoney", quote.get("primary_failure"))
+    backup = failures("yahoo", quote.get("backup_failure"))
+    evidence = dict(attempts=attempts, cache_reads=reads)
+    observation = {**source, "price": quote.get("price"), "timestamp": quote.get("timestamp")}
+    use = ("作为三项分派率和两条估值路径的现价依据" if result["status"] == "conditional"
+           else "仅为可计算的现价相关指标提供依据，未解除估值阻断")
+    impact = f"{use}。该报价未经交易有效性核验。"
+    if not selected:
+        reason = "，".join(
+            f"{name}报价不可用（{why}）" for name, why in (("东方财富", primary), ("Yahoo", backup)) if why)
+        if conflict:
+            reason = "同一观察时刻的报价冲突，拒绝自动选价"
+        elif not reason:
+            reason = ("报价晚于估值日或超过四个自然日" if quote.get("timestamp") and quote.get("price")
+                      else "报价或有效观察时刻缺失")
+        urls = dict.fromkeys(a["url"] for a in [*attempts, *reads, source] if a.get("url"))
+        add("A08", "pause_valuation", "unavailable", "conflict" if conflict else "quote_unavailable",
+            quote, None, reason, "、".join(urls), result["as_of"],
+            f"截至 {result['as_of']}，{reason}。现价不可用，三项分派率不计算，两条估值路径已暂停。")
+    elif source.get("provider") == "yahoo":
+        reason = f"东方财富报价不可用（{primary or '原因未知'}）"
+        if backup and not cached:
+            reason += f"，Yahoo 请求曾失败（{backup}）"
+        via = "缓存记录的" if cached else "于"
+        add("A08", "use_backup_quote", "substituted", "primary_unavailable", evidence, observation,
+            reason, source["url"], quote["timestamp"],
+            f"{reason}，改用 Yahoo {via} {_observation_text(quote)}，{impact}")
+    elif primary and not cached and any(
+            a["provider"] == "eastmoney" and a["result"] == "valid" and a["attempt"] > 1 for a in attempts):
+        add("A08", "disclose_quote_retry", "recovered", "primary_retry", evidence, observation,
+            primary, source["url"], quote["timestamp"],
+            f"东方财富报价请求失败（{primary}），重试后恢复，采用其于 {_observation_text(quote)}，{impact}")
+
+    if cached and stale and selected:
+        reason = "缓存已过期" if source.get("stale") else ""
+        if source.get("refresh_failed"):
+            failed = {"eastmoney": primary, "yahoo": backup}.get(source.get("provider"))
+            reason += ("，" if reason else "") + f"刷新失败（{failed or _quote_reason(source.get('refresh_reason'))}）"
+            if source.get("provider") == "eastmoney" and backup:
+                reason += f"，Yahoo 报价也不可用（{backup}）"
+        stamp = source.get("retrieved_at") or "未知"
+        detail = ("沿用上述报价作为现价依据。" if source.get("provider") == "yahoo"
+                  else f"采用 {_observation_text(quote)}，{impact}")
+        add("A01", "use_cache", "substituted", "refresh_failed" if source.get("refresh_failed") else "stale",
+            evidence, source, reason, source.get("url"), stamp,
+            f"{chosen}{reason}，使用 {stamp} 抓取的缓存，{detail}")
+
+    # A conflict can involve a new observation while an earlier read is unrelated.
+    conflicting_times = set()
+    if conflict:
+        prices = {}
+        for item in [*reads, *attempts]:
+            if item["result"] in ("valid", "conflict"):
+                instant = datetime.fromisoformat(item["timestamp"])
+                price = Decimal(item["price"])
+                if prices.setdefault(instant, price) != price:
+                    conflicting_times.add(instant)
+
+    # Older inputs can carry a cached quote in the manifest despite rejection at valuation.
+    candidates = [*reads, observation] if not selected and cached else reads
+    for row in candidates:
+        vendor = names.get(row.get("provider"), row.get("url") or "来源未知")
+        if row is observation:
+            reason = "报价未通过估值时点或有效性校验"
+        elif row.get("result") == "identity_error":
+            reason = "报价证券身份冲突"
+        elif row.get("rejection") == "expired_quote":
+            reason = "报价超过四个自然日"
+        elif row.get("result") == "rejected":
+            reason = _quote_reason(row.get("reason"))
+        elif row.get("result") != "valid":
+            continue
+        elif conflict and datetime.fromisoformat(row["timestamp"]) in conflicting_times:
+            reason = "同一观察时刻报价冲突"
+        elif row.get("rejection") == "stale_disallowed" or (
+                not selected and not cached and not conflict and row.get("refresh_failed")):
+            reason = "不允许沿用缓存"
+        else:
+            # Superseded, selected and comparison-only reads are not rejections.
+            continue
+        if row.get("refresh_failed"):
+            reason += f"，刷新失败（{_quote_reason(row.get('refresh_reason'))}）"
+        stamp = row.get("retrieved_at") or "未知"
+        add("A01", "reject_cache", "rejected", row.get("rejection", "cache_rejected"), row,
+            source if row is observation else None, reason, row.get("url"), stamp,
+            f"{vendor}缓存（抓取时间 {stamp}）中的 {_observation_text(row)}，因{reason}，"
+            "已读取但拒用，仅作审计证据，未用于现价/分派率/估值。")
+
+    return receipts
+
+
 def compute_reit(data, evidence=None, assumptions=None):
     """Public conditional path: research assumptions supplement facts, never replace them."""
     from .reit_assumptions import research_defaults
@@ -218,8 +375,6 @@ def compute_reit(data, evidence=None, assumptions=None):
         disclosure["growth"]["origin"] = "quarterly_trend"
         disclosure["growth"]["evidence"] = {k: trend[k] for k in ("method", "sample_size", "period_start", "period_end")}
     result = _compute_reit(data, evidence, effective)
-    from .caveats import cache_caveats
-    result["caveats"] = cache_caveats(data.sources)
     result["schema_version"] = "reit-valuation-3"
     result["assumptions"] = {**effective, "_disclosure": disclosure}
     result["gaps"] = list(dict.fromkeys([*result["gaps"], *gaps]))
@@ -268,6 +423,26 @@ def compute_reit(data, evidence=None, assumptions=None):
             "growth_value": growth, "lifecycle": path_summary(scenario["lifecycle"]),
             "five_year": path_summary(scenario["five_year"]), "reason": scenario["lifecycle"].get("reason")}
     result["growth_estimate"] = trend
+    from .caveats import cache_caveats
+    decisions = _quote_caveats(result)
+    quote = result["quote"]
+    source = quote.get("source")
+    others = cache_caveats(r for r in result["input_sources"] if r != source)
+    result["caveats"] = list(decisions)
+    for index, item in enumerate(others, 1):
+        if any(c["replacement_input"] == item["replacement_input"] for c in result["caveats"]):
+            continue
+        if any(c["user_text"] == item["user_text"] for c in result["caveats"]):
+            item["user_text"] = f"缓存来源 {index}（{item['source']}）：{item['user_text']}"
+        result["caveats"].append(item)
+    covered = {c["user_text"] for c in result["caveats"]}
+    if any(c["action"] != "reject_cache" for c in decisions):
+        covered.add(quote.get("gap"))
+        if source and source.get("cache_error"):
+            result["gaps"].append(f"报价写入缓存失败（{source['cache_error']}），本次使用在线响应")
+    result["gaps"] = [gap for gap in result["gaps"] if gap not in covered and gap != result.get("refusal")]
+    from .reit_coverage import reit_coverage
+    result["quality"] = reit_coverage(result)
     return result
 
 

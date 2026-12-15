@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 import io
 import re
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from ..cache import Cache, DataUnavailable
@@ -12,6 +12,7 @@ from ..models import Company
 from ..reit_data import (ReitData, ReitFund, ReitRights, assign_scopes,
                          decimal_text, period_coverage, restore_quarters)
 from .reit_tables import compact, parse_distribution, parse_quarter
+from . import reit_quote
 from ..reit_errors import ReitError, acquisition_error, pdf_reader
 
 BASE = "https://datacenter-web.eastmoney.com/api/data/v1/get"
@@ -123,35 +124,29 @@ class ReitProvider:
                 break
         return sorted(rows, key=lambda r: (r["PUBLISHDATE"], r["ID"]), reverse=True)
 
-    def quote(self, company):
-        params = {"secid": ("1." if company.exchange == "SSE" else "0.") + company.key[:6],
-                  "fields": "f43,f57,f58,f86", "fltt": 2}
-        response = self.get_json("https://push2.eastmoney.com/api/qt/stock/get", params=params)
-        source = provenance(response, params)
-        self.sources.append(source)
-        row = response.payload.get("data") or {}
-        price = decimal_text(row.get("f43"))
-        stamp = row.get("f86")
-        valid = str(row.get("f57")) == company.key[:6] and price is not None and Decimal(price) > 0 and isinstance(stamp, (int, float)) and stamp > 0
-        return {"price": price if valid else None, "currency": "CNY",
-                "timestamp": datetime.fromtimestamp(stamp, timezone.utc).isoformat() if valid else None,
-                "status": "observed_quote_not_trade_validation" if valid else "unavailable",
-                "source": source}
+    def quote(self, company, as_of=None):
+        day = as_of or reit_quote.today()
+        quote = reit_quote.QuoteLookup(self.cache, company, day).run()
+        if quote.get("source"):
+            self.sources.append(quote["source"])
+        if quote["gap"]:
+            self.gaps.append(quote["gap"])
+        if quote["status"] == "unavailable":
+            self.errors.append(ReitError("source_unavailable", quote["gap"]).to_dict())
+        return quote
 
     def load(self, company, as_of=None, quarter_limit=5):
-        as_of = as_of or date.today().isoformat()
+        as_of = as_of or reit_quote.today()
         code = company.key[:6]
         basic, basic_source = self.table(code, BASIC)
         contract, contract_source = self.table(code, CONTRACT)
         founded = str(basic.get("FOUND_DATE") or "")[:10]
         if not founded:
             raise DataUnavailable("REIT founding date missing")
-        try:
-            quote = self.quote(company)
-        except (DataUnavailable, ValueError) as exc:
-            quote = {"price": None, "timestamp": None, "currency": "CNY", "status": "unavailable"}
-            self.gaps.append(f"quote: {exc}")
-            self.errors.append(acquisition_error(exc, "quote").to_dict())
+        if (basic.get("SECUCODE") != company.key.replace(".SS", ".SH")
+                or "REIT" not in str(basic.get("SECURITY_TYPE")).upper()):
+            raise ReitError("identity_error", "REIT 基础资料与所选基金身份冲突")
+        quote = self.quote(company, as_of)
         notices = [r for r in self.announcements(code, quarter_limit) if r["PUBLISHDATE"][:10] <= as_of]
         periods, distributions, events = [], [], []
         selected_quarters = [r for r in notices if re.search(r"20\d{2}年第\s*[1-4]\s*季度报告$", r["TITLE"])][:quarter_limit]

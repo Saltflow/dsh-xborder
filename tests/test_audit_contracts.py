@@ -376,5 +376,5 @@ def test_a9_hk_insurer_statement_schema_uses_002_fields(tmp_path):
     assert latest.net_income == pytest.approx(46.207e9)
     assert latest.eps == pytest.approx(1.04)
     assert latest.bvps == pytest.approx(308.991e9 / (46.207e9 / 1.04))
-    assert latest.payout == pytest.approx(13.301e9 / 46.207e9)
+    assert latest.payout is None and latest.dps is None  # Cash payments are not ordinary-share DPS.
     assert notes["provider"] == "eastmoney_hk_statements"

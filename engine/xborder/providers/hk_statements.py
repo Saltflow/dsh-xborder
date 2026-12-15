@@ -64,8 +64,20 @@ def caveat(history):
             f"截至{latest['period_end']}，模板{latest['template']}。"
             "财务明细缺项保留不可得；报表期末不是公告日期，接口未提供的公告日期标未知。"
             "历史股数由归母利润/基本EPS推算，仅作核查；当前分母另取直接披露股数。")
-    missing = latest.get("missing", [])
+    tracked = set(latest.get("missing", [])) | {"net_income", "equity", "cfo", "capex", "dividends_paid"}
+    final_values = {k:getattr(history.latest,k,None) for k in sorted(tracked)}
+    missing = [k for k,v in final_values.items() if v is None]
+    standards = {s for r in latest["statements"] for s in r.get("accounting_standards", []) if s != "未知"}
+    pairings = [r['basis_pairing'] for p in periods for r in p['statements'] if r.get('basis_pairing')]
+    if pairings:
+        text += ' ' + ' '.join(p['user_text'] for p in pairings)
+    elif len(standards) > 1:
+        text += " 本期原始报表准则不一致，未提供调节回执；利润/权益配对不可用，不混用准则。"
+    if history.source_notes.get('tech_cash_supplement'):
+        text+=' 科技补数/资金核查回执另列；是否采用补数以逐年fills为准，不代表整套三表已补齐。'
     core_missing = [key for key in ("net_income", "equity") if key in missing]
+    if len(standards) > 1 and not any(r.get('basis_pairing', {}).get('status') == 'reconciled' for r in latest['statements']):
+        core_missing.append('同准则利润/权益配对')
     from ..industry import profile_for
     if profile_for(history.company) in ("insurance", "bank") and not history.series("payout"):
         core_missing.append("分红模型所需的披露派息依据")
@@ -73,13 +85,15 @@ def caveat(history):
         text += " 本期不可得：" + "、".join(missing) + "。"
     for row in latest["statements"]:
         if row and row.get("status") != "ok":
-            text += f" {row['table']}：{row.get('reason') or row['status']}。"
+            text += f" 原始接口回执 {row['table']}：{row.get('reason') or row['status']}；最终是否缺项以上述当前对象为准。"
     if core_missing:
         text += " 核心字段缺失，已暂停估价：" + "、".join(core_missing) + "；不沿用上一期。"
-    return [dict(code="H01", severity="error" if core_missing else "warning",
+    from ..payout_bridge import disclose
+    return [disclose(history, dict(code="H01", severity="error" if core_missing else "warning",
                  action="pause_valuation" if core_missing else "use_original_currency_statements",
                  status="missing_core" if core_missing else "partial" if missing else "observed", trigger="hk_statement_layout",
                  user_text=text, reason="按实际报表类型映射字段并保持公司财报原币；不混用PC换算值",
                  source="Eastmoney F10 HK INCOME/BALANCE/CASHFLOW 原币报表",
                  as_of=latest["period_end"], original_input=periods, replacement_input=None,
-                 affected=["三表历史", "增长校准", "每股估值"], policy="字段映射核对 2026-12-04")]
+                 final_values=final_values, missing_fields=missing, accounting_pairings=pairings,
+                 affected=["三表历史", "增长校准", "每股估值"], policy="字段映射核对 2026-12-04"))]

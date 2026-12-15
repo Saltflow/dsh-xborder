@@ -50,6 +50,9 @@ def fiscal_year_end(fiscal):
 
 def resolve_sg(raw, cache):
     ticker = normalize_sg(raw)
+    if ticker == "C38U.SI":
+        from .sg_reit import company
+        return company()
     symbol = ticker[:-3]
     url = f"https://stockanalysis.com/quote/sgx/{symbol}/company/"
     identity = dict(input_ticker=raw.strip(), market="SG", listing={"ticker": ticker}, source_notes={})

@@ -134,13 +134,16 @@ def test_invalid_valuation_is_unavailable_in_json_and_report(monkeypatch):
     bundle = build_bundle(
         h.company, Settings(offline=True), overrides={"perpetual_growth": 0.07}
     )
-    assert bundle.valuation_basis == "unavailable"
-    assert bundle.valuations == {}
+    assert bundle.valuation_basis == "statement_proxy"
+    assert len(bundle.valuations) == 3
     assert bundle.heatmap == {}
     assert bundle.sensitivity == []
-    assert "DCF 不适用" in bundle.driver_model["valuation_error"]
-    assert _bundle_json(bundle)["valuations"] == {}
+    assert "DCF 不适用" in next(c for c in bundle.caveats if c['code']=='D02')['reason']
+    assert len(_bundle_json(bundle)["valuations"]) == 3
     assert "DCF 不适用" in render_report(bundle)
+    assert all(v.zone == "unknown" and v.distance is None for v in bundle.valuations.values())
+    text = render_report(bundle)
+    assert "降级参考" in text and "减仓/卖出" not in text and "可买区" not in text
 
 
 def test_large_payout_is_not_filtered_out():

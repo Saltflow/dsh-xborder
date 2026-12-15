@@ -39,7 +39,7 @@ def applies(company, panel):
     return panel.get("profile") == "generic" and any(t in company.subsector for t in TECH_TERMS)
 
 
-def defaults(history, calibration=None):
+def defaults(history, calibration=None, lookback=3):
     policy_overrides = calibration or {}
     calibration = {**CALIBRATION_POLICY, **(calibration or {})}
     if set(calibration) != set(CALIBRATION_POLICY) or any(isinstance(v,bool) or not isinstance(v,(int,float)) or not isfinite(v) for v in calibration.values()):
@@ -48,9 +48,11 @@ def defaults(history, calibration=None):
         raise ValueError("校准政策范围无效")
     if not 0 < calibration["scenario_low_factor"] < 1 or calibration["scenario_high_factor"] <= 1 or calibration["scenario_min_gap"] < .05:
         raise ValueError("情景政策须保证低档系数在0与1之间、高档系数大于1，低/基准间距至少5pp")
-    years = sorted(history.years, key=lambda y: y.year)[-3:]
-    if len(years) != 3 or len({y.year for y in years}) != 3 or years[-1].year-years[0].year != 2:
-        raise ValueError("默认端点需要最近三个连续完整财年")
+    if lookback not in (2,3):
+        raise ValueError('仅允许三年或显式两年校准窗口')
+    years = sorted(history.years, key=lambda y: y.year)[-lookback:]
+    if len(years) != lookback or len({y.year for y in years}) != lookback or years[-1].year-years[0].year != lookback-1:
+        raise ValueError(f"默认端点需要最近{lookback}个连续完整财年")
     for y in years:
         if y.period_end > history.current_price_date:
             raise ValueError("默认端点包含尚未完成的财年")
@@ -87,7 +89,8 @@ def defaults(history, calibration=None):
             (y.filing_date and y.filing_date > history.current_price_date) for y in four):
         raise ValueError("三年收入CAGR需要四期连续、正收入且已披露年度资料")
     cagr = (four[-1].revenue/four[0].revenue)**(1/3)-1
-    yoy = [years[i].revenue/years[i-1].revenue-1 for i in (1,2)]
+    growth_years=four[-3:]
+    yoy = [growth_years[i].revenue/growth_years[i-1].revenue-1 for i in (1,2)]
     annual = [dict(year=four[i].year, growth=four[i].revenue/four[i-1].revenue-1) for i in (1,2,3)]
     center = median(r["growth"] for r in annual)
     for r in annual:
@@ -98,7 +101,7 @@ def defaults(history, calibration=None):
         raw = {k: item(v, "default", POLICY_NOTE, basis="user_assumption")
                for k,v in POLICY.items() if k != "g2_weight"}
         origin = "data" if s == "base" else "user" if any(k.startswith("scenario_") for k in policy_overrides) else "default"
-        raw.update(g1=item(g1,origin,f"基准取三年CAGR；候选FY{periods[1]}同比={yoy[0]:.4%}、FY{periods[2]}同比={yoy[1]:.4%}、三年CAGR={cagr:.4%}；"
+        raw.update(g1=item(g1,origin,f"基准取三年CAGR；候选FY{growth_years[1].year}同比={yoy[0]:.4%}、FY{growth_years[2].year}同比={yoy[1]:.4%}、三年CAGR={cagr:.4%}；"
                            f"低档取候选最小值，等于CAGR时改取{calibration['scenario_low_factor']:g}×CAGR，且至少低于基准{calibration['scenario_min_gap']*100:g}pp；"
                            f"高档取max(两个同比,{calibration['scenario_high_factor']:g}×CAGR)，若不高于基准则取基准+{calibration['scenario_min_gap']*100:g}pp；{POLICY_NOTE}",
                            annual_growth=annual, three_year_cagr=cagr, candidates=[*yoy,cagr]),
@@ -119,7 +122,7 @@ def defaults(history, calibration=None):
                    ai_cycle="未预测AI周期；g2过渡、3至10期衰减至子行业政策gN",
                    cash_scope="合并CFO/总capex作为股东现金代理，未完成少数股东/债务调节；非已核实归母现金",
                    anchor_bridge="完整年度共同锚至报价日不作增长回填，滞后基期条件模拟",
-                   steady_state="三年中位数是用户授权研究代理，不代表已证实正常期；永续增长独立取政策值")
+                   steady_state=f"{lookback}年中位数是用户授权研究代理，不代表已证实正常期；永续增长独立取政策值")
         results[s] = raw
     return results
 
@@ -175,9 +178,11 @@ def project(history, scenario, raw):
         raise ValueError("现金桥须明确共同年度锚与至报价日的桥接依据")
     if not anchor.revenue or anchor.revenue <= 0 or anchor.net_income is None or anchor.cfo is None or anchor.capex is None:
         raise ValueError("缺同年度收入、利润、CFO或资本支出")
-    shares = history.current_shares
-    if not shares or shares <= 0 or anchor.equity is None:
-        raise ValueError("缺有效股本/归母权益")
+    shares = history.valuation_shares
+    if not shares or shares <= 0:
+        raise ValueError("缺通过A02校验的当前估值股数；未使用H股分项或历史推算分母")
+    if anchor.equity is None:
+        raise ValueError("缺同年度归母权益；不能计算科技模型权益路径")
     growths = endpoints(p["g1"], p["g2"], p["gN"])
     margin0 = anchor.net_income / anchor.revenue
     revenue, equity, cash, raised = anchor.revenue, anchor.equity, p["available_cash"], 0.0
@@ -246,13 +251,15 @@ def guard(projection, current):
                 extreme=bool((ratio is not None and ratio > 5) or (share is not None and share > .85)))
 
 
-def build(history, years, overrides=None):
+def build(history, years, overrides=None, lookback=3):
     model = dict(profile="tech_cycle", profile_label="科技周期财务代理", status="unavailable",
                  scenarios={}, projections={}, warnings=[], reason=None,
                  reverse_dcf=dict(status="unavailable", assumed_g1=None, implied_g1=None, implied_theta=None, delta_pp=None, reason="主路径未成立，无法反向求解"))
     try:
         supplied = history.company.identity_metadata.get("tech_cycle") or {}
-        raw = defaults(history, supplied.get("policy")) if not supplied or any(set(KEYS)-set(supplied.get(s,{})) for s in ("low","base","high")) else {}
+        raw = defaults(history, supplied.get("policy"), lookback) if not supplied or any(set(KEYS)-set(supplied.get(s,{})) for s in ("low","base","high")) else {}
+        model['calibration_window']=dict(status='short_window' if lookback==2 else 'full_window',
+            years=[y.year for y in history.years[-lookback:]],growth_basis='收入CAGR仍使用四个连续年度；不缩短预测路径')
         for s in ("low","base","high"):
             raw.setdefault(s,{})
             for k,v in supplied.get(s,{}).items():

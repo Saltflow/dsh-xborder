@@ -23,6 +23,7 @@ import os
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -30,7 +31,9 @@ from typing import Any
 
 import requests
 
+from .ah_quotes import EAST_HISTORY, KLINE, QUOTE_TTL, usable_receipt
 from .config import CACHE_DIR
+from .quote_policy import Skipped
 
 logger = logging.getLogger(__name__)
 
@@ -98,8 +101,8 @@ def ttl_for(url: str, params: dict[str, Any] | None = None) -> int:
     del params
     if "push2.eastmoney.com" in url or "push2delay.eastmoney.com" in url:
         return 15 * 60
-    if "query1.finance.yahoo.com/v8/finance/chart" in url:
-        return 15 * 60
+    if url in (KLINE, EAST_HISTORY) or "query1.finance.yahoo.com/v8/finance/chart" in url:
+        return QUOTE_TTL
     if "finance.yahoo.com" in url:
         return 60 * 60
     if "datacenter.eastmoney.com" in url:
@@ -107,6 +110,8 @@ def ttl_for(url: str, params: dict[str, Any] | None = None) -> int:
     if "sec.gov" in url:
         return 24 * 60 * 60
     if "stockanalysis.com" in url:
+        return 24 * 60 * 60
+    if any(host in url for host in ("www1.hkexnews.hk", "www.hkexnews.hk", "www.1823.gov.hk")):
         return 24 * 60 * 60
     return 60 * 60
 
@@ -128,6 +133,10 @@ class Cache:
         self.session.headers.update({"User-Agent": DEFAULT_UA, "Accept": "*/*"})
         self._locks: dict[str, threading.Lock] = {}
         self._locks_guard = threading.Lock()
+        self._quote_close = None
+        self._quote_source = None
+        self._quote_trace = None
+        self._quote_attempted = False
         self._last_manifest: list[dict[str, Any]] = []
 
     @staticmethod
@@ -182,6 +191,8 @@ class Cache:
         url: str,
         params: dict[str, Any] | None,
         payload: Any,
+        *,
+        retrieved_at: str | None = None,
     ) -> str:
         content = _canonical(payload)
         digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
@@ -189,7 +200,7 @@ class Cache:
             "schema_version": CACHE_SCHEMA_VERSION,
             "url": url,
             "params": params or {},
-            "retrieved_at": _utc_now(),
+            "retrieved_at": retrieved_at or _utc_now(),
             "status": 200,
             "sha256": digest,
             "bytes": len(content.encode("utf-8")),
@@ -259,11 +270,27 @@ class Cache:
         sec: bool = False,
     ) -> CachedResponse:
         key = self._key(url, params)
+        if self._quote_trace:
+            chain, name = self._quote_trace
+            chain.series = (params["param"].split(",")[1] if url == KLINE
+                            else "day" if url == EAST_HISTORY else "month")
         cached = self._read(key)
-        if cached and not self.force:
+        if cached and self._quote_close and not usable_receipt(
+            cached[1].get("retrieved_at"), self._quote_close, datetime.now(timezone.utc)
+        ):
+            if self.offline:
+                raise DataUnavailable("离线行情早于收盘、已过期或时间无效")
+            cached = None
+        source = self._quote_source
+        shared = source and cached and source.shared.get(key) == [
+            cached[1].get("sha256"), cached[1].get("retrieved_at")
+        ]
+        if cached and (not self.force or shared):
             payload, meta = cached
             if self.offline or self._is_fresh(meta):
                 response = self._cached_response(url, payload, meta)
+                if self._quote_trace:
+                    chain.cache_hit(name, response)
                 self._last_manifest.append(
                     {
                         **meta,
@@ -290,6 +317,21 @@ class Cache:
             raise DataUnavailable(f"offline cache miss for {url} {params or ''}")
 
         request_headers = self._request_headers(headers, sec)
+        if source:
+            try:
+                payload = source.fetch(self.session, url, params, request_headers)
+            except Skipped:
+                raise
+            except RuntimeError as exc:
+                raise DataUnavailable(str(exc)) from exc
+            stamp = _utc_now()
+            digest = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
+            ttl = ttl_for(url, params)
+            self._pending_quotes.append((key, url, params, payload, stamp))
+            self._last_manifest.append(dict(url=url, params=params or {}, retrieved_at=stamp,
+                sha256=digest, ttl_seconds=ttl, stale=False, from_cache=False))
+            return CachedResponse(url, stamp, 200, payload, False, digest, age_seconds=0.0, ttl_seconds=ttl)
+
         last_error: Exception | None = None
         for attempt in range(3):
             try:
@@ -406,11 +448,68 @@ class Cache:
                 return self._usable_text(url, cached, params, f"来源刷新失败（{type(exc).__name__}）")
             raise DataUnavailable(f"failed to fetch {url}: {exc}") from exc
 
+    @contextmanager
+    def quote_candidate(self, chain, name, close):
+        self._quote_attempted = True
+        self._quote_trace = (chain, name)
+        try:
+            with self._quote_session(chain, name, close):
+                yield
+        finally:
+            self._quote_trace = None
+
+    @contextmanager
+    def _quote_session(self, chain, name, close):
+        with self.candidate(require_fresh=True, quote_close=close):
+            if self.offline:
+                if self.force:
+                    raise DataUnavailable("离线模式无法强制刷新行情")
+                yield
+                return
+            with chain.source(name) as source:
+                self._quote_source = source
+                self._pending_quotes = []
+                try:
+                    yield
+                    # Publish only after shared listing, currency, day and bar checks.
+                    chain.remaining()
+                    for key, url, params, payload, stamp in self._pending_quotes:
+                        digest = self._write(key, url, params, payload, retrieved_at=stamp)
+                        source.refreshed[key] = [digest, stamp]
+                finally:
+                    self._pending_quotes = []
+                    self._quote_source = None
+
+    @contextmanager
+    def candidate(self, *, require_fresh=False, quote_close=None):
+        """Only accepted sources belong in a valuation's evidence manifest."""
+        start, previous = len(self._last_manifest), self.allow_stale
+        previous_close = self._quote_close
+        self._quote_close = quote_close or previous_close
+        try:
+            if require_fresh:
+                self.allow_stale = False
+            yield
+            if require_fresh:
+                for row in self._last_manifest[start:]:
+                    if row.get("stale") or row.get("refresh_failed"):
+                        raise DataUnavailable("候选资料过期或刷新失败")
+        except Exception:
+            del self._last_manifest[start:]
+            raise
+        finally:
+            self._quote_close = previous_close
+            self.allow_stale = previous
+
+    def include_receipts(self, receipts):
+        """Carry over the exact request-local evidence used during identity resolution."""
+        self._last_manifest.extend(receipts)
+
     def manifest(self) -> list[dict[str, Any]]:
         # Prefer the responses actually used by this run.  Enumerating every
         # historical cache file makes the report huge and can include unrelated
         # companies' data.
-        if self._last_manifest:
+        if self._last_manifest or self._quote_attempted:
             by_url = {
                 (
                     str(item.get("url")),

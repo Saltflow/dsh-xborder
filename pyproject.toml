@@ -4,11 +4,11 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "xborder-research"
-version = "1.4.0"
+version = "1.8.0"
 description = "On-demand structured-data research engine"
 license = {file = "LICENSE"}
 requires-python = ">=3.10"
-dependencies = ["requests>=2.28", "tzdata; sys_platform == 'win32'", "PyYAML>=6.0", "beautifulsoup4>=4.12", "lxml>=4.9", "pandas>=2.0", "openpyxl>=3.1", "pypdf>=6.0,<8"]
+dependencies = ["requests>=2.28", "tzdata; sys_platform == 'win32'", "PyYAML>=6.0", "beautifulsoup4>=4.12", "lxml>=4.9", "pandas>=2.0", "openpyxl>=3.1", "pypdf>=6.0,<8", "jsonschema[format]>=4.23,<5"]
 
 [tool.setuptools.packages.find]
 where = ["engine"]

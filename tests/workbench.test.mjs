@@ -21,6 +21,111 @@ const workspace = payload.workbench
 const summary = host.summarize(payload)
 const source = fs.readFileSync(new URL('../client.js', import.meta.url), 'utf8')
 
+test('A/H backup and omitted peers stay visible outside the quality details', () => {
+  const alerts = [
+    { code: 'AH_SOURCE', severity: 'warning', user_text: '目标 港股行情 腾讯 HTTP 403，改用 Yahoo 收盘及月线' },
+    { code: 'AH_SKIP', severity: 'warning', user_text: '同行 0857.HK 取数失败，已跳过' },
+    { code: 'AH_SOURCE', severity: 'warning', user_text: 'A/H 另一上市地腾讯和 Yahoo 失败，改用东方财富' },
+  ]
+  const view = host.summarize({ ...payload, caveats: [
+    { code: 'Q01', severity: 'info', user_text: '资料覆盖' }, ...alerts,
+  ] })
+  const shown = text(harness().render('CaveatBanner', { caveats: view.caveats }))
+  for (const alert of alerts) {
+    assert.ok(shown.includes(alert.user_text))
+    assert.ok(shown.indexOf(alert.user_text) < shown.indexOf('展开缺项'))
+  }
+})
+
+test('cashflow source and per-metric coverage remain visible beside prices and in evidence', () => {
+  const cash = {code:'C01',severity:'warning',user_text:'现金支付不是普通股DPS；FY2025 USD',
+    price_text:'银行CFO不等于可分配现金',source_detail:{display_text:'现金支付不是普通股DPS；FY2025 USD',evidence:{capex_code:'005005'}}}
+  const coverage = {code:'A06',severity:'warning',user_text:'CFO 7/7；capex 7/7；FCF 7/7；分红 7/7；回购 1/7，缺失年份2019–2024'}
+  const view=host.summarize({...payload,caveats:[cash,coverage]})
+  assert.ok(text(harness().render('ShareBridgeNote',{caveats:view.caveats})).includes(cash.price_text))
+  const shown=text(harness().render('CaveatBanner',{caveats:view.caveats}))
+  for (const value of [cash.user_text,coverage.user_text,'005005','展开现金流逐期来源与口径']) assert.ok(shown.includes(value))
+})
+
+test('technology fallback has the same disclosure in JSON report and next to prices', () => {
+  const result = spawnSync(python, ['-B', '-X', 'utf8', '-c', `import json
+from tests.test_tech_usability import proxy_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b=proxy_bundle()
+print(json.dumps(dict(payload=_bundle_json(b),report=render_report(b)),ensure_ascii=False))`], {
+    encoding:'utf8',env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'},
+  })
+  assert.equal(result.status,0,result.stderr)
+  const data=JSON.parse(result.stdout), view=host.summarize(data.payload)
+  const c=view.caveats.find(c=>c.code==='T01')
+  assert.equal(c.status,'statement_proxy')
+  assert.ok(view.buyPrice!==null && data.report.includes(c.user_text))
+  assert.ok(text(harness().render('ShareBridgeNote',{caveats:view.caveats})).includes(c.user_text))
+  assert.equal(data.payload.driver_model.profile_label,'财务代理（原科技周期模型不可用）')
+})
+
+for (const state of ['complete','partial','missing']) test(`final cash disclosure agrees across JSON report and panel: ${state}`, () => {
+  const result=spawnSync(python,['-B','-X','utf8','-c',`import json
+from tests.test_final_cash_disclosure import state_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b=state_bundle('${state}')
+print(json.dumps(dict(payload=_bundle_json(b),report=render_report(b)),ensure_ascii=False))`],{
+    encoding:'utf8',env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'},
+  })
+  assert.equal(result.status,0,result.stderr)
+  const data=JSON.parse(result.stdout),view=host.summarize(data.payload)
+  const banner=text(harness().render('CaveatBanner',{caveats:view.caveats}))
+  for (const code of ['T01','A06','H01','C01']) {
+    const c=view.caveats.find(c=>c.code===code)
+    assert.ok(data.report.includes(c.user_text),code)
+    assert.ok(banner.includes(c.user_text),code)
+  }
+  const t=view.caveats.find(c=>c.code==='T01')
+  assert.equal(t.source_detail.final_cash_state.status,state)
+  assert.ok(text(harness().render('ShareBridgeNote',{caveats:view.caveats})).includes(t.user_text))
+})
+
+test('accounting pair and ordinary distributions remain visible in report JSON and panel', () => {
+  const result=spawnSync(python,['-B','-X','utf8','-c',`import json
+from tests.test_hk_basis import disclosure_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b=disclosure_bundle()
+print(json.dumps(dict(payload=_bundle_json(b),report=render_report(b)),ensure_ascii=False))`],{
+    encoding:'utf8',maxBuffer:16*1024*1024,env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'},
+  })
+  assert.equal(result.status,0,result.stderr || result.error?.message)
+  const data=JSON.parse(result.stdout),view=host.summarize(data.payload)
+  const banner=text(harness().render('CaveatBanner',{caveats:view.caveats}))
+  for (const code of ['H01','A06','C01']) {
+    const c=view.caveats.find(c=>c.code===code)
+    assert.ok(data.report.includes(c.user_text),code)
+    assert.ok(banner.includes(c.user_text),code)
+  }
+  assert.ok(banner.includes('IFRS归母利润') && banner.includes('普通股股东现金分红'))
+})
+
+test('A/H bridge and independent refusal are visible next to prices and in evidence', () => {
+  const result = spawnSync(python, ['-B', '-c', `import json
+from tests.test_share_bridge import bridge_bundle
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+b = bridge_bundle()
+print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
+    encoding: 'utf8', env: {...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1'},
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const data = JSON.parse(result.stdout), view = host.summarize(data.payload)
+  const c = view.caveats.find(c => c.code === 'A02')
+  const stops = [...view.caveats, {code:'H01', action:'pause_valuation', user_text:'缺少披露派息依据'}]
+  assert.ok(data.report.includes(c.user_text) && c.bridge.official.sha256)
+  assert.ok(text(harness().render('ShareBridgeNote', {caveats:stops})).includes('H01：缺少披露派息依据'))
+  assert.ok(text(harness().render('CaveatBanner', {caveats:view.caveats})).includes(c.source_detail.display_text))
+  assert.match(source, /h\(ShareBridgeNote, \{ caveats: summary\.caveats \}\)/)
+})
+
 for (const scope of ['parent', 'consolidated', 'rejected']) {
 test(`SEC ROE scope survives report, summary and panel: ${scope}`, () => {
   const result = spawnSync(python, ['-B', '-c', `import json
@@ -85,8 +190,9 @@ print(json.dumps(dict(payload=_bundle_json(b), report=render_report(b))))`], {
   const rendered = text(harness().render('CaveatBanner', { caveats: view.caveats }))
   assert.ok(rendered.includes(c.user_text) && data.report.includes(c.user_text))
   assert.ok(rendered.includes('HK_SHARES') && rendered.includes('观察日期未知'))
-  assert.equal(view.buyPrice !== null, !fault)
-  assert.equal(Object.keys(data.payload.workbench.prices || {}).length > 0, !fault)
+  // Registration in China alone is not A/H identity; this fixture explicitly returned no pairing.
+  assert.equal(view.buyPrice !== null, !fault || fault === 'partial')
+  assert.equal(Object.keys(data.payload.workbench.prices || {}).length > 0, !fault || fault === 'partial')
 })
 }
 
@@ -245,6 +351,22 @@ function nodes(tree) {
 const text = n => (n?.children || []).map(c => typeof c === 'object' ? text(c) : String(c ?? '')).join('')
 const find = (tree, predicate) => nodes(tree).find(predicate)
 const tick = () => new Promise(resolve => setImmediate(resolve))
+test('degraded references keep the price but never revive a trading verdict', () => {
+  const value = host.summarize({ ...payload, valuation_basis: 'statement_proxy' })
+  assert.equal(value.zone, 'unknown')
+  assert.equal(value.distance, null)
+  assert.equal(value.buyPrice, summary.buyPrice)
+  assert.match(text(harness().render('Verdict', { summary: value })), /降级参考/)
+})
+
+test('per-share charts use matched comparative units and respect gaps', () => {
+  const year = payload.target.years[0]
+  const value = host.summarize({ ...payload, target: { ...payload.target,
+    comparable_per_share: { [year.year]: { eps: 0.113, bvps: 0.49, dps: null } } } })
+  assert.equal(value.history[0].eps, 0.113)
+  assert.equal(value.history[0].dps, null)
+})
+
 
 test('caveats survive host mapping and render above report with three visible rows', () => {
   const caveats = Array.from({length: 4}, (_, i) => ({code: i ? 'A01' : 'A04', severity: 'warning',
@@ -330,6 +452,66 @@ test('info caveats default to folded explanations and never displace warnings', 
   assert.ok(text(folded).includes('另有 1 条说明') && text(folded).includes(info.user_text))
   const only=harness().render('CaveatBanner',{caveats:[info]})
   assert.equal(only.children.find(n=>n.type==='ul').children.length,0)
+})
+
+test('A/H recovery and stopped quotes survive the Python host and clear the previous report', async () => {
+  const base = path.resolve('.tmp')
+  const root = fs.mkdtempSync(path.join(base, 'ah-host-'))
+  const settings = {engineDir:root, pythonCommand:path.resolve(python), cacheDir:root, timeoutMs:30000}
+  const index = path.join(root, 'research-index.json')
+  try {
+    fs.mkdirSync(path.join(root, 'xborder'))
+    fs.writeFileSync(path.join(root, 'xborder', '__init__.py'), '')
+    // Run the actual CLI with only identity and input acquisition replaced.
+    fs.writeFileSync(path.join(root, 'xborder', '__main__.py'), `import sys
+from pathlib import Path
+sys.path[:0] = [${JSON.stringify(path.resolve('engine'))}, ${JSON.stringify(path.resolve('.'))}]
+del sys.modules["xborder"]
+from tests.test_quote_policy import Clock, HK, http, quotes
+from tests.test_quote_recovery import recover_east
+from tests.test_workbench import bundle
+from xborder import cli, quote_policy
+from xborder.universe import get_company
+quote_policy.time = Clock()
+quote_policy.random.uniform = lambda a, b: (a+b)/2
+cli.resolve_target = lambda *a: (get_company(HK), [])
+def build(*a, **kw):
+    if "--refresh" in sys.argv:
+        return quotes(Path("failed"), lambda *a, **kw: http(501), force=True).lookup(HK, "HKD")
+    b = bundle()
+    b.caveats.append(recover_east(Path("recovered"))[0])
+    return b
+cli.build_bundle = build
+sys.exit(cli.main())
+`)
+    const success = await host.runResearch(settings, '0883.HK')
+    assert.equal(success.ok, true, success.message)
+    const notice = success.summary.caveats.find(c => c.recovered)
+    assert.equal(notice.selected_provider, 'eastmoney')
+    assert.equal(notice.attempts.at(-1).round, 2)
+    assert.ok(success.report.includes(notice.user_text))
+    assert.ok(text(harness().render('CaveatBanner', {caveats:success.summary.caveats})).includes(notice.user_text))
+    fs.writeFileSync(index, JSON.stringify({entries:[{symbol:'0883.HK',currentPrice:9988},{symbol:'0700.HK'}]}))
+    const stopped = await host.runResearch(settings, '0883.HK', true)
+    assert.equal(stopped.code, 'ah_quote_unavailable')
+    assert.equal(stopped.caveats[0].selected_provider, null)
+    assert.equal(stopped.message, stopped.caveats[0].user_text)
+    assert.match(stopped.message, /已暂停估价，未沿用旧价格/)
+    assert.deepEqual(JSON.parse(fs.readFileSync(index)).entries, [{symbol:'0700.HK'}])
+    let body = success
+    const app = harness(async url => ({ok:body.ok,json:async()=>url.includes('/cached')?{entries:[]}:body}))
+    const view = () => app.render('Page', {locale:'zh-CN'})
+    const submit = () => find(view(), n => n.type === 'form').props.onSubmit({preventDefault(){}})
+    submit(); await tick()
+    assert.ok(find(view(), n => n.type?.name === 'Metric'))
+    body = stopped
+    submit(); await tick()
+    assert.ok(text(view()).includes(stopped.message))
+    assert.ok(!find(view(), n => ['Metric','MarkdownReport'].includes(n.type?.name)))
+  } finally {
+    assert.ok(path.resolve(root).startsWith(base + path.sep))
+    fs.rmSync(root, {recursive:true,force:true})
+  }
 })
 
 test('failed source refresh removes the previous successful price', async () => {
@@ -893,7 +1075,7 @@ h.current_price=h.current_price_fin=price_for_hurdle(project(h,'base',defaults(h
 ResearchRepository.load_bundle=lambda *a:(h,[],[])
 ResearchRepository.dual_listing_snapshot=lambda *a:None
 b=build_bundle(h.company,Settings(offline=True))
-print(json.dumps(dict(bundle=_bundle_json(b),report=render_report(b))))`],{encoding:'utf8',env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'}})
+print(json.dumps(dict(bundle=_bundle_json(b),report=render_report(b))))`],{maxBuffer:4*1024*1024,encoding:'utf8',env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'}})
   assert.equal(synthetic.status,0,synthetic.stderr)
   const fallback=JSON.parse(synthetic.stdout)
   for(const code of directory?['300308','300502','688825']:['fixture','unavailable-fixture']) {
@@ -1974,6 +2156,27 @@ test('markdown renderer turns table line breaks into br elements', () => {
   assert.equal(nodes(tree).filter(node => node.type === 'br').length, 1)
 })
 
+for (const fault of ['', 'source_failed']) {
+test(`insurance calculated payout is visible beside prices and in expanded evidence: ${fault || 'valid'}`, () => {
+  const result = spawnSync(python, ['-B', '-X', 'utf8', '-c', `import json
+from tests.test_payout_bridge import insurance_bundle
+from xborder.cli import _bundle_json
+print(json.dumps(_bundle_json(insurance_bundle('${fault}'))))`], {
+    encoding: 'utf8', maxBuffer: 16 * 1024 * 1024,
+    env: {...process.env, PYTHONPATH: 'engine', PYTHONUTF8: '1'},
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const payload = JSON.parse(result.stdout), view = host.summarize(payload)
+  const c = payload.caveats.find(c => c.code === 'H01')
+  assert.deepEqual(view.caveats.find(c => c.code === 'H01'), c)
+  assert.ok(text(harness().render('ShareBridgeNote', {caveats:view.caveats})).includes(c.payout_bridge.user_text))
+  const panel = text(harness().render('CaveatBanner', {caveats:view.caveats}))
+  assert.ok(panel.includes(c.user_text) && panel.includes('展开派息计算与证据'))
+  assert.equal(view.buyPrice !== null, fault === '')
+  assert.equal(c.action, fault ? 'pause_valuation' : 'use_calculated_payout')
+})
+}
+
 test('availability template and frequency receipts survive Host and actual panel rendering', () => {
   const result = spawnSync(python, ['-X', 'utf8', '-c', `import json
 from tests.test_availability_sweep import exchange_bundle, annual_nim_bundle, interval_bundle
@@ -1994,6 +2197,378 @@ print(json.dumps([_bundle_json(f()) for f in (exchange_bundle,annual_nim_bundle,
   }
 })
 
+test('r16 share tolerance reaches the price panel with sensitive verdict suppressed', () => {
+  const result = spawnSync(python, ['-B', '-X', 'utf8', '-c', `import json
+from dataclasses import replace
+from tests.test_share_usability import proof
+from xborder.valuation import evaluate
+from xborder.config import Settings
+from xborder.cli import _bundle_json
+b,p=proof()
+p['observations'][0]['TOTAL_SHARE']*=1.02
+b.target.source_notes['share_bridge_evidence']=json.dumps(p)
+v=evaluate(b.target,b.assumptions,Settings())
+b.target.current_price=sum(v['base'].share_sensitivity['buy_range'])/2
+b.target.current_price_fin=b.target.current_price*b.target.fx_current
+v=evaluate(b.target,b.assumptions,Settings())
+print(json.dumps(_bundle_json(replace(b,valuations=v))))`], {
+    encoding:'utf8', maxBuffer:16*1024*1024,
+    env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'},
+  })
+  assert.equal(result.status,0,result.stderr)
+  const payload=JSON.parse(result.stdout), summary=host.summarize(payload)
+  assert.equal(summary.zone,'unknown')
+  const c=payload.caveats.find(c=>c.code==='A02')
+  assert.ok(c.share_sensitivity.base)
+  const view=text(harness().render('ShareBridgeNote',{caveats:summary.caveats}))
+  assert.ok(view.includes('3%') && view.includes('结论对股数敏感') && view.includes('股数敏感区间'))
+})
+test('r23 quality and downgrade disclosure agree across JSON and price panel', () => {
+  const result = spawnSync(python, ['-B', '-X', 'utf8', '-c', `import json
+from tests.test_usability_policy import failed
+from xborder.cli import _bundle_json
+out=[]
+for kind in ['proxy','core','stopped']:
+ b=failed()
+ if kind=='core':
+  for y in b.target.years:y.net_income=y.equity=None
+ if kind=='stopped':b.target.current_price=None
+ b.__post_init__();out.append(_bundle_json(b))
+print(json.dumps(out))`], {
+    encoding:'utf8', maxBuffer:16*1024*1024,
+    env:{...process.env,PYTHONPATH:'engine',PYTHONUTF8:'1'},
+  })
+  assert.equal(result.status,0,result.stderr)
+  for (const payload of JSON.parse(result.stdout)) {
+    const summary=host.summarize(payload)
+    const panel=text(harness().render('CaveatBanner',{caveats:summary.caveats}))
+    const q=payload.caveats.find(c=>c.code==='Q01')
+    assert.ok(panel.includes(q.user_text))
+    assert.ok(nodes(harness().render('CaveatBanner',{caveats:summary.caveats})).some(n=>n.type==='details'))
+    const d=payload.caveats.find(c=>c.code==='D02')
+    if (d) assert.ok(text(harness().render('ShareBridgeNote',{caveats:summary.caveats})).includes(d.user_text))
+    assert.equal(summary.buyPrice !== null,payload.quality.status!=='stopped')
+  }
+})
+
+async function coveragePage(raw, active = 'zh') {
+  const response = host.engineResponse(raw, '## Evidence')
+  assert.ok(response.ok, response.message)
+  const app = harness(async url => ({ok:true, json:async () => url.includes('/cached') ? {entries:[]} : response}))
+  const render = () => app.render('Page', {locale:{getSnapshot: () => ({active})}})
+  find(render(), n => n.type === 'form').props.onSubmit({preventDefault(){}})
+  await tick()
+  return {page:render(), ...response}
+}
+
+test('reference range isolates stale trade signals, charts and workbench in both languages', async () => {
+  const quality = {grade:'B', reference:true, reference_basis:'partial_holdings', as_of:'2026-09-30',
+    limitations:['仅覆盖部分持仓'], coverage:.264835, verified_weight:.235117, sources:[{url:'https://example.org'}]}
+  const scenarios = {low:{value_cny:.21},base:{value_cny:.31},high:{value_cny:.41}}
+  const raw = {...payload, quality, target:{company:'520550.SS',price_currency:'CNY'}, etf_metrics:{scenarios},
+    valuations:{base:{zone:'buy',buy_price_quote:888,sell_price_quote:999}}}
+  for (const lang of ['zh','en']) {
+    const {page, summary:s, workbench} = await coveragePage(raw,lang)
+    assert.equal(s.zone,'unknown')
+    assert.deepEqual([s.buyPrice,s.sellPrice,s.sensitivityPrice,s.buyPriceCny,s.sellPriceCny,workbench],Array(6).fill(null))
+    assert.deepEqual(s.referenceRange,{low:.21,base:.31,high:.41})
+    assert.deepEqual(s.quality,quality)
+    assert.equal(s.coverage,quality.coverage)
+    assert.ok(!find(page,n=>['Verdict','ScenarioTable','Workbench','EtfPanel'].includes(n.type?.name)))
+    const html = staticHtml(find(page,n=>n.type?.name==='RangePanel'))
+    for (const token of ['0.3100','2026-09-30','仅覆盖部分持仓','26.4835%','23.5117%']) assert.ok(html.includes(token))
+    assert.match(html,lang==='zh'?/参考估值 B（非完整内在价值）.*参考区间（元\/份）/s:/Reference valuation B.*Reference range/s)
+    assert.doesNotMatch(html,/888|999|买入价|卖出价|目标价|买点|buy price|sell price/i)
+  }
+})
+
+test('partial holdings show each verified reference threshold once, with no trading verdict', async () => {
+  const fixture = spawnSync(python, ['-B', '-X', 'utf8', '-c', `import json, pytest
+from tests.test_etf_lookthrough import partial
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+for symbol in ('520550.SS','588510.SS'):
+    with pytest.MonkeyPatch.context() as patch:
+        b = partial(patch, symbol)
+        print(json.dumps([_bundle_json(b), render_report(b)], ensure_ascii=False))`],
+    {encoding:'utf8', env:{...process.env, PYTHONPATH:'engine'}})
+  assert.equal(fixture.status,0,fixture.stderr)
+  for (const line of fixture.stdout.trim().split(/\r?\n/)) {
+    const [raw, md] = JSON.parse(line)
+    const m = raw.etf_metrics
+    raw.valuations = {base:{zone:'buy',buy_price_quote:98765,distance:42}}
+    for (const lang of ['zh','en']) {
+      const {page,summary:s,workbench} = await coveragePage(raw,lang)
+      assert.equal(s.zone,'unknown')
+      assert.deepEqual([s.buyPrice,s.sellPrice,s.sensitivityPrice,s.distance,workbench],Array(5).fill(null))
+      assert.ok(!find(page,n=>['Verdict','ScenarioTable','Workbench','EtfPanel'].includes(n.type?.name)))
+      const html = staticHtml(find(page,n=>n.type?.name==='RangePanel'))
+      for (const row of Object.values(m.scenarios)) {
+        const value = row.value_cny.toFixed(6).replace(/0{1,2}$/, '')
+        assert.equal(html.split(value).length,2)
+        for (const token of [value,(row.rate*100).toFixed(2)+'%',(row.coverage*100).toFixed(4)+'%',
+                             (row.unpriced_weight*100).toFixed(4)+'%']) assert.ok(html.includes(token) && md.includes(token),token)
+      }
+      const labels = lang==='zh' ? ['参考买入门槛','参考卖出门槛','参考敏感性门槛','零贡献',m.reference_note]
+        : ['Reference buy threshold','Reference sell threshold','Reference sensitivity threshold','zero contribution']
+      for (const label of [...labels,raw.quality.evidence.policy]) assert.ok(html.includes(label),label)
+      assert.doesNotMatch(html,/98765|买入区|卖出区|交易距离|目标价|buy zone|sell zone|target price/i)
+    }
+    for (const mutate of [b=>delete b.quality.sources, b=>delete b.quality.reference,
+          b=>b.etf_metrics.index_code='000015', b=>b.quality.verified_weight=1,
+          b=>b.etf_metrics.buy_price_reference=98765, b=>b.etf_metrics.scenarios.low.rate=.05]) {
+      const bad = structuredClone(raw)
+      mutate(bad)
+      const response = host.engineResponse(bad,md)
+      assert.ok(!response.ok && !response.report && !response.summary)
+    }
+  }
+})
+
+test('G3B thresholds use the same SGD distributions, rates and limits as the reference report', async () => {
+  const run = spawnSync(python, ['-B','-X','utf8','-c', `import json, pytest
+from tests.test_etf_reference import sample
+from xborder.cli import _bundle_json
+from xborder.report import render_report
+with pytest.MonkeyPatch.context() as patch:
+    b = sample(patch, True)
+    print(json.dumps([_bundle_json(b), render_report(b)], ensure_ascii=False))
+    del b.quality['evidence']['series']['payments']
+    print(json.dumps([_bundle_json(b), render_report(b)], ensure_ascii=False))`],
+    {encoding:'utf8',env:{...process.env,PYTHONPATH:'engine'}})
+  assert.equal(run.status,0,run.stderr)
+  const [[raw,md],[bad,reason]] = run.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
+  for (const lang of ['zh','en']) {
+    const {page,summary:s,workbench} = await coveragePage(raw,lang)
+    assert.equal(s.zone,'unknown')
+    assert.deepEqual([s.buyPrice,s.sellPrice,s.sensitivityPrice,s.distance,workbench],Array(5).fill(null))
+    assert.ok(s.reference && s.priceCurrency==='SGD' && !find(page,n=>n.type?.name==='Verdict'))
+    const html = staticHtml(find(page,n=>n.type?.name==='RangePanel'))
+    for (const token of ['0.1899','0.2052','0.39%','2026-12-11','9.00%','7.00%','5.00%','SGD',
+                         '2026-01-02','0.0932','2026-07-01','0.0967','2026-11-30','2026-10-31'])
+      assert.ok(html.includes(token) && md.includes(token),token)
+    for (const price of ['2.1100','2.7129','3.7980']) {
+      assert.equal(html.split(price).length,2)
+      assert.ok(md.includes(price))
+    }
+    const labels = lang==='zh' ? ['参考敏感性门槛','参考买入门槛','参考卖出门槛','零增长','不是买卖建议']
+      : ['Reference sensitivity threshold','Reference buy threshold','Reference sell threshold','zero distribution growth','not trading advice']
+    for (const label of [...labels,'PE/PB/EPS']) assert.ok(html.includes(label),label)
+    assert.doesNotMatch(html,/买入区|卖出区|交易距离|目标价|buy zone|sell zone|target price/i)
+  }
+  const stopped = host.engineResponse(bad,reason)
+  assert.ok(stopped.ok && !stopped.summary.referenceRange && !stopped.summary.referenceThresholds)
+  for (const change of [b=>delete b.quality.sources, b=>delete b.quality.sources['2026-01-02'],
+      b=>delete b.quality.evidence.series.payments, b=>delete b.quality.evidence.series.quote,
+      b=>b.quality.evidence.series.index_quote.symbol='SPX', b=>b.quality.sources.manager.tracking_end='2022-03-01',
+      b=>b.etf_metrics.target_price=12, b=>b.quality.evidence.series.quote.price=99,
+      b=>b.etf_metrics.distribution.growth=.03, b=>b.etf_metrics.sell_price_reference=98765,
+      b=>b.target.price_currency='USD', b=>b.target.current_price_date='2026-12-10',
+      b=>b.quality.evidence.series.index_code='SPX', b=>b.valuations.base={zone:'buy'},
+      b=>delete b.etf_metrics.reference, b=>delete b.target.current_price]) {
+    const broken = structuredClone(raw)
+    change(broken)
+    const result = host.engineResponse(broken,md)
+    assert.ok(!result.ok && !result.summary && !result.report)
+  }
+})
+
+test('508091 lifecycle thresholds exclude exit prices, rejected quotes and trading signals', async () => {
+  const run = spawnSync(python, ['-B','-X','utf8','-c', `import json
+from tests.test_reference_report import reit, result, ref
+raw = reit.__wrapped__()
+raw['caveats'].append(dict(code='A01', action='reject_cache', status='rejected', source='https://example.org/cache',
+                           as_of='2026-12-05', reason='expired', user_text='缓存过期，已拒用'))
+for valid in (True,False):
+    if not valid:
+        raw['quote']['conflict'] = True
+    report = result(raw)
+    print(json.dumps([report,ref.render(report)],ensure_ascii=False))`],
+    {encoding:'utf8',env:{...process.env,PYTHONPATH:'engine'}})
+  assert.equal(run.status,0,run.stderr)
+  const [[raw,md],[bad,reason]] = run.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line))
+  for (const lang of ['zh','en']) {
+    const {page,summary:s,workbench} = await coveragePage(raw,lang)
+    assert.ok(s.reference && s.rangeOnly && s.zone==='unknown')
+    assert.deepEqual([s.buyPrice,s.sellPrice,s.sensitivityPrice,s.distance,workbench],Array(5).fill(null))
+    assert.ok(!find(page,n=>['Verdict','ReitPanel','Workbench'].includes(n.type?.name)))
+    const html = staticHtml(find(page,n=>n.type?.name==='RangePanel'))
+    for (const v of Object.values(raw.scenarios)) {
+      assert.equal(html.split(v.price.toFixed(6)).length,2)
+      assert.ok(md.includes(v.price.toFixed(6)) && html.includes((100*v.rate).toFixed(2)+'%'))
+    }
+    assert.equal(html.split(lang==='zh' ? '来源与口径' : 'Sources and method').length,2)
+    for (const token of ['A08','A01','2051-03-30','0.25000000','2026-12-11T14:56:41','https://example.org/cache'])
+      assert.ok(md.includes(token) && html.includes(token),token)
+    const labels = lang==='zh' ? ['参考买入门槛','参考卖出门槛','参考敏感性门槛','仅核对分派率','不是买卖建议']
+      : ['Reference buy threshold','Reference sell threshold','Reference sensitivity threshold','yield checks only','liquidation costs','not trading advice']
+    for (const token of labels) assert.ok(html.includes(token),token)
+    assert.doesNotMatch(html,/买入区|卖出区|交易距离|目标价|buy zone|sell zone|target price/i)
+  }
+  const stopped = host.engineResponse(bad,reason)
+  assert.ok(stopped.ok && !stopped.summary.referenceRange && !stopped.summary.referenceThresholds)
+  for (const change of [b=>b.caveats[0].replacement_input.price='12', b=>b.caveats[1].action='use_cache',
+      b=>b.caveats[0].status='unavailable', b=>b.caveats[0].trigger='conflict', b=>delete b.inputs.cash_basis,
+      b=>b.inputs.payment_schedule='annual', b=>b.inputs.unclassified_rows=0,
+      b=>b.inputs.cash_basis.adjustments[0].adjusted=0, b=>delete b.quality.reference_basis,
+      b=>delete b.inputs.projects[0].source, b=>b.inputs.projects[0].weight=5,
+      b=>delete b.inputs.income.forward_12m, b=>b.inputs.cash_flows.pop(), b=>b.inputs.cash_flows[0].amount=123,
+      b=>delete b.inputs.quote, b=>delete b.inputs.projects[0].rights_end, b=>b.inputs.retained_recovery=1,
+      b=>b.buy_price_reference=98765, b=>b.five_year={price:98765}, b=>b.valuations.base={zone:'buy'}]) {
+    const broken = structuredClone(raw)
+    change(broken)
+    const response = host.engineResponse(broken,md)
+    assert.ok(!response.ok && !response.summary && !response.report)
+  }
+})
+
+test('reference-only JSON accepts missing valuations and uses the native unit', async () => {
+  const raw = {target:{company:'BRK-B',price_currency:'USD'},unit:'USD/股',quality:{grade:'B',reference:true},
+    scenarios:{low:{price:252},base:{price:286},high:{price:326}}}
+  const {page,summary:s} = await coveragePage(raw)
+  assert.equal(s.referenceRange.base,286)
+  assert.match(staticHtml(find(page,n=>n.type?.name==='RangePanel')),/USD\/股/)
+  assert.equal(host.summarize({...raw, quality:{grade:'C',reference:true}}).referenceRange,null)
+  assert.equal(host.summarize({...raw, unit:'CNY/股'}).referenceRange,null)
+  assert.equal(host.summarize({...raw, quality:{...raw.quality,status:'stopped'}}).referenceRange,null)
+  const {quality,...legacy} = raw
+  assert.deepEqual(host.summarize({...legacy, coverage:quality}).referenceRange,s.referenceRange)
+  assert.equal(host.summarize({...raw, scenarios:{...raw.scenarios,high:null}}).referenceRange,null)
+})
+
+test('normal coverage grades preserve stock prices, REIT controls and ungraded legacy reports', async () => {
+  for (const grade of ['A','B',null]) {
+    const {page,summary:s} = await coveragePage({...payload,quality:grade?{grade}:undefined})
+    const html=staticHtml(find(page,n=>n.type?.name==='Coverage'))
+    assert.ok(html.includes('覆盖评级 '+(grade || '未评级')))
+    assert.deepEqual([s.buyPrice,s.sellPrice,s.zone],[summary.buyPrice,summary.sellPrice,summary.zone])
+    assert.ok(find(page,n=>n.type?.name==='Verdict'))
+  }
+  const {page,summary:s}=await coveragePage({...reitPayload,quality:{grade:'C',missing:['缺清算成本']}})
+  assert.ok(find(page,n=>n.type?.name==='ReitPanel'))
+  assert.match(staticHtml(find(page,n=>n.type?.name==='Coverage')),/覆盖评级 C.*缺清算成本/s)
+  assert.equal(s.buyPrice,host.summarize(reitPayload).buyPrice)
+  assert.equal(host.engineResponse({target:payload.target},'').ok,false)
+})
+
+test('518660 separates NAV sensitivity from trading and reference thresholds', async () => {
+  const fixture = spawnSync(python, ['-B','-X','utf8','-c',`import json, pytest
+from tests.test_etf_reference import sample, _bundle_json, render_report
+from tests.test_gold_etf import archive
+from pathlib import Path
+with pytest.MonkeyPatch.context() as patch:
+    b = sample(patch,False)
+    raw, md = _bundle_json(b), render_report(b)
+    b.quality["evidence"]["inputs"]["official"].pop("value")
+    print(json.dumps([raw, md, _bundle_json(b), _bundle_json(archive.__wrapped__(patch,Path(".tmp")))]))`],
+    {encoding:'utf8', env:{...process.env,PYTHONPATH:'engine'}})
+  assert.equal(fixture.status,0,fixture.stderr)
+  const [raw, md, stopped, historical] = JSON.parse(fixture.stdout)
+  for (const lang of ['zh','en']) {
+    const {page,summary:s,workbench} = await coveragePage(raw,lang)
+    assert.equal(s.valuation_status,'not_valued')
+    assert.ok(s.reference && s.rangeOnly && !s.referenceThresholds && !s.fundThresholds && !s.referenceRange)
+    assert.deepEqual([s.buyPrice,s.sellPrice,s.sensitivityPrice,s.distance,workbench],Array(5).fill(null))
+    assert.ok(!find(page,n=>['Verdict','Workbench','EtfPanel'].includes(n.type?.name)))
+    const html = staticHtml(find(page,n=>n.type?.name==='RangePanel'))
+    assert.ok(html.includes(lang==='zh' ? '不估值，仅净值参考' : 'Not valued · NAV reference only'))
+    for (const token of ['−5%','+5%','7.1584','7.5352','7.9120','-0.4008%','789.9900'])
+      assert.ok(md.includes(token) && html.includes(token),token)
+    assert.doesNotMatch(html,/门槛|买入|卖出|交易区|参考估值|参考区间|threshold|buy zone|sell zone|reference range/i)
+  }
+  const {page} = await coveragePage(stopped)
+  const html = staticHtml(find(page,n=>n.type?.name==='RangePanel'))
+  assert.match(html,/净值参考资料缺失或冲突/)
+  assert.doesNotMatch(html,/7\.5352|7\.9120/)
+  assert.ok(host.engineResponse(historical,'').summary.goldNav.archive)
+  for (const change of [b=>delete b.valuation_status,b=>b.quality.valuation_status='valued',
+      b=>b.quality.reference=false,b=>b.etf_metrics.scenarios.high.nav_cny+=.01,
+      b=>b.etf_metrics.scenarios.base.premium=0,b=>b.etf_metrics.buy_price_reference=7,
+      b=>b.quality.evidence.inputs.gold.close=1,b=>delete b.quality.sources.nav_source]) {
+    const broken = structuredClone(raw)
+    change(broken)
+    const result = host.engineResponse(broken,md)
+    assert.ok(!result.ok && !result.summary && !result.report)
+  }
+})
+
+test('qualified 520650 and C38U show normal B thresholds independently of reference funds', async () => {
+  const fixture = spawnSync(python, ['-B','-X','utf8','-c',`import json, pytest
+from pathlib import Path
+from tests.test_etf_lookthrough import sample, _bundle_json
+from tests.test_sg_reit import pages, evidence, sg
+with pytest.MonkeyPatch.context() as patch:
+    etf = _bundle_json(sample(patch))
+    inputs = evidence.__wrapped__(pages.__wrapped__(patch, Path('.tmp')))
+    print(json.dumps([etf, sg.evaluate(inputs)]))`], {encoding:'utf8', env:{...process.env,PYTHONPATH:'engine'}})
+  assert.equal(fixture.status,0,fixture.stderr)
+  const [etf,sg] = JSON.parse(fixture.stdout)
+  for (const raw of [etf,sg]) for (const lang of ['zh','en']) {
+    const {page,summary:s,workbench} = await coveragePage(raw,lang)
+    assert.deepEqual([s.rangeOnly,s.reference,s.zone,workbench,s.referenceRange],[false,false,'unknown',null,null])
+    assert.ok(!s.referenceThresholds && !find(page,n=>n.type?.name==='Verdict'))
+    const html = staticHtml(find(page,n=>n.type?.name==='RangePanel'))
+    assert.match(html,/data-reference="false" data-grade="B"/)
+    assert.doesNotMatch(html,/参考区间|参考买入|Reference range|Reference buy/)
+    if (lang==='en') assert.ok(html.includes(raw===etf ? 'qualifying years' : 'Delayed manager quote'))
+    for (const label of lang==='zh' ? ['买入门槛','卖出门槛','敏感性门槛'] : ['Buy threshold','Sell threshold','Sensitivity threshold'])
+      assert.ok(html.includes(label),label)
+    for (const [n,key] of ['low','base','high'].entries()) {
+      const scenario = s.scenarioRange[key]
+      const price = [s.sensitivityPrice,s.buyPrice,s.sellPrice][n]
+      assert.ok(html.includes(scenario.toFixed(6)) && html.includes(price.toFixed(6)))
+      if (raw === etf) assert.equal(price,etf.etf_metrics.scenarios[key].value_cny)
+      else {
+        assert.equal(scenario,sg.model.scenarios[key].value_sgd)
+        assert.equal(price.toFixed(6),['1.731391','1.825099','1.925950'][n])
+        assert.equal(scenario===price,key==='base')
+      }
+    }
+    const tokens = raw===etf ? ['82.7784%','17.2216%','0.15%','0.05%','85.842','EPS']
+      : ['SGD','NAV','2.123809','4.545%','90%','+50 bp','3.8','2.9','0.100904']
+    for (const token of [...tokens,'9.00%','7.00%','5.00%']) assert.ok(html.includes(token),token)
+  }
+  for (const raw of [etf,sg]) {
+    const bad = structuredClone(raw)
+    bad.quality.reference = true
+    assert.equal(host.engineResponse(bad,'old').ok,false)
+    assert.equal(host.summarize({...raw,quality:{...raw.quality,grade:'C'}}).buyPrice,null)
+  }
+  for (const [raw,changes] of [
+    [etf,[x=>x.hurdles.buy=.06,x=>x.quality.evidence.calculation.residual_contribution=1,
+      x=>delete x.quality.evidence.inputs.book.fx,x=>x.quality.evidence.inputs.fees.stale=true,
+      x=>x.etf_metrics.scenarios.low.value_cny=123]],
+    [sg,[x=>x.currency='CNY',x=>x.model.scenarios.base.dpu=123,x=>x.model.scenarios.low.discount=.07,
+      x=>x.model.scenarios.base.net_exit_ratio=.8,x=>x.model.exit_anchor=123,x=>delete x.quality.evidence.inputs.sources.quote]],
+  ]) for (const change of changes) {
+    const bad = structuredClone(raw)
+    change(bad)
+    const result = host.engineResponse(bad,'old')
+    assert.ok(!result.ok && !result.summary && !result.report)
+  }
+})
+
+test('NAV, SGD distributions and SG REIT scenario values retain their own units', async () => {
+  const raw = {instrument_type:'reit',exchange:'SGX',currency:'SGD',code:'C38U.SI',name:'CICT',
+    valuation_basis:'unavailable',quality:{grade:'C',missing:['缺少报价'],evidence:{limitations:'未覆盖合营借款'}}}
+  const {page} = await coveragePage(raw)
+  const html = staticHtml(find(page,n=>n.type?.name==='RangePanel'))
+  for (const token of ['覆盖评级 C','未覆盖合营借款','缺少报价','暂停展示区间']) assert.ok(html.includes(token))
+  for (const [currency,field] of [['CNY','nav_cny'],['SGD','value_sgd']]) {
+    const scenarios={low:{[field]:1},base:{[field]:2},high:{[field]:3}}
+    const s=host.summarize({quality:{grade:'B',reference:true},target:{price_currency:currency},etf_metrics:{scenarios}})
+    assert.equal(s.referenceRange.base,2)
+    assert.equal(s.priceCurrency,currency)
+    if (currency==='SGD') {
+      const r=host.engineResponse({instrument_type:'reit',valuation_basis:'sg_reit_dpu_nav',currency,
+        code:'C38U.SI',name:'CICT',quality:{grade:'B'},model:{scenarios}},'report')
+      assert.ok(r.ok)
+      assert.equal(r.summary.scenarioRange.base,2)
+      assert.equal(r.summary.reference,false)
+    }
+  }
+})
+
 test('holding cash and received dividends are visible on the same valuation path', () => {
   const run = spawnSync(python, ['-B','-c',`import json
 from tests.test_holding import holding
@@ -2002,7 +2577,8 @@ print(json.dumps(_bundle_json(holding())))`], {encoding:'utf8',env:{...process.e
   assert.equal(run.status,0,run.stderr)
   const data = JSON.parse(run.stdout)
   const summary = host.summarize(data)
-  assert.equal(summary.terminalMode,'holding')
+  assert.equal(summary.driverModel.profile,'holding')
+  assert.equal(summary.terminalMode,'perpetual')
   assert.match(summary.terminalBasis,/期初/)
   const panel = harness().render('ValuationWorkbench',{workspace:data.workbench,summary,onResult(){},onDirty(){}})
   for (const label of ['应占合营利润','投资活动收到股息','首年剩余持股净回款','期初净现金','38.86','55.63'])
@@ -2011,4 +2587,36 @@ print(json.dumps(_bundle_json(holding())))`], {encoding:'utf8',env:{...process.e
   assert.equal(data.charts.valuation.scenarios.base.values['0.07'].quote,data.workbench.prices.base['0.07'])
   const op = harness().render('OperatingChart', {summary,t:k=>k,scenario:'base',showForecast:true})
   assert.match(text(op),/持股净回款/)
+})
+
+test('portfolio keeps positions across research, only accepts the latest weights and discloses errors', async () => {
+  const pending=[]
+  const app=harness((url, options)=>new Promise(resolve=>{
+    assert.equal(url,'/xborder/recalculate')
+    pending.push({request:JSON.parse(options.body),resolve})
+  }))
+  const make=name=>({data:{code:name,name,exposure:'油气',date:'2026-12-14'}})
+  let leg=make('0883.HK')
+  const view=()=>app.render('BasketPanel',{leg})
+  const click=label=>find(view(),n=>n.type==='button' && text(n)===label).props.onClick()
+  const fill=(name,value)=>find(view(),n=>n.props?.['aria-label']===name).props.onChange({target:{value}})
+  click('加入 0883.HK')
+  fill('0883.HK 数量','50')
+  leg=make('600938.SS')
+  click('加入 600938.SS')
+  fill('600938.SS 数量','200')
+  const first=click('计算组合')
+  assert.equal(pending[0].request.positions[0].shares,50)
+  fill('比较方式','manual')
+  fill('0883.HK 目标','55')
+  fill('600938.SS 目标','45')
+  const second=click('计算组合')
+  assert.deepEqual(pending[1].request.positions.map(p=>p.target),[.55,.45])
+  assert.equal(pending[1].request.action,'portfolio')
+  pending[1].resolve({ok:false,json:async()=>({message:'资料无效'})})
+  await second
+  pending[0].resolve({ok:false,json:async()=>({message:'旧请求'})})
+  await first
+  assert.match(text(view()),/资料无效/)
+  assert.doesNotMatch(text(view()),/旧请求/)
 })

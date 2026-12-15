@@ -216,6 +216,14 @@ def derive_assumptions(
         rationale["roe"] = f"缺少历史ROE，使用默认研究假设 {roe:.1%}"
     if not payout_series:
         rationale["payout"] = f"缺少历史派息率，使用默认研究假设 {payout:.0%}"
+        from .industry import profile_for
+        if profile_for(company) == "insurance" and history.source_notes.get("hk_statement_evidence"):
+            for scenario in (base, low, high):
+                scenario.pop("payout", None)
+            rationale["payout"] = "缺少合格派息依据，H01 暂停估价；未使用默认40%或历史中位数替代缺项"
+    elif history.source_notes.get("payout_bridge"):
+        rationale["payout"] = (f"最近3个完整财年 A 股已实施税前DPS/H股原币基本EPS计算值的中位数 {payout:.2%}；"
+                               "由合格序列校准，不是公司直接披露的payout；三表现金流仍缺失")
     for scenario in (base, low, high):
         scenario["perpetual_growth"] = PERPETUAL_GROWTH
     rationale["perpetual_growth"] = "沿用2026-11-13插件策略的2.5%长期假设，可显式覆盖；非公司指引"
@@ -472,7 +480,7 @@ def price_for_hurdle(projection: Projection, hurdle: float) -> float | None:
     pv = sum(flow / ((1.0 + hurdle) ** discount_year(projection,index))
              for index, flow in enumerate(flows, start=1))
     pv += terminal / ((1.0 + hurdle) ** discount_year(projection,len(years)))
-    if projection.terminal_mode == "holding":
+    if projection.bridge.get("profile") == "holding":
         pv += projection.bridge["opening_cash_per_share"]
     if fcff:
         shares = years[-1].shares
@@ -927,6 +935,22 @@ def evaluate(
         if invalid:
             final = projection.years[-1] if projection.years else None
             last_cash = cash_flow_value(projection, final) if final else None
+            if ((driver_model or {}).get("profile") == "statement"
+                    and projection.terminal_mode == "equity_reinvestment"
+                    and final and final.net_income is not None and final.net_income < 0):
+                # Preserve the operating path, including losses. No perpetuity, IRR or signal.
+                reason = "期末亏损，无法建立稳定期，本情景不定价"
+                projection.bridge["valuation_gap"] = reason
+                results[scenario] = ValuationResult(
+                    scenario=scenario, label=projection.label, projection=projection,
+                    hurdle_prices=hurdle_prices, hurdle_prices_quote=dict(hurdle_prices),
+                    current_price=history.current_price, current_price_fin=current,
+                    current_irr=None, implied_growth=None, implied_exit_multiple=None,
+                    implied_roe=None, warnings=[*projection.warnings, reason],
+                    financial_currency=history.company.financial_currency,
+                    price_currency=history.company.price_currency, fx_current=fx_current,
+                )
+                continue
             terminal_input = (f"显式期 {len(projection.years)} 年、终值 0、期后账面不计"
                               if projection.terminal_mode == "finite_explicit_zero" else f"永续 g={projection.perpetual_growth}")
             reason = (
@@ -948,7 +972,7 @@ def evaluate(
         if any(value <= 0 for value in hurdle_prices.values()):
             warnings.append("模型股权价值非正：保留原始值，未换模型；不生成买卖区间结论")
         horizon_sensitivity = None
-        if projection.terminal_mode == "finite_explicit_zero":
+        if projection.terminal_mode == "finite_explicit_zero" and (driver_model or {}).get('profile') == 'insurance_sotp':
             from .insurance_parts import HORIZON_CASES
             rate = settings.buy_hurdle
             cases = []
@@ -959,7 +983,7 @@ def evaluate(
                                   current_irr=solve_irr(current, truncated)))
             horizon_sensitivity = dict(hurdle=rate, cases=cases,
                                        basis=projection.bridge["insurance_parts"]["terminal_basis"])
-        elif scenario == "base":
+        elif scenario == "base" and not (driver_model or {}).get('core_only'):
             (
                 implied_growth,
                 implied_multiple,
@@ -1009,6 +1033,8 @@ def evaluate(
             distance=distance,
             distance_kind=distance_kind,
         )
+    from .share_tolerance import price_sensitivity
+    price_sensitivity(history, assumptions, settings, driver_model, industry_panel, results)
     return results
 
 
@@ -1100,6 +1126,12 @@ def _driver_sensitivity_rows(
         tests.append(("永续增长 g", terminal_key, 0.005, "+0.5pp g"))
 
     rows: list[dict[str, object]] = []
+    if profile == "statement" and (start := chain.projection().bridge.get("opening")):
+        for key, level, label in (("revenue_growth", 0.0, "收入"), ("net_margin", start["net_margin"], "净利率")):
+            price = chain.hurdle_price(driver_overrides={key: [level] * chain.settings.forecast_years})
+            if price is not None:
+                row = _sensitivity_row(chain.history, label, "预测期维持起点", price, base_price)
+                rows.append(dict(row, constant_path=key))
     for label, key, delta, description in tests:
         if key in base_drivers:
             price = chain.hurdle_price(

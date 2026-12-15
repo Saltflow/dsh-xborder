@@ -620,7 +620,7 @@ def dcf_path(projection: Projection, rate: float) -> list[dict[str, float | int 
         if projection.cash_flow_basis == "fcff":
             shares = years[-1].shares
             present = (present - projection.net_debt) / shares if shares else 0.0
-        if horizon == 0 and projection.terminal_mode == "holding":
+        if horizon == 0 and projection.bridge.get("profile") == "holding":
             present += projection.bridge["opening_cash_per_share"]
         point_date = (cash_period(projection, horizon).get("period_end") if horizon
                       else projection.bridge.get("valuation_date"))
@@ -1397,10 +1397,10 @@ def _project(
                 issue_price=driver_values.get("issue_price_fin",history.current_price_fin),
                 start=start, end=end, consolidated_from=active)
             generation_twh = full_generation_twh
-            if not rows and not elapsed and elapsed_rows and history.current_shares:
+            if not rows and not elapsed and elapsed_rows and shares:
                 # Roll-forward gap issues are estimates. Replace the quoted share base
                 # with reported current shares; only subsequent issues dilute the buyer.
-                issued_shares += history.current_shares - elapsed_rows[-1]["closing_shares"]
+                issued_shares += shares - elapsed_rows[-1]["closing_shares"]
             quote_shares = (anchor["shares"] if anchor else shares) + issued_shares
             if share_schedule:
                 initial = share_schedule["pre_shares"]
@@ -1558,8 +1558,10 @@ def _project(
         bridge["steady_cash_per_share"] = steady_equity_cash(
             rows[-1], roe, g, financial=profile == "insurance"
         )
-        warnings.append(f"终值研究假设g={g:.2%}、再投资ROE={roe:.2%}；终值投资按当前模型公式，"
-                        "剩余盈利全部可分配；稳态不再新增融资，要求盈利非负且g≤ROE。并非公司分红指引；未建偿付能力模型。")
+        warnings.append(
+            f"终值假设 g={g:.2%}，再投资 ROE={roe:.2%}。稳态不再新增融资，"
+            "要求盈利非负且 g≤ROE，剩余盈利全部可分配。实际分红由公司决定。"
+        )
     if bridge:
         bridge = {
             key: value
@@ -1681,7 +1683,9 @@ def build_driver_model(
     from . import tech_cycle
     if tech_cycle.applies(history.company, panel):
         from .cashflow import balance_net_debt
-        model = tech_cycle.build(history, tech_cycle.HORIZON, overrides)
+        model = tech_cycle.build(history, tech_cycle.HORIZON, overrides,lookback=panel.get('tech_calibration_window',3))
+        from .tech_usability import choose
+        model = choose(history,panel,assumptions,forecast_years,overrides,model)
         for projection in model.get("projections", {}).values():
             projection.net_debt = balance_net_debt(history)
         return model
@@ -1741,12 +1745,21 @@ def build_driver_model(
                 item.drivers["perpetual_growth"] = assumption.get("perpetual_growth", PERPETUAL_GROWTH)
             if profile == "statement":
                 item.drivers["transition_years"] = assumptions.fixed.get("transition_years", 3)
+                sales = panel.get("sales_path", {})
+                if sales.get("status") == "ok":
+                    item.drivers.update(deepcopy(sales["defaults"][name]))
+                    item.assumptions.update(sales=sales["message"], reinvestment_roe=sales["policy"])
         quote_opening = None
         if profile in ("nuclear", "nuclear_platform") and (overrides or project_overrides):
             baseline = _project(history, profile, "base", scenarios["base"], assumptions, forecast_years, panel)
             quote_opening = baseline.bridge["quote_bridge"]
         project = partial(_project, quote_opening=quote_opening) if quote_opening else _project
         scenarios, applied_overrides = _apply_overrides(scenarios, overrides)
+        if profile == "statement":
+            for item in scenarios.values():
+                for key, name in (("revenue_growth", "growth"), ("net_margin", "margin")):
+                    item.assumptions[name] = ("逐年指定" if isinstance(item.drivers[key], list)
+                                              else "按过渡期从起点向指定参数过渡")
         failures = []
         for scenario, driver in scenarios.items():
             projection_context = f"{scenario} 情景，参数={driver.drivers}"

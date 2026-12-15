@@ -1,7 +1,7 @@
 """Original-currency, single-period HK cash flows; payments never imply DPS."""
-import re
-from datetime import date
 from math import isfinite
+from datetime import date
+import re
 
 from .hk_statements import Statement
 
@@ -45,23 +45,18 @@ def parse(payload, code, period, source, *, interim=False):
             matching = []
             for r in candidates:
                 name = str(r.get("ORIG_ITEM_NAME") or "")
-                if field == "cfo":
-                    valid = bool(re.search("经营|經營|營運|营运", name) and "净" in name.replace("淨", "净"))
+                if field == "cfo": valid = bool(re.search("经营|經營|營運|营运", name) and "净" in name.replace("淨", "净"))
                 elif field == "received_dividends":
                     valid = bool(re.search("收.*(股息|股利|分红|分紅)", name) and not re.search("支付|已付", name))
                 elif field == "capex":
                     valid = bool(re.search("资本支出|資本開支|资本开支|固定资产|固定資產|厂房|廠房|设备|設備", name)
                                  and re.search("支出|開支|购|購|取得|付款", name))
-                elif field == "dividends_paid":
-                    valid = bool(re.search("股息|股利|分红|分紅", name))
-                else:
-                    valid = bool(re.search("回购|购回|購回|回購", name) and re.search("股份|股票|股权|股權|股本", name))
-                if valid:
-                    matching.append(r)
+                elif field == "dividends_paid": valid = bool(re.search("股息|股利|分红|分紅", name))
+                else: valid = bool(re.search("回购|购回|購回|回購", name) and re.search("股份|股票|股权|股權|股本", name))
+                if valid: matching.append(r)
             reason = "未列示；未认定为零或不适用" if not candidates else "科目归属不明、重复或存在多个候选；未相加"
             if len(matching) == 1 and len([r for r in candidates if r.get("STD_ITEM_CODE") == matching[0]["STD_ITEM_CODE"]]) == 1:
-                r = matching[0]
-                value = r.get("AMOUNT")
+                r = matching[0]; value = r.get("AMOUNT")
                 if isinstance(value, (int, float)) and not isinstance(value, bool) and isfinite(value) and (field == "cfo" or (value >= 0 if field == "received_dividends" else value <= 0)):
                     values[normalized] = value if field == "cfo" else abs(value)
                     receipt["fields"][field] = dict(status="observed", value=values[normalized], raw_record=r,

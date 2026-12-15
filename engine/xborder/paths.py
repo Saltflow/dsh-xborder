@@ -25,6 +25,9 @@ def statement_path(history, drivers, assumptions, years, shares, balance):
     if revenue is None or revenue <= 0 or profit is None:
         raise ValueError("财务路径缺少同口径收入/归母净利润")
     margin = profit / revenue
+    start = dict(revenue=revenue, net_income=profit, net_margin=margin, shares=shares)
+    growth_path = isinstance(drivers["revenue_growth"], list)
+    margin_path = isinstance(drivers["net_margin"], list)
     source_values = drivers
     drivers = annual(source_values, 0)
     roe = drivers["reinvestment_roe"]
@@ -55,15 +58,15 @@ def statement_path(history, drivers, assumptions, years, shares, balance):
             raise ValueError("再投资ROE须为正")
         weight = 1.0 if transition == 1 else min(i / (transition - 1), 1.0)
         growth = recent + weight * (drivers["revenue_growth"] - recent)
-        if isinstance(source_values["revenue_growth"], list):
+        if growth_path:
             growth = drivers["revenue_growth"]
         if growth < -1:
             raise ValueError("收入增速低于-100%，输入无效")
-        apply_growth = i > 0 or isinstance(source_values["revenue_growth"], list)
+        apply_growth = i > 0 or growth_path
         if apply_growth:
             revenue *= 1 + growth
         current_margin = margin + weight * (drivers["net_margin"] - margin)
-        if isinstance(source_values["net_margin"], list):
+        if margin_path:
             current_margin = drivers["net_margin"]
         income = revenue * current_margin
         retained = max(income - previous_profit, 0.0) / roe
@@ -106,18 +109,21 @@ def statement_path(history, drivers, assumptions, years, shares, balance):
         year=rows[0].year,
         revenue_cny_mm=rows[0].revenue / 1e6,
         net_income_cny_mm=rows[0].net_income / 1e6,
-        net_margin=margin,
-        revenue_growth=drivers["revenue_growth"],
+        opening=start,
+        net_margin=path[0]["net_margin"],
+        revenue_growth=path[0]["revenue_growth"],
         anchor="paired_ttm" if paired_ttm else "paired_annual",
         operating_reference_date=(history.source_notes.get("ttm_period_end") if paired_ttm
                                   else latest.period_end.isoformat()),
-        transition_years=transition,
-        reinvestment_roe=roe,
+        transition_years=None if growth_path and margin_path else transition,
+        reinvestment_roe=path[0]["reinvestment_roe"],
         annual_path=path,
     )
+    source = "滚动十二个月" if paired_ttm else "最新完整财年"
+    timing = "首年起逐年采用收入增速" if growth_path else f"首年沿用起点收入，增速按{transition:g}期过渡"
+    timing += "，净利率逐年指定" if margin_path else f"，净利率按{transition:g}期过渡"
     warnings = [
-        f"归母盈利/再投资股东现金代理：首年采用{bridge['anchor']}水平，不再叠乘同比；"
-        f"增长及利润率经{transition:g}期过渡，之后采用情景长期值。过渡期为可覆盖研究假设。",
+        f"归母盈利/再投资股东现金代理。起点为{source}，{timing}。",
         "现金代理=归母利润−利润扩张/再投资ROE；萎缩不假定出售资产回款。"
         "未逐项预测营运资本与资本开支；融资前负现金先消耗可用资金，余额按假设发行价增发；正现金为可分配能力，非分红承诺。",
         "使用杠杆后归母盈利，债务不重复扣除；期初现金作为融资储备，未另加分派或终值；其收益仍在盈利代理中。",
@@ -125,11 +131,11 @@ def statement_path(history, drivers, assumptions, years, shares, balance):
     warnings.append(
         f"融资假设：可用现金={opening_cash:g}；"
         f"发行价={issue_price:g}财报币/股，默认调用时现价，可按情景覆盖；"
-        "全部账面现金可用是研究假设，非受限资金核实。缺口当年增发、年末分配按期末股数，"
+        "上述可用现金是模型输入/研究假设，非受限资金核实；零表示不动用现有现金，并非公司现金为零。缺口当年增发、年末分配按期末股数，"
         "原股东不追加出资；不模拟额外贷款或资产出售。"
     )
     if not paired_ttm:
         warnings.append(
-            "缺少成对TTM收入/归母利润，首年使用最新完整年度水平；未拼接不同期间。"
+            "缺少成对TTM收入/归母利润，采用最新完整年度为起点，未拼接不同期间。"
         )
     return rows, bridge, warnings

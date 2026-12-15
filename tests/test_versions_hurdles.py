@@ -45,16 +45,24 @@ def test_versions_hash_only_model_dependencies(monkeypatch):
     from xborder.model_versions import STOCK_MODULES, REIT_MODULES
     files = {f"xborder/{name}.py": name.encode() for name in set(STOCK_MODULES + REIT_MODULES)}
     files["data/valuation_fx.yaml"] = b"fx"
+    files["data/manual/split_basis.csv"] = b"splits"
+    files["data/manual/sales_interim.csv"] = b"interims"
+    files["xborder/drivers.py"] += b"\n"
     monkeypatch.setattr(Path, "read_bytes", lambda p: files[p.as_posix()])
     stock, reit = fingerprint("stock", "."), fingerprint("reit", ".")
+    files["xborder/drivers.py"] = b"drivers\r\n"
+    assert fingerprint("stock", ".") == stock
     files["xborder/reit_new.py"] = b"new unrelated calculator"
     files["xborder/reit_math.py"] += b"formula change"
     assert fingerprint("stock", ".") == stock
     assert fingerprint("reit", ".") != reit
-    for name in ("valuation", "paths", "drivers", "model_specs", "funding", "insurance_parts", "providers/debt"):
+    for name in ("valuation", "paths", "sales", "drivers", "model_specs", "funding", "insurance_parts", "providers/debt", "share_bridge", "payout_bridge"):
         previous = fingerprint("stock", ".")
         files[f"xborder/{name}.py"] += b"changed"
         assert fingerprint("stock", ".") != previous
+    previous = fingerprint("stock", ".")
+    files["data/manual/split_basis.csv"] += b"changed"
+    assert fingerprint("stock", ".") != previous
 
 
 def test_reit_custom_hurdles_replay_and_independent_present_values():

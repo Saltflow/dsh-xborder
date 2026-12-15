@@ -43,7 +43,7 @@ HK_MAIN = "RPT_HKF10_FN_GMAININDICATOR"
 HK_PROFILE = "RPT_HKF10_INFO_ORGPROFILE"
 HK_INCOME = "RPT_HKF10_FN_INCOME"
 HK_BALANCE = "RPT_HKF10_FN_BALANCE"
-HK_CASHFLOW = "RPT_HKF10_FN_CASHFLOW_PC"
+HK_CASHFLOW = "RPT_CUSTOM_HKSK_APPFN_CASHFLOW"
 
 
 class EmptyStatement(DataUnavailable):
@@ -429,7 +429,7 @@ class EastmoneyProvider:
         origin = dict(url=response.url, retrieved_at=response.retrieved_at, sha256=response.sha256,
                       stale=response.stale, refresh_failed=response.refresh_failed)
         return [{**row, **({"_balance_source": origin} if report_name in A_BALANCES else {}),
-                 **({"_source": origin} if report_name in (A_MAIN, A_INCOME) else {})}
+                 **({"_source": origin} if report_name in (A_MAIN, A_INCOME) or report_name.endswith("CASHFLOW") else {})}
                 for row in rows if isinstance(row, dict)]
 
     def _a_dividends(self, code: str) -> dict[int, tuple[float, str]]:
@@ -480,6 +480,7 @@ class EastmoneyProvider:
         from ..industry import profile_for
         profile = profile_for(company)
         balance_template = {"bank": A_BANK_BALANCE, "insurance": A_INSURANCE_BALANCE}.get(profile, A_BALANCE)
+        cashflow_template = {"bank": "RPT_F10_FINANCE_BCASHFLOW", "insurance": "RPT_F10_FINANCE_ICASHFLOW"}.get(profile, A_CASHFLOW)
         if any(word in company.subsector.casefold() for word in ("证券", "券商", "broker", "capital markets")):
             balance_template = A_SECURITIES_BALANCE
         secucode = company.eastmoney or f"{company.key.split('.')[0]}.SH"
@@ -511,10 +512,13 @@ class EastmoneyProvider:
         balance = {str(r.get("REPORT_DATE", ""))[:10]: r for r in balance_rows}
         balance_receipts = {key: _balance_evidence(row, balance_template, profile)
                             for key, row in balance.items()}
-        cashflow = {
-            str(r.get("REPORT_DATE", ""))[:10]: r
-            for r in optional_report(A_CASHFLOW)
-        }
+        cashflow = {}
+        for r in optional_report(cashflow_template):
+            key = str(r.get("REPORT_DATE", ""))[:10]
+            if key in cashflow or r.get("SECUCODE") != secucode:
+                cashflow[key] = dict(_cashflow_error="现金流证券身份冲突或同一期重复，未选择其中一行")
+            else:
+                cashflow[key] = r
         dividends = self._a_dividends(code)
 
         years: list[FiscalYear] = []
@@ -526,6 +530,13 @@ class EastmoneyProvider:
             inc = income.get(key, {})
             bal = balance.get(key, {})
             cf = cashflow.get(key, {})
+            cf_source = dict(table=cashflow_template, period_end=key, currency=company.financial_currency,
+                scope="经营现金流不是可分配现金；分配股利/利润/利息合计不等于普通股股息",
+                source=cf.get("_source", {}), status="observed" if cf else "missing")
+            cf_source["raw_values"] = {k:cf.get(k) for k in ("NETCASH_OPERATE", "CONSTRUCT_LONG_ASSET", "ASSIGN_DIVIDEND_PORFIT")}
+            if cf.get("_cashflow_error") or any(cf_source["source"].get(k) for k in ("stale", "refresh_failed")):
+                cf_source.update(status="rejected", reason=cf.get("_cashflow_error") or "现金流缓存过期/刷新失败；未沿用旧现金流")
+                cf = {}
 
             net_income = _first(row.get("PARENTNETPROFIT"), inc.get("PARENT_NETPROFIT"))
             revenue = _first(row.get("TOTALOPERATEREVE"), inc.get("TOTAL_OPERATE_INCOME"))
@@ -556,9 +567,16 @@ class EastmoneyProvider:
                 )
             equity = evidence["values"]["equity"]
             dps, dps_note = dividends.get(period_end.year, (None, ""))
-            dividend_paid = _first(cf.get("ASSIGN_DIVIDEND_PORFIT"))
+            dividend_paid = _first(cf.get("ASSIGN_DIVIDEND_PORFIT")) if cashflow_template == A_CASHFLOW else None
+            if cashflow_template != A_CASHFLOW:
+                cf_source["distribution_interest_payment"] = cf.get("ASSIGN_DIVIDEND_PORFIT")
+                cf_source["dividends_basis"] = "保持普通股DPS×历史股数的既有估算；未用含利息现金支付替换"
             if dividend_paid is None and dps is not None and shares:
                 dividend_paid = dps * shares
+                cf_source["dividends_estimate"] = dict(original=cf.get("ASSIGN_DIVIDEND_PORFIT"),
+                    reason="现金支付缺失或包含利润/利息，保持既有年度股息估算而非实付现金",
+                    formula="普通股DPS × 历史股数", dps=dps, historical_shares=shares, value=dividend_paid,
+                    sources=dict(dps=dps_note, shares=shares_source), period_end=key)
             if dps is None and dividend_paid is not None and shares:
                 dps = dividend_paid / shares
                 dps_note = "derived from cash dividends paid / total shares"
@@ -608,6 +626,7 @@ class EastmoneyProvider:
                     )
 
             sources = {
+                "cashflow_evidence": json.dumps(cf_source, ensure_ascii=False),
                 "revenue": "eastmoney:A-share main indicators",
                 "net_income": "eastmoney:A-share main indicators",
                 "eps": "eastmoney:A-share main indicators",
@@ -636,6 +655,8 @@ class EastmoneyProvider:
                                   f"披露 {evidence['notice_date']}; 更新 {evidence['update_date']}")
             sources["balance_sheet"] = json.dumps(evidence, ensure_ascii=False)
             sources["debt_evidence"] = json.dumps(debt_evidence, ensure_ascii=False)
+            if cf_source.get("dividends_estimate"):
+                sources["dividends_paid"] = json.dumps(cf_source["dividends_estimate"], ensure_ascii=False)
 
             years.append(
                 FiscalYear(
@@ -768,7 +789,11 @@ class EastmoneyProvider:
         if annual:
             interims = [dict(end=str(r["REPORT_DATE"])[:10], filed=str(r.get("NOTICE_DATE") or "")[:10])
                         for r in rows if "/Q6" in str(r.get("REPORT_TYPE")) and r.get("REPORT_DATE")]
-            annual[-1] = dict(annual[-1], interims=interims)
+            from .sales_interim import interim
+            head = annual[-1]
+            pair = interim(rows, response, f"{code.lstrip('0').zfill(4)}.HK", head.get("CURRENCY_ABBR"),
+                           str(head.get("REPORT_DATE"))[:10], f"{EM_BASE}?reportName={HK_MAIN}")
+            annual[-1] = dict(head, interims=interims, sales_interim=pair)
         return annual
 
     def _hk_statement(
@@ -778,10 +803,9 @@ class EastmoneyProvider:
         period_end: date, *, interim=False,
     ) -> dict[str, float | None]:
         date_text = period_end.isoformat()
-        from .hk_cashflow import TABLE
-        if report_name == TABLE:
+        if report_name == HK_CASHFLOW:
             from .hk_cashflow import parse
-            params = dict(reportName=TABLE, columns="ALL",
+            params = dict(reportName=HK_CASHFLOW, columns="ALL",
                 filter=f'(SECUCODE="{code}.HK")(REPORT_DATE=\'{date_text}\')',
                 pageNumber=1, pageSize=1000, source="F10", client="PC")
             try:
@@ -792,7 +816,7 @@ class EastmoneyProvider:
                     retrieved_at=response.retrieved_at, sha256=response.sha256), interim=interim)
             except DataUnavailable as error:
                 from .hk_statements import Statement
-                return Statement({}, dict(table=TABLE, status="source_failed", period_end=date_text,
+                return Statement({}, dict(table=HK_CASHFLOW, status="source_failed", period_end=date_text,
                     reason=str(error), currency=None, fields={}, url=EM_BASE, request=params))
         params = {
             "reportName": report_name,
@@ -825,6 +849,7 @@ class EastmoneyProvider:
                 raise DataUnavailable(f"{report_name} {code} {key}: 非有限金额")
             values[key] = value
         receipt = dict(table=report_name, period_end=date_text,
+            accounting_standards=sorted({str(r.get("ACCOUNT_STANDARD") or "未知") for r in rows}),
             currency=next(iter(currencies)) if currencies else None,
             status="ok" if rows else "source_failed" if payload.get("success") is False else "missing",
             reason=payload.get("message") if not rows else "原币报表字段",
@@ -859,11 +884,15 @@ class EastmoneyProvider:
             period_end = date(year, 12, 31)
             income = self._hk_statement(HK_INCOME, code, period_end)
             balance = self._hk_balance(code, period_end)
-            cashflow = self._hk_statement(HK_CASHFLOW, code, period_end)
+            from .hk_cashflow import qualify
+            cashflow = qualify(self._hk_statement(HK_CASHFLOW, code, period_end), income, company.financial_currency)
             if not income:
                 continue
-            receipts = evidence((income, balance, cashflow), company.financial_currency)
             debt_evidence = long_debt(balance)
+            from .hk_basis import reconcile, ordinary_dividends
+            balance = reconcile(income, balance, code, period_end, company.financial_currency)
+            cashflow = ordinary_dividends(cashflow, code, period_end, company.financial_currency)
+            receipts = evidence((income, balance, cashflow), company.financial_currency)
             template, mapping, values = fields(income, balance)
             revenue, net_income, eps, equity, cash = (values[k] for k in ("revenue", "net_income", "eps", "equity", "cash"))
             shares = (
@@ -873,11 +902,7 @@ class EastmoneyProvider:
             )
             bvps = equity / shares if equity and shares else None
             dividends_paid = _first(cashflow.get("007004"))
-            dps = (
-                abs(dividends_paid) / shares
-                if dividends_paid is not None and shares
-                else None
-            )
+            dps = None  # Consolidated cash payments cannot establish ordinary-share DPS.
             years.append(
                 FiscalYear(
                     year=year,
@@ -895,10 +920,12 @@ class EastmoneyProvider:
                     capex=abs(cashflow["005005"]) if cashflow.get("005005") is not None else None,
                     dps=dps,
                     dividends_paid=abs(dividends_paid) if dividends_paid is not None else None,
+                    buybacks=cashflow.get("007008"),
                     roe=net_income / equity if net_income and equity else None,
                     net_margin=net_income / revenue if net_income and revenue else None,
                     payout=dps / eps if dps is not None and eps else None,
                     sources={
+                        "cashflow_evidence": json.dumps(cashflow.evidence, ensure_ascii=False),
                         "debt_evidence": json.dumps(debt_evidence, ensure_ascii=False),
                         "statement_evidence": json.dumps(dict(period_end=period_end.isoformat(),
                             template=template, fields=mapping, statements=receipts,
@@ -908,14 +935,14 @@ class EastmoneyProvider:
                         "net_income": "eastmoney:HK income statement (attributable profit)",
                         "eps": "eastmoney:HK income statement (basic EPS)",
                         "bvps": "derived: parent equity / shares",
-                        "equity": "eastmoney:HK balance sheet (parent equity)",
+                        "equity": getattr(balance, 'evidence', {}).get('basis_pairing', {}).get('user_text', "eastmoney:HK balance sheet (parent equity)"),
                         "shares": "derived: attributable profit / EPS",
-                        "dps": "derived: cash dividends paid / shares",
+                        "dps": "missing:合并现金支付不能推导普通股DPS",
                         "roe": "derived: attributable profit / parent equity",
                     },
                     flags=[
-                        f"港股主指标表不可得，使用{template}原币财务报表及基本EPS推导 BVPS/DPS；"
-                        "DPS 可能包含上一年度末期股息",
+                        f"港股主指标表不可得，使用{template}原币财务报表及基本EPS推导 BVPS；"
+                        "合并现金股息支付未推导普通股DPS或payout",
                         "无法独立校验股数口径：报表未提供独立股份数字段，"
                         "股本由归母净利润/EPS 反推，EPS 与股数无法互相验证",
                     ],
@@ -932,7 +959,7 @@ class EastmoneyProvider:
             "main_url": f"{EM_BASE}?reportName={HK_INCOME}&filter=(SECURITY_CODE=\"{code}\")",
             "statement_note": (
                 "HK bank/insurer fallback: annual income/balance/cash-flow statements; "
-                "EPS/BVPS/DPS are derived from reported line items."
+                "BVPS is derived from reported line items; cash payments do not imply DPS."
             ),
         }
 
@@ -954,7 +981,7 @@ class EastmoneyProvider:
             rows = result.get("data") if isinstance(result, dict) else None
             rows = [r for r in (rows or []) if isinstance(r, dict)]
             evidence["raw_records"] = [{k: r.get(k) for k in (
-                "SECUCODE", "HK_SHARES", "REG_CAPITAL", "REG_PLACE", "REPORT_DATE", "UPDATE_DATE")} for r in rows]
+                "SECUCODE", "ORG_CODE", "ORG_NAME", "HK_SHARES", "REG_CAPITAL", "REG_PLACE", "REPORT_DATE", "UPDATE_DATE")} for r in rows]
             if response.refresh_failed or response.stale:
                 evidence.update(status="source_failed" if response.refresh_failed else "stale",
                                 reason="HK_SHARES 刷新失败或缓存过期，未使用缓存股数继续估价")
@@ -974,21 +1001,37 @@ class EastmoneyProvider:
                     # dates and retrieval time must never masquerade as that date.
                     evidence.update(value=values[0], status="ok", reason="直接披露股数优先",
                                     scope="hk_listed_issued_shares")
-                    place = str(row.get("REG_PLACE") or "")
-                    mainland = "中国" in place and not any(x in place for x in ("香港", "澳门", "台湾"))
-                    if company.dual_listing or mainland or not place:
-                        evidence.update(status="scope_unverified", scope="h_shares_only_or_unverified",
-                                        reason="HK_SHARES 仅覆盖 H 股部分或全公司口径未核实；不能用作合并财务分母")
         except DataUnavailable as error:
             evidence.update(status="source_failed", reason=f"HK_SHARES 来源失败：{error}")
+        # Every H security is queried, regardless of incorporation or alias metadata.
+        from ..share_bridge import collect
+        pairing=collect(self,evidence,code)
+        identity={k:pairing.get(k) for k in ('identity_status','identity_records','identity_origin','identity_response','a_listing')}
+        evidence['ah_identity']=identity
+        no_pair=pairing.get('identity_status')=='not_found' and not company.dual_listing
+        if evidence['status']=='ok':
+            if no_pair:
+                evidence['reason']='未找到 A 股配对，使用 H 股已发行数；未声称不存在 A 股'
+            else:
+                evidence.update(status='scope_unverified' if pairing.get('identity_status')=='matched' else 'identity_unverified',
+                    scope='h_shares_only_or_unverified',reason='HK_SHARES 不能作合并分母；'+(
+                        '已识别 A+H，必须采用合格的官方合并净股数' if pairing.get('identity_status')=='matched' else
+                        '已知A/H配对未由本次查询核实' if company.dual_listing and pairing.get('identity_status')=='not_found' else pairing['reason']))
         evidence["disclosure"] = (
             "股数来自港交所披露的已发行股本（东方财富公司概况 HK_SHARES 转录，未独立复核港交所原始公告）；"
             "字段覆盖香港上市股份，非 A 股 TOTAL_SHARE 总股本；REG_CAPITAL 是注册资本金额，不作股数。"
             f"股数观察日期未知；抓取时间 {evidence.get('retrieved_at', '未知')}。"
-            + ("采用该披露值作为当前分母，不回填历史股数。" if evidence["status"] == "ok" else
+            + ("未找到 A 股配对，使用 H 股已发行数；本次查询未找到不等于没有 A 股。不回填历史股数。" if evidence["status"] == "ok" else
                f"已暂停估价：{evidence['reason']}。"))
-        return dict(current_shares=str(evidence["value"]) if evidence["status"] == "ok" else "",
-                    shares_as_of="未知", current_shares_evidence=json.dumps(evidence, ensure_ascii=False))
+        from .hk_close import cutoff, verified_shares
+        day = cutoff(company.yahoo)
+        if day and no_pair and evidence["status"] == "ok":
+            verified_shares(self.cache, evidence, day, code + ".HK")
+        notes = dict(current_shares=str(evidence["value"]) if evidence["status"] == "ok" else "",
+                     shares_as_of=evidence["record_period"], current_shares_evidence=json.dumps(evidence, ensure_ascii=False))
+        if not no_pair:
+            notes["share_bridge_evidence"] = json.dumps(pairing, ensure_ascii=False)
+        return notes
 
     def fetch_hk(self, company: Company) -> tuple[list[FiscalYear], dict[str, str]]:
         code = (company.eastmoney or company.key).split(".")[0].zfill(5)
@@ -1013,17 +1056,16 @@ class EastmoneyProvider:
                 continue
             income = self._hk_statement(HK_INCOME, code, period_end)
             balance = self._hk_balance(code, period_end)
-            from ..holding import amounts, dominates
-            from .hk_cashflow import TABLE, qualify
-            raw = amounts(income, balance)
-            remittance = dominates(company, raw, _first(row.get("OPERATE_INCOME"), income.get("004001999")),
-                                    _first(income.get("004025002")))
-            cashflow = (qualify(self._hk_statement(TABLE, code, period_end), income, company.financial_currency)
-                        if remittance else self._hk_statement(HK_CASHFLOW, code, period_end))
-            receipts = evidence((income, balance, cashflow), company.financial_currency)
+            from .hk_cashflow import qualify
+            cashflow = qualify(self._hk_statement(HK_CASHFLOW, code, period_end), income, company.financial_currency)
             debt_evidence = long_debt(balance)
             if income and fields(income, balance)[0] != "004":
                 return self._fetch_hk_financial_from_statements(company, code)
+            from .hk_basis import reconcile, ordinary_dividends
+            balance = reconcile(income, balance, code, period_end, company.financial_currency)
+            cashflow = ordinary_dividends(cashflow, code, period_end, company.financial_currency)
+            receipts = evidence((income, balance, cashflow), company.financial_currency)
+            pairing = getattr(balance, 'evidence', {}).get('basis_pairing')
 
             revenue = _first(row.get("OPERATE_INCOME"), income.get("004001999"))
             net_income_total = _first(row.get("HOLDER_PROFIT"))
@@ -1073,20 +1115,19 @@ class EastmoneyProvider:
 
             equity = _first(balance.get("004030999"))
             cash = _first(balance.get("004002010"))
+            if pairing:
+                bvps = equity / shares if equity is not None and shares else None
 
             dividends_paid = _first(cashflow.get("007004"))
             cfo = _first(cashflow.get("003999"))
             capex = _first(cashflow.get("005005"))
             dps = None
             dps_note = ""
-            if not remittance and dividends_paid is not None and shares:
-                dps = abs(dividends_paid) / shares
-                dps_note = (
-                    "derived from cash dividends paid / derived shares; "
-                    "cash-flow timing may include prior-year final dividend"
-                )
+            # Ordinary DPS/payout cannot be reconstructed from consolidated cash payments.
 
             roe_pct = _first(row.get("ROE_AVG"))
+            if pairing:
+                roe_pct = 100 * net_income / equity if net_income is not None and equity else None
             payout_pct = _first(row.get("DIVI_RATIO"))
             gross_margin_pct = _first(row.get("GROSS_PROFIT_RATIO"))
             operating_expense = _first(income.get("004005001"))
@@ -1155,6 +1196,7 @@ class EastmoneyProvider:
                     f"={payout_derived:.1%} 差异>5pp；优先使用总现金分红口径"
                 )
 
+            from ..holding import amounts
             sources = {
                 "equity_method": json.dumps(dict(amounts(income, balance), interims=row.get("interims", []))),
                 "revenue": "eastmoney:HK main indicators",
@@ -1167,12 +1209,15 @@ class EastmoneyProvider:
                 "cfo": "eastmoney:HK cash-flow statement",
                 "capex": "eastmoney:HK cash-flow statement (purchase of fixed assets)",
                 "cash": "eastmoney:HK balance sheet",
-                "dps": "derived: cash dividends paid / shares",
+                "dps": "missing:合并现金支付不能推导普通股DPS",
                 "dividends_paid": "eastmoney:HK cash-flow statement",
                 "payout": ("derived: total cash dividends paid / attributable net income" if payout_derived is not None
                            else "eastmoney:HK main indicators DIVI_RATIO" if payout_provider is not None else "missing:payout"),
                 "roe": "eastmoney:HK main indicators (average ROE)",
             }
+            if pairing:
+                sources.update(equity=pairing['user_text'], bvps='derived: 同准则归母权益 / 历史股数',
+                               roe='derived: 同准则归母利润 / 归母权益')
 
             years.append(
                 FiscalYear(
@@ -1191,6 +1236,7 @@ class EastmoneyProvider:
                     debt=debt_evidence["value"],
                     dps=dps,
                     dividends_paid=dividends_paid,
+                    buybacks=cashflow.get("007008"),
                     investment_income_cash=cashflow.get("005002"),
                     roe=roe_pct / 100.0 if roe_pct is not None else None,
                     net_margin=(net_income / revenue) if net_income and revenue else None,
@@ -1201,7 +1247,8 @@ class EastmoneyProvider:
                         else payout_provider
                     ),
                     filing_date=_date(row, "NOTICE_DATE"),
-                    sources={**sources, "debt_evidence": json.dumps(debt_evidence, ensure_ascii=False), "statement_evidence": json.dumps(dict(
+                    sources={**sources, "cashflow_evidence": json.dumps(cashflow.evidence, ensure_ascii=False),
+                        "debt_evidence": json.dumps(debt_evidence, ensure_ascii=False), "statement_evidence": json.dumps(dict(
                         period_end=period_end.isoformat(), template="004", statements=receipts,
                         missing=[k for k,v in dict(net_income=net_income, equity=equity, cash=cash,
                             cfo=cfo, capex=capex, dividends_paid=dividends_paid).items() if v is None]), ensure_ascii=False)},
@@ -1213,6 +1260,7 @@ class EastmoneyProvider:
             raise DataUnavailable(f"no annual HK data for {company.key}")
         return years, {
             "provider": "eastmoney_hk",
+            "sales_interim": main[-1].get("sales_interim"),
             "hk_statement_evidence": notes(years),
             "main_url": f"{EM_BASE}?reportName={HK_MAIN}&filter=(SECURITY_CODE=\"{code}\")",
             "statement_note": (

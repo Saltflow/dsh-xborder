@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+from dataclasses import replace
 from typing import Iterable
 
 from .cache import Cache, DataUnavailable
@@ -17,6 +18,7 @@ from .models import (
     FiscalYear,
     MarketYear,
 )
+from .providers.ah_market import ListingQuotes
 from .providers.eastmoney import EastmoneyProvider
 from .providers.manual import load_manual_csv
 from .providers.sec import SecProvider
@@ -35,6 +37,7 @@ class ResearchRepository:
         self.sec = SecProvider(self.cache)
         self.stockanalysis = StockAnalysisProvider(self.cache)
         self.yahoo = YahooProvider(self.cache)
+        self.quotes = ListingQuotes(self.cache, self.yahoo)
         self._histories: dict[str, CompanyHistory] = {}
 
     # ------------------------------------------------------------------
@@ -228,7 +231,14 @@ class ResearchRepository:
     def _load_etf_history(self, company: Company) -> CompanyHistory:
         """ETF histories carry prices only; index PE/PB come from EtfProvider."""
 
-        chart = self.yahoo.chart(company.yahoo, range_="10y")
+        from .providers.overseas_etf import FUNDS, chart as fund_chart
+        notes = {}
+        if company.key in FUNDS:
+            chart = fund_chart(company, self.cache)
+        elif company.yahoo.endswith((".SS", ".SZ")) and company.price_currency == "CNY":
+            chart, notes = self.quotes.lookup(company.yahoo, company.price_currency)
+        else:
+            chart = self.yahoo.chart(company.yahoo, range_="10y")
         history = CompanyHistory(
             company=company,
             years=[],
@@ -258,85 +268,24 @@ class ResearchRepository:
                 "与 EPS 历史做三情景，并拆分估值扩张与利润改善；不是基金净值"
             ],
         )
+        if notes:
+            history.source_notes.update(notes)
+            if not history.adjusted_close:
+                history.source_notes["valuation"] = (
+                    "PE/PB/EPS 使用价格指数；缺少复权序列，历史全收益留空，不以价格涨跌替代。")
+        if company.key == "G3B.SI":
+            history.source_notes.update(price="Yahoo G3B.SI 收盘，仅用于估算分派上限",
+                                        valuation="STI 七年收盘只核验价格历史，缺 PE/PB、EPS，走派息参考估值")
+            history.flags = ["G3B.SI 仅用 SGD 派息类，分派不保证持续"]
         self._histories[company.key] = history
         return history
 
-    def _load_from_canonical_ah(
-        self,
-        company: Company,
-        canonical_company: Company,
-        canonical_history: CompanyHistory,
-    ) -> CompanyHistory:
-        """Build one listing's history from the shared A-share operating basis.
-
-        The same issuer's A/H reports can disagree on net profit, EPS, share
-        counts and gross margin (provider/GAAP definitions).  Using one
-        canonical operating history keeps the *operating basis* consistent in a
-        comparison; market price, currency and market multiples are still
-        computed separately for the selected listing.
-        """
-
-        from dataclasses import replace
-
-        financial_company = replace(
-            company,
-            financial_currency=canonical_history.company.financial_currency,
-            sector=canonical_history.company.sector,
-            subsector=canonical_history.company.subsector,
-        )
-        years = canonical_history.years
+    def _listing_quote(self, company):
+        if company.market in {"A", "HK"} and company.price_currency in {"CNY", "HKD"}:
+            return self.quotes.lookup(company.yahoo, company.price_currency)
         chart = self.yahoo.chart(company.yahoo, range_="10y")
-        market: dict[int, MarketYear] = {}
-        for year in years:
-            point = self._market_year(financial_company, year, chart)
-            if point is not None:
-                market[year.year] = point
-        fx_current, fx_note = self._current_fx(
-            company.price_currency,
-            financial_company.financial_currency,
-        )
-        current_price_fin = chart.current_price * fx_current if fx_current else None
-        source_notes = dict(canonical_history.source_notes)
-        source_notes["ah_operating_basis"] = (
-            f"A/H 经营基础统一：财务/股本数据取 {canonical_company.key}"
-            f"（{canonical_company.name}）；价格、币种与市场倍数按所选上市地 "
-            f"{company.key} 单独计算"
-        )
-        source_notes["price"] = (
-            f"Yahoo Finance chart: {chart.symbol} (monthly close, adjusted close, "
-            f"dividends); current price date {chart.current_date.isoformat()}"
-        )
-        source_notes["fx"] = fx_note
-        history = CompanyHistory(
-            company=financial_company,
-            years=years,
-            market=market,
-            current_price=chart.current_price,
-            current_price_date=chart.current_date,
-            current_price_fin=current_price_fin,
-            fx_current=fx_current,
-            current_shares=canonical_history.current_shares,
-            interim_balances=canonical_history.interim_balances,
-            cas_earnings=canonical_history.cas_earnings,
-            ttm_revenue=canonical_history.ttm_revenue,
-            ttm_net_income=canonical_history.ttm_net_income,
-            latest_yoy_revenue=canonical_history.latest_yoy_revenue,
-            latest_yoy_net_income=canonical_history.latest_yoy_net_income,
-            adjusted_close={
-                point.period_end: point.adj_close
-                for point in market.values()
-                if point.adj_close is not None
-            },
-            source_notes=source_notes,
-            flags=[
-                *canonical_history.flags,
-                *self._market_gaps(years, market),
-                f"A/H 经营基础统一：财务数据取 A 股 {canonical_company.key}；"
-                f"价格/币种/市场倍数按 {company.key} 单独计算",
-            ],
-        )
-        self._histories[company.key] = history
-        return history
+        return chart, {"price": f"Yahoo Finance chart: {chart.symbol} (monthly close, adjusted close, "
+                                f"dividends); current price date {chart.current_date.isoformat()}"}
 
     def load_company(self, company: Company) -> CompanyHistory:
         if company.is_reit:
@@ -346,24 +295,19 @@ class ResearchRepository:
         if company.is_etf:
             return self._load_etf_history(company)
 
+        # Share issuer statements, never fetch another listing's price to value this one.
         canonical_key = self._canonical_ah_key(company)
-        if canonical_key is not None and canonical_key != company.key:
-            try:
-                canonical_company = get_company(canonical_key)
-            except KeyError:
-                canonical_company = None
-            if canonical_company is not None:
-                canonical_history = self.load_company(canonical_company)
-                return self._load_from_canonical_ah(
-                    company, canonical_company, canonical_history
-                )
-
-        primary, fundamentals_notes = self._primary_fundamentals(company)
-        manual = self._manual_rows(company)
+        basis = get_company(canonical_key) if canonical_key else company
+        shared = basis.key != company.key
+        if shared:
+            company = replace(company, financial_currency=basis.financial_currency,
+                              sector=basis.sector, subsector=basis.subsector)
+        primary, fundamentals_notes = self._primary_fundamentals(basis)
+        manual = self._manual_rows(basis)
         years = self._merge_manual(primary, manual)
         if manual:
             fundamentals_notes["manual_supplement"] = "仅 D05.SI：本地 DBS 2019–2020 CSV；来源与字段见 CSV，未对其他证券应用"
-        years = [year for year in years if year.revenue or year.net_income]
+        years = [year for year in years if any(value is not None for value in (year.revenue, year.net_income, year.equity))]
         years.sort(key=lambda year: year.period_end)
         if not years:
             raise DataUnavailable(f"no fundamentals for {company.key}")
@@ -375,7 +319,19 @@ class ResearchRepository:
             fundamentals_notes["financial_history"] = f"实际财年 {[row.year for row in years]}；期末 {[row.period_end.isoformat() for row in years]}；未补造缺年"
 
         currency = (company.financial_currency or "").strip().upper()
-        chart = self.yahoo.chart(company.yahoo, range_="10y")
+        price_notes = {}
+        us_close = company.identity_metadata.get("us_close") if company.market == "US" else None
+        if us_close:
+            from .providers.us_close import chart_for
+            receipts = us_close["receipts"]
+            resolved = {r["sha256"] for r in receipts if r["url"] == us_close["facts"]}
+            loaded = {r["sha256"] for r in self.cache.manifest() if r["url"] == us_close["facts"]}
+            if len(resolved) != 1 or resolved != loaded:
+                raise DataUnavailable("[us_currency] SEC 财报与股数证据版本不同")
+            self.cache.include_receipts(receipts)
+            chart = chart_for(company)
+        else:
+            chart, price_notes = self._listing_quote(company)
         market: dict[int, MarketYear] = {}
         fx_current = None
         current_price_fin = None
@@ -478,10 +434,20 @@ class ResearchRepository:
         # Split/dividend-adjusted total return needs a continuous adjusted series.
         source_notes = dict(fundamentals_notes)
         interim_balances = json.loads(source_notes.pop("interim_balances", "[]"))
-        source_notes["price"] = (
-            f"Yahoo Finance chart: {chart.symbol} (monthly close, adjusted close, dividends); "
-            f"current price date {chart.current_date.isoformat()}"
-        )
+        source_notes.update(price_notes)
+        if shared:
+            note = (f"A/H 经营基础统一：财务/股本数据取 {basis.key}（{basis.name}）；"
+                    f"价格、币种与市场倍数按所选上市地 {company.key} 单独计算")
+            source_notes["ah_operating_basis"] = note
+            flags.append(note)
+        if us_close:
+            source_notes["price_provider"] = "tencent_us_close"
+            source_notes["price"] = (
+                f"美股行情采用腾讯证券 {us_close['code']} {us_close['day']} 美元收盘。"
+                f"服务器无法稳定访问 StockAnalysis、Yahoo，改用 SEC 与 Nasdaq Trader 核对普通股，"
+                f"按 {us_close['period']} 年报确认美元口径。未取得复权序列与行业名单，"
+                "不提供历史全收益、历史估值倍数或自动同业比较。"
+            )
         if currency:
             source_notes["fx"] = fx_note
         else:
@@ -512,6 +478,17 @@ class ResearchRepository:
             source_notes=source_notes,
             flags=flags,
         )
+        if company.key == "BRK-B":
+            from .providers.brk_cover import apply as apply_brk_cover
+            apply_brk_cover(history, self.cache, chart)
+        if company.market in {"A", "HK"}:
+            from .share_live import apply as apply_share_source
+            apply_share_source(history, self.eastmoney)
+        if company.market == "HK" and not shared:
+            from .payout_bridge import apply as apply_payout_bridge
+            apply_payout_bridge(history, self.eastmoney)
+        from .providers.hk_basis import apply_ordinary_history
+        apply_ordinary_history(history)
         self._histories[company.key] = history
         return history
 
@@ -620,7 +597,11 @@ class ResearchRepository:
         rule_based = False
         candidates: list[Company] = []
         if target.market == "SG" and not explicit and not auto_peers:
-            from .providers.sg import SG_PEER_CANDIDATES, peer_industry_basis, resolve_sg
+            from .providers.sg import (
+                SG_PEER_CANDIDATES,
+                peer_industry_basis,
+                resolve_sg,
+            )
             identified = target if target.identity_metadata else resolve_sg(target.key, self.cache)
             fields = identified.identity_metadata.get("company_page", {})
             evidence = fields.get("Industry URL") or "来源未披露行业候选链接"
@@ -752,6 +733,8 @@ class ResearchRepository:
             target_key if isinstance(target_key, Company) else get_company(target_key)
         )
         target = self.load_company(target_company)
+        self.quotes.disclose(target.company.yahoo, target.current_price_date, "目标", target.source_notes,
+                             has_tsr=target.tsr is not None)
         peer_companies, selection_notes = self.select_peers(
             target_company, explicit_peers, auto_peers
         )
@@ -768,10 +751,14 @@ class ResearchRepository:
         peers: list[CompanyHistory] = []
         for company in peer_companies:
             try:
-                peers.append(self.load_company(company))
+                with self.cache.candidate(require_fresh=True):
+                    peer = self.load_company(company)
+                self.quotes.disclose(company.yahoo, peer.current_price_date, "同行", peer.source_notes,
+                                     has_tsr=peer.tsr is not None)
+                peers.append(peer)
             except Exception as exc:  # noqa: BLE001 - a missing peer must not kill report
                 logger.warning("peer %s failed: %s", company.key, exc)
-                selection_notes.append(f"警告：{company.name} 数据加载失败（{exc}），已从同行表剔除。")
+                selection_notes.append(self.quotes.omitted(company.key, "同行", exc))
         if not target_company.is_etf and len(peers) < 3:
             selection_notes.append(
                 ("[peers_insufficient] " if target_company.market == "SG" else "")
@@ -786,7 +773,12 @@ class ResearchRepository:
         info = DUAL_LISTINGS.get(company.key)
         if not info:
             return None
-        chart = self.yahoo.chart(info["yahoo"], range_="10y")
+        try:
+            chart, notes = self.quotes.lookup(info["yahoo"], info["price_currency"])
+        except (DataUnavailable, ValueError) as exc:
+            self.quotes.omitted(info["key"], "A/H", exc)
+            return None
+        self.quotes.disclose(info["yahoo"], chart.current_date, "A/H", notes)
         fx, fx_note = self._current_fx(info["price_currency"], company.financial_currency)
         price_fin = chart.current_price * fx if fx is not None else None
         target = self._histories.get(company.key)
@@ -799,6 +791,7 @@ class ResearchRepository:
         )
         return {
             "name": info["name"],
+            "source": notes["price"],
             "key": info["key"],
             "price": chart.current_price,
             "price_currency": info["price_currency"],

@@ -154,17 +154,25 @@ def resolve_us(raw: str, cache: Cache) -> Company:
     sic = str(submission.get("sic") or "")
     if sic == "6770" or str(submission.get("entityType", "")).lower() == "blank check":
         fail("unsupported_security", "识别为 SPAC/空白支票公司，本轮不支持")
-    profile_url = f"https://stockanalysis.com/stocks/{ticker.lower()}/company/"
-    try:
-        html = _read(cache, profile_url, identity, text=True)
-    except USResolutionError as exc:
-        if exc.code != "profile_not_found" or "-" not in ticker:
-            raise
-        identity["source_notes"]["profile_path"] = f"{profile_url} 返回 HTTP 404，尝试点号股类路径"
-        profile_url = f"https://stockanalysis.com/stocks/{ticker.lower().replace('-', '.')}/company/"
-        html = _read(cache, profile_url, identity, text=True)
-    fields = _profile(html)
-    identity["company_page"] = fields
+    from .us_close import requested, server_fields
+    day = requested(ticker)
+    if day:
+        fields = server_fields(cache, identity, submission, day)
+        evidence = identity["us_close"]
+        profile_url = evidence["directory"] + " ; " + evidence["facts"]
+        identity["company_page"] = {}
+    else:
+        profile_url = f"https://stockanalysis.com/stocks/{ticker.lower()}/company/"
+        try:
+            html = _read(cache, profile_url, identity, text=True)
+        except USResolutionError as exc:
+            if exc.code != "profile_not_found" or "-" not in ticker:
+                raise
+            identity["source_notes"]["profile_path"] = f"{profile_url} 返回 HTTP 404，尝试点号股类路径"
+            profile_url = f"https://stockanalysis.com/stocks/{ticker.lower().replace('-', '.')}/company/"
+            html = _read(cache, profile_url, identity, text=True)
+        fields = _profile(html)
+        identity["company_page"] = fields
     try:
         profile_ticker = normalize_us(fields.get("Ticker Symbol", ""))
     except USResolutionError:
@@ -204,18 +212,22 @@ def resolve_us(raw: str, cache: Cache) -> Company:
     identity["source_notes"].update(
         identity_sources=f"{SEC_LIST} ; {submission_url} ; {profile_url}",
         industry_basis=classification["basis"], industry_proxy=classification["proxy_note"])
-    # IPO display only: retain the established identity/classification parser.
-    from .company_profile import company_fields
-    from ..history_status import ipo_date_value
-    ipo_fields, parsing = company_fields(html)
-    ipo = ipo_date_value(ipo_fields.get("IPO Date"))
-    if ipo_fields.get("Ticker Symbol", "").upper().replace(".", "-") != ticker:
-        ipo = None
-    identity["ipo_date"] = ipo.isoformat() if ipo else None
-    identity["source_notes"]["ipo_date"] = (
-        f"{profile_url} ; StockAnalysis profile.ipoDate/IPO Date ; "
-        + (parsing.get("fallback_reason") or "内嵌公司资料")
-        + ("" if ipo else "；上市日期未知，来源未取得有效 IPO 日期"))
+    if day:
+        identity["ipo_date"] = None
+        identity["source_notes"]["ipo_date"] = "未使用 StockAnalysis 公司页，上市日期未知"
+    else:
+        # IPO display only: retain the established identity/classification parser.
+        from .company_profile import company_fields
+        from ..history_status import ipo_date_value
+        ipo_fields, parsing = company_fields(html)
+        ipo = ipo_date_value(ipo_fields.get("IPO Date"))
+        if ipo_fields.get("Ticker Symbol", "").upper().replace(".", "-") != ticker:
+            ipo = None
+        identity["ipo_date"] = ipo.isoformat() if ipo else None
+        identity["source_notes"]["ipo_date"] = (
+            f"{profile_url} ; StockAnalysis profile.ipoDate/IPO Date ; "
+            + (parsing.get("fallback_reason") or "内嵌公司资料")
+            + ("" if ipo else "；上市日期未知，来源未取得有效 IPO 日期"))
     return Company(
         key=ticker, name=identity["canonical_name"], name_en=identity["canonical_name"],
         market="US", exchange=exchange, sector=classification["sector"],

@@ -29,9 +29,9 @@ def growth_summary(history: CompanyHistory) -> dict[str, Any]:
         "period_years": years,
         "revenue_cagr": _annualized_change(first.revenue, last.revenue, years),
         "net_income_cagr": _annualized_change(first.net_income, last.net_income, years),
-        "eps_cagr": _annualized_change(first.eps, last.eps, years),
-        "bvps_cagr": _annualized_change(first.bvps, last.bvps, years),
-        "dps_cagr": _annualized_change(first.dps, last.dps, years),
+        "eps_cagr": _annualized_change(history.comparable(first, "eps"), history.comparable(last, "eps"), years),
+        "bvps_cagr": _annualized_change(history.comparable(first, "bvps"), history.comparable(last, "bvps"), years),
+        "dps_cagr": _annualized_change(history.comparable(first, "dps"), history.comparable(last, "dps"), years),
         "fcf_cagr": _annualized_change(first.fcf, last.fcf, years),
         "avg_roe": history.average("roe"),
         "avg_net_margin": history.average("net_margin"),
@@ -61,35 +61,84 @@ def growth_summary(history: CompanyHistory) -> dict[str, Any]:
 def capital_allocation(history: CompanyHistory) -> dict[str, Any]:
     from .caveats import source_fields
     totals, coverage, caveats, originals, labels = {}, {}, [], {}, {}
+    all_labels = {}
     expected = list(range(history.first.year, history.latest.year + 1))
+    import json
+    ordinary = any(json.loads(y.sources.get('cashflow_evidence') or '{}').get('ordinary_dividends') for y in history.years)
     for key, field, label in [("total_cfo", "cfo", "CFO"), ("total_capex", "capex", "Capex"),
-                              ("total_fcf", "fcf", "FCF"), ("total_dividends", "dividends_paid", "现金分红"),
+                              ("total_fcf", "fcf", "FCF"), ("total_dividends", "dividends_paid", "普通股现金分红" if ordinary else "现金分红"),
                               ("total_buybacks", "buybacks", "回购")]:
-        pairs = [(y.year, getattr(y, field)) for y in history.years if getattr(y, field) is not None]
+        unverified_zero = []
+        pairs = []
+        for y in history.years:
+            value = getattr(y, field)
+            if field == 'dividends_paid' and value == 0:
+                receipt = json.loads(y.sources.get('cashflow_evidence') or '{}').get('ordinary_dividends', {})
+                if not (receipt.get('status') == 'observed' and receipt.get('zero_confirmed')
+                        and (receipt.get('proof') or receipt.get('original_record'))):
+                    unverified_zero.append(y.year)
+                    continue
+            if value is not None:
+                pairs.append((y.year, value))
         included = [y for y, value in pairs]
+        all_labels[key] = label
         missing = sorted(set(expected) - set(included))
         totals[key] = sum(abs(v) if field == "capex" else v for y, v in pairs) if pairs else None
         coverage[key] = dict(included_years=included, missing_years=missing,
                              coverage=len(included) / len(expected), status="missing" if not pairs else "partial" if missing else "complete")
+        if field == 'dividends_paid':
+            coverage[key].update(confirmed_zero_years=[y for y, v in pairs if v == 0],
+                unverified_zero_years=unverified_zero, basis='payment_year' if ordinary else 'see_year_sources')
         if missing:
             originals[key], labels[key] = dict(pairs), label
     complete = all(not coverage[k]["missing_years"] for k in ("total_dividends", "total_buybacks", "total_fcf"))
-    if originals:
+    if originals or ordinary:
         missing = sorted({year for k in originals for year in coverage[k]["missing_years"]})
         included = sorted(set(expected) - set(missing))
         affected = [*originals, *([] if complete else ["net_payout_ratio"])]
-        text = (f"累计值覆盖 {len(included)}/{len(expected)} 年，缺 {missing}；"
-                f"受影响指标：{'、'.join(labels.values())}（按这些指标共同完整年份计）。"
+        text = ("；".join(f"{all_labels[k]}：证据已取得 {len(v['included_years'])}/{len(expected)}，"
+                        f"未取得 {len(v['missing_years'])} 年（不等于 0 元），年份 {v['missing_years'] or '无'}"
+                        + (f"，已证实零分红 {len(v['confirmed_zero_years'])} 年（需证据），年份 {v['confirmed_zero_years'] or '无'}"
+                           if k == 'total_dividends' else '') for k, v in coverage.items()) + "。"
                 "各项仍仅合计各自已取得年度，缺失不作零；全缺项合计为空。"
                 + ("分红、回购或FCF覆盖不全，暂停净支付比率。" if not complete else ""))
         caveats.append(dict(code="A06", severity="warning", action="sum_available_years",
-            trigger="missing", status="partial" if any(originals.values()) else "missing", user_text=text,
-            reason="累计指标年度覆盖不全；仅合计已取得年度，缺失不作零", affected=affected,
+            trigger="missing" if originals else "coverage", status="partial" if originals else "complete", user_text=text,
+            reason="逐项披露证据覆盖与有证据的零分红；缺失不作零", affected=affected,
             original_input=originals, replacement_input={**{k: totals[k] for k in originals},
                                                        **({} if complete else {"net_payout_ratio": None})},
             included_years=included, missing_years=missing, coverage=len(included)/len(expected),
-            coverage_detail={k: coverage[k] for k in originals},
+            coverage_detail=coverage,
             **source_fields(history.source_notes), as_of=history.latest.period_end.isoformat()))
+    import json
+    cash_receipts = {str(y.year): json.loads(y.sources["cashflow_evidence"]) for y in history.years if y.sources.get("cashflow_evidence")}
+    if cash_receipts:
+        notes = []
+        for y, r in cash_receipts.items():
+            if r.get('ordinary_dividends'):
+                notes.append(r['ordinary_dividends']['user_text'])
+            final=next(item for item in history.years if str(item.year)==y)
+            r['final_fields']={k:dict(value=getattr(final,k),status='missing' if getattr(final,k) is None else 'available',
+                source=final.sources.get(k,'未知')) for k in ('cfo','capex','fcf','dividends_paid','buybacks')}
+            failed = [f"原接口{k}：{v.get('reason')}；最终值：{getattr(final,k,None) if getattr(final,k,None) is not None else '不可得'}"
+                      for k, v in r.get("fields", {}).items() if v.get("status") != "observed"]
+            if r.get("status") != "ok" and r.get("status") != "observed": failed.insert(0, '原始接口回执：'+str(r.get("reason") or r.get("status")))
+            if failed: notes.append(f"FY{y} " + "、".join(failed))
+            if r.get("dividends_estimate"):
+                e=r["dividends_estimate"]
+                action='分红采用' if final.dividends_paid==e['value'] else '原回执分红估算（最终未采用该值）：'
+                notes.append(f"FY{y} {action}DPS {e['dps']} × 历史股数 {e['historical_shares']} = {e['value']}；"
+                             "这是归属年估算，不是实付现金；未用当前股数回填历史")
+        text = ("现金流逐期采用所列接口与原币/准则；合并现金股息支付不等于普通股DPS，未据此计算payout。"
+                "回购为所列合并现金科目，未认定为普通股回购；资本支出范围以逐期原科目名为准。"
+                "银行/保险经营现金流及FCF不代表可分配现金；未列示回购保持缺失，不认定为零或不适用。"
+                + "；".join(notes))
+        caveats.append(dict(code="C01", severity="warning", action="disclose", trigger="cashflow_source", status="observed_with_limits",
+            user_text=text, reason="现金流来源与科目口径披露", original_input=cash_receipts,
+            price_text="现金流按逐期来源口径列示；普通股分红仅用独立证据，集团支付不替代；银行/保险CFO不等于可分配现金；缺项未补零。",
+            source_detail=dict(display_text=text, evidence=cash_receipts),
+            affected=["cfo", "capex", "fcf", "fcf_conversion", "dividends_paid", "buybacks", "net_payout_ratio"],
+            **{k:v for k,v in source_fields(history.source_notes).items() if k != "source_detail"}, as_of=history.latest.period_end.isoformat()))
     first, last = history.first, history.latest
 
     def share_quality_ok(year: Any) -> bool:
@@ -208,7 +257,7 @@ def indexed_trajectory(history: CompanyHistory, field: str = "revenue") -> list[
     rows: list[dict[str, Any]] = []
     base: float | None = None
     for year in history.years:
-        value = getattr(year, field)
+        value = history.comparable(year, field)
         if value is None or value <= 0:
             rows.append({"year": year.year, "value": value, "index": None})
             continue

@@ -60,9 +60,9 @@ class YahooProvider:
         self._charts: dict[str, Chart] = {}
         self._fx: dict[str, Chart] = {}
 
-    def chart(self, symbol: str, *, range_: str = "10y") -> Chart:
-        cache_key = f"{symbol}:{range_}"
-        if cache_key in self._charts:
+    def chart(self, symbol: str, *, range_: str = "10y", verify_close: bool = False) -> Chart:
+        cache_key = f"{symbol}:{range_}:{verify_close}"
+        if not verify_close and cache_key in self._charts:
             return self._charts[cache_key]
         url = CHART.format(symbol=quote(symbol, safe=""))
         params = {
@@ -79,6 +79,11 @@ class YahooProvider:
             raise DataUnavailable(f"Yahoo chart unavailable for {symbol}: {error}")
         result = results[0]
         meta = result.get("meta") or {}
+        if verify_close and (
+            meta.get("symbol") != symbol or response.stale or response.refresh_failed
+            or meta.get("regularMarketTime") is None or meta.get("regularMarketPrice") is None
+        ):
+            raise DataUnavailable(f"{symbol} 未取得有效、同代码的最新行情")
         # Yahoo labels monthly buckets at exchange-local midnight. In Hong
         # Kong and during London's summer time this is still the prior UTC month.
         try:
@@ -138,6 +143,8 @@ class YahooProvider:
             )
 
         bars = sorted(by_date.values(), key=lambda bar: bar.date)
+        if verify_close and (not bars or any(b.close <= 0 or not isfinite(b.close) for b in bars)):
+            raise DataUnavailable(f"{symbol} 未取得有效月线")
         current_price = meta.get("regularMarketPrice")
         if current_price is None or quote_date is None:
             if not bars:
@@ -150,7 +157,8 @@ class YahooProvider:
             current_date=quote_date,
             bars=bars,
         )
-        self._charts[cache_key] = chart
+        if not verify_close:
+            self._charts[cache_key] = chart
         return chart
 
     def _fx_chart(self, currency: str) -> Chart:

@@ -151,7 +151,7 @@ def test_complete_coverage_is_silent_and_partial_metrics_merge():
     assert c['coverage'] == (len(b.target.years)-2)/len(b.target.years)
     assert c['replacement_input']['net_payout_ratio'] is None
     assert c['coverage_detail']['total_buybacks']['missing_years'] == [b.target.latest.year]
-    assert '累计值覆盖' in c['user_text'] and c['severity'] == 'warning'
+    assert 'CFO：证据已取得 7/7' in c['user_text'] and 'Capex：证据已取得 6/7' in c['user_text'] and c['severity'] == 'warning'
     p = exported(replace(b), 'A06')
     assert len([c for c in p['caveats'] if c['code'] == 'A06']) == 1
 

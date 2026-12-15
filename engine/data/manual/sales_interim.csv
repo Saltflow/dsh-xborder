@@ -1,0 +1,2 @@
+symbol,currency,annual_end,notice,end,revenue,profit,prior_end,prior_revenue,prior_profit,source,sha256,notice_url
+0388.HK,HKD,2025-12-31,2026-11-06,2026-09-30,20807000000,15427000000,2025-09-30,17745000000,13419000000,https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_HKF10_FN_INCOME,0d05cf8acd8422ae984ff806c3969d3c136658b460e148168cf4fd0b237aae43,https://www.hkexgroup.com/-/media/HKEX-Group-Site/ccd/Media-Centre/hkexnews/2026/261106news/261106news_e.pdf

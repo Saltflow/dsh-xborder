@@ -29,6 +29,11 @@ def annual_sample(history):
                 points=rows, values=[p["value"] for p in rows])
 
 
+# Existing growth policy: the numerator is at most 730 days old. Its
+# year-earlier comparator is the oldest observation that can affect selection.
+MAX_NUMERATOR_DAYS = 730
+
+
 def recent_sample(history):
     rows = json.loads(history.source_notes.get("revenue_observations") or "[]")
     eligible, excluded = {}, []
@@ -36,7 +41,10 @@ def recent_sample(history):
         end = parse_date(row.get("as_of"))
         notice, updated = parse_date(row.get("notice_date")), parse_date(row.get("update_date"))
         origin, value = row.get("origin", {}), row.get("value")
-        issue = ("missing" if value is None else "invalid" if not isfinite(value) or value <= 0 else
+        outside_window = (end and end.month in (3, 6, 9, 12) and
+            (history.current_price_date - end.replace(year=end.year + 1)).days > MAX_NUMERATOR_DAYS)
+        issue = ("outside_comparison_window" if outside_window else
+                 "missing" if value is None else "invalid" if not isfinite(value) or value <= 0 else
                  "source_failed" if origin.get("refresh_failed") else "stale" if origin.get("stale") else
                  "unknown_date" if not end or not notice else
                  "future" if max(end,notice,updated or notice) > history.current_price_date else None)
@@ -53,7 +61,7 @@ def recent_sample(history):
             end = parse_date(key)
             # A prior-year observation can be the comparison denominator, but
             # not the latest growth anchor beyond the established 730-day window.
-            if key[5:] not in endings or (history.current_price_date-end).days > 730:
+            if key[5:] not in endings or (history.current_price_date-end).days > MAX_NUMERATOR_DAYS:
                 continue
             prior = eligible.get(f"{end.year-1}{key[4:]}")
             if prior:

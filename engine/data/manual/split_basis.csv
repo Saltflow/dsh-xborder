@@ -1,0 +1,6 @@
+symbol,provider,as_of,period_end,shares,eps,ratio,original,restated
+NVDA,sec_edgar,2025-02-26,2020-01-26,2472000000,1.13,10,https://www.sec.gov/Archives/edgar/data/1045810/000104581022000036/nvda-20220130.htm,https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm
+NVDA,sec_edgar,2025-02-26,2021-01-31,2510000000,1.73,10,https://www.sec.gov/Archives/edgar/data/1045810/000104581022000036/nvda-20220130.htm,https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm
+NVDA,sec_edgar,2025-02-26,2022-01-30,2535000000,3.85,10,https://www.sec.gov/Archives/edgar/data/1045810/000104581022000036/nvda-20220130.htm,https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm
+NVDA,sec_edgar,2025-02-26,2023-01-29,2507000000,1.74,10,https://www.sec.gov/Archives/edgar/data/1045810/000104581024000029/nvda-20240128.htm,https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm
+NVDA,sec_edgar,2025-02-26,2024-01-28,2494000000,11.93,10,https://www.sec.gov/Archives/edgar/data/1045810/000104581024000029/nvda-20240128.htm,https://www.sec.gov/Archives/edgar/data/1045810/000104581025000023/nvda-20250126.htm

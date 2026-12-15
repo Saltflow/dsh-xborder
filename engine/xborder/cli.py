@@ -6,18 +6,25 @@ import argparse
 import json
 import logging
 import sys
-from dataclasses import asdict
+from contextlib import redirect_stdout
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from . import __version__
-from .reit_errors import ReitError
 from .autoprovider import resolve_target
 from .config import Settings, resolve_peer_keys, settings_for
 from .events import events_from_candidates, save_events
 from .fx import cny_per_unit, in_cny
-from .history import capital_allocation, central_price_payload, indexed_trajectory, peer_metrics
+from .history import (
+    capital_allocation,
+    central_price_payload,
+    indexed_trajectory,
+    peer_metrics,
+)
 from .models import ReportBundle
 from .pipeline import build_bundle, load_data
+from .providers.ah_market import QuoteUnavailable
+from .reit_errors import ReitError
 from .report import render_report
 from .repository import ResearchRepository
 from .universe import COMPANIES, DUAL_LISTINGS
@@ -86,6 +93,7 @@ def _driver_payload(model: dict | None) -> dict:
         "reason": model.get("valuation_error") or model.get("reason"),
         "scenarios": model.get("scenarios") or {},
         "inputs": model.get("inputs") or {},
+        **({key:model[key] for key in ('usability','calibration_window') if key in model}),
         "reverse_dcf": model.get("reverse_dcf") or {},
         **({"growth_guard": model["growth_guard"]} if "growth_guard" in model else {}),
         "warnings": model.get("warnings") or [],
@@ -121,14 +129,22 @@ def _driver_payload(model: dict | None) -> dict:
 
 
 def _bundle_json(bundle: ReportBundle) -> dict:
+    from .basket import freeze, unavailable
     from .charts import build_charts
     from .workbench import prepare
+    if bundle.target.company.is_etf:
+        from .providers.etf_series import checked_bundle
+        bundle = checked_bundle(bundle)
     if not bundle.workbench and bundle.driver_model and not bundle.driver_model.get("history_blocked"):
         bundle.workbench = prepare(bundle)
     return {
         "workbench": bundle.workbench,
+        "position": freeze(bundle) if bundle.workbench else None,
+        "position_reason": unavailable(bundle),
         "charts": build_charts(bundle),
         "schema_version": 2,
+        "quality": bundle.quality,
+        **({"valuation_status": bundle.quality["valuation_status"]} if bundle.target.company.key == "518660.SS" else {}),
         "engine_version": __version__,
         "currency_basis": {"mode": "fixed", "numeraire": "CNY", "cny_per_unit": dict(cny_per_unit())},
         "current_price_cny": in_cny(bundle.target.current_price, bundle.target.company.price_currency),
@@ -151,6 +167,8 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         "valuations": {
             scenario: {
                 "label": result.label,
+                **({"valuation_gap": result.projection.bridge["valuation_gap"]}
+                   if result.projection.bridge.get("valuation_gap") else {}),
                 "hurdle_prices": {str(k): v for k, v in result.hurdle_prices.items()},
                 "hurdle_prices_cny": {str(k): in_cny(v, result.price_currency) for k, v in result.hurdle_prices_quote.items()},
                 "hurdle_prices_quote": {
@@ -165,6 +183,7 @@ def _bundle_json(bundle: ReportBundle) -> dict:
                 "zone": result.zone,
                 "distance": result.distance,
                 "distance_kind": result.distance_kind,
+                **({'share_sensitivity': result.share_sensitivity} if result.share_sensitivity else {}),
                 "current_price": result.current_price,
                 "current_price_fin": result.current_price_fin,
                 "current_irr": result.current_irr,
@@ -230,7 +249,7 @@ def _bundle_json(bundle: ReportBundle) -> dict:
         ),
         "industry": bundle.industry,
         "driver_model": _driver_payload(bundle.driver_model),
-        **({k: bundle.driver_model[k] for k in ("tech_implied_growth", "price_range")}
+        **({k: bundle.driver_model[k] for k in ("tech_implied_growth", "price_range") if k in bundle.driver_model}
            if bundle.driver_model.get("profile") == "tech_cycle" else {}),
         "cross_check": bundle.cross_check,
         "etf_metrics": bundle.etf_metrics,
@@ -238,7 +257,59 @@ def _bundle_json(bundle: ReportBundle) -> dict:
     }
 
 
+def _quote_failure(args, exc, *, report=False):
+    key = getattr(args, "resolved_key", exc.symbol)
+    payload = exc.failure(key)
+    serialized = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    outputs = []
+    if report:
+        out = Path(args.out) if args.out else Settings().report_dir / f"{key.replace('.', '_')}.md"
+        outputs.append((out, f"# {key} 已暂停估价\n\n{payload['message']}\n"))
+    destination = getattr(args, "json", None) or getattr(args, "json_out", None)
+    if destination:
+        outputs.append((Path(destination), serialized))
+    for path, body in outputs:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+        except OSError as error:
+            print(f"未能清除 {path} 的旧输出，请勿使用该文件（{error}）", file=sys.stderr)
+    print(serialized)
+    print(payload["message"], file=sys.stderr)
+    return 1
+
+
 def cmd_report(args: argparse.Namespace) -> int:
+    from .cache import DataUnavailable
+    try:
+        return _report(args)
+    except QuoteUnavailable as exc:
+        return _quote_failure(args, exc, report=True)
+    except (DataUnavailable, ValueError, KeyError, TypeError, IndexError) as exc:
+        # A failed quote can precede construction of a holdings bundle.
+        from .etf_lookthrough import REFERENCE, REFERENCE_FUNDS
+        symbol = args.company.strip().upper()
+        key = symbol if "." in symbol else symbol + ".SS"
+        if key not in REFERENCE_FUNDS and key != "G3B.SI":
+            raise
+        reason = f"{key} 参考估值失败，已暂停估价，不沿用旧结果。{exc}"
+        basis, code = ("sti_distribution", "sti_unavailable") if key == "G3B.SI" else (REFERENCE, "holdings_unavailable")
+        failure = dict(ok=False, status="error", code=code, message=reason,
+                       target=dict(company=key), valuation_basis="unavailable", valuations={}, etf_metrics={},
+                       quality=dict(grade="C", status="limited", reference=True, reference_basis=basis,
+                                    reason=reason, missing=[reason]))
+        out = Path(args.out) if args.out else Settings().report_dir / f"{key.replace('.', '_')}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(f"# {key} 参考估值 C\n\n{reason}\n", encoding="utf-8")
+        if args.json:
+            path = Path(args.json)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(failure, ensure_ascii=False), encoding="utf-8")
+        print(f"ERROR: {reason}", file=sys.stderr)
+        return 1
+
+
+def _report(args: argparse.Namespace) -> int:
     settings = settings_for(
         history_years=args.history_years,
         forecast_years=args.forecast_years,
@@ -251,11 +322,42 @@ def cmd_report(args: argparse.Namespace) -> int:
         report_dir=Path(args.out).parent if args.out else None,
     )
     _configure_logging(args.verbose)
+    # Explicit workbench inputs still request the original models, never a reference fallback.
+    requested = args.company.strip().upper()
+    expected = {"508091": "508091.SS", "508091.SS": "508091.SS", "BRK.B": "BRK-B", "BRK-B": "BRK-B"}
+    if requested in expected and getattr(args, "residual_per_unit", None) is None and not any(
+            getattr(args, k, None) for k in ("assumptions", "growth_from_quarters", "peers", "set", "driver", "tech_inputs")):
+        from .reference_report import load_reference, render
+        from .fund_coverage import coverage_text
+        from .cache import DataUnavailable
+        key = expected[requested]
+        try:
+            company, _ = resolve_target(args.company, settings)
+            if company.key != key:
+                raise ValueError("证券身份冲突")
+        except (DataUnavailable, ValueError) as exc:
+            result = load_reference(args, key, settings, failure=str(exc))
+        else:
+            result = load_reference(args, key, settings, company=company)
+        out = Path(args.out) if args.out else settings.report_dir / f"{key.replace('.', '_')}.md"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(render(result), encoding="utf-8")
+        if args.json:
+            path = Path(args.json)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(result, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+        print(f"report: {out}\n{coverage_text(result['quality'])}")
+        return 0 if result["scenarios"] else 1
     company, auto_peers = resolve_target(args.company, settings)
+    args.resolved_key = company.key
     if company.is_reit:
-        from .reit_workbench import load
-        from .reit_report import render_reit_report
-        payload = load(args, company)
+        if company.key == "C38U.SI":
+            from .sg_reit import load, report as render_reit_report
+            payload = load(args)
+        else:
+            from .reit_report import render_reit_report
+            from .reit_workbench import load
+            payload = load(args, company)
         out = Path(args.out) if args.out else settings.report_dir / f"{company.key.replace('.', '_')}.md"
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_text(render_reit_report(payload), encoding="utf-8")
@@ -264,6 +366,9 @@ def cmd_report(args: argparse.Namespace) -> int:
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         print(f"report: {out}\nREIT {payload['code']} | {payload['status']}")
+        if company.key == "C38U.SI":
+            from .fund_coverage import coverage_text
+            print(coverage_text(payload["quality"]))
         return 0
     explicit = resolve_peer_keys(args.peers) if args.peers else None
     if getattr(args, "tech_inputs", None):
@@ -298,7 +403,18 @@ def cmd_report(args: argparse.Namespace) -> int:
         json_path.write_text(json_text, encoding="utf-8")
         print(f"json:   {json_path}")
     base = bundle.valuations.get("base")
+    if company.key in ("518660.SS", "520550.SS", "520650.SS", "588510.SS"):
+        from .fund_coverage import coverage_text
+        print(coverage_text(bundle.quality))
+        return 0
+    if company.is_etf and company.market in {"US", "SG"}:
+        print(f"{company.key} {company.price_currency}/份，覆盖 {bundle.quality['grade']}，{bundle.quality['reason']}")
+        if base is None:
+            return 0
     current = bundle.target.current_price
+    for caveat in bundle.caveats:
+        if caveat.get("code") in ("T01", "AH_SOURCE", "AH_SKIP"):
+            print(caveat["user_text"])
     if bundle.valuation_basis == "growth_unmodelled":
         print(f"{bundle.target.company.name}: growth_unmodelled；" + bundle.driver_model["tech_implied_growth"]["conclusion"])
         print("需要补充：" + "、".join(bundle.driver_model["growth_guard"]["required_data"]))
@@ -314,6 +430,9 @@ def cmd_report(args: argparse.Namespace) -> int:
         )
         return 0
     buy = base.buy_price_quote
+    if bundle.valuation_basis in ("statement_proxy", "core_estimate"):
+        print(f"{company.key} 降级参考，未生成买卖判断。{bundle.hurdles['buy']:.1%} 现值 {buy} {company.price_currency}")
+        return 0
     distance_key = {"drop": "need_drop", "margin": "below_buy"}.get(base.distance_kind)
     distance = f"{distance_key}={base.distance:.1%}" if distance_key and base.distance is not None else ""
     display_buy = f"{buy:.2f}" if buy is not None else "—"
@@ -341,9 +460,13 @@ def cmd_peers(args: argparse.Namespace) -> int:
     )
     _configure_logging(args.verbose)
     company, auto_peers = resolve_target(args.company, settings)
+    args.resolved_key = company.key
     repo = ResearchRepository(settings)
     target, peers, notes = repo.load_bundle(company, auto_peers=auto_peers)
     print(f"Target: {target.company.name} ({target.company.key})")
+    for notice in repo.quotes.notices:
+        if notice["code"] == "AH_SOURCE":
+            print(notice["user_text"])
     for note in notes:
         print(f"- {note}")
     print("")
@@ -358,20 +481,14 @@ def cmd_peers(args: argparse.Namespace) -> int:
                 print(f"  {history.source_notes['security_type_note']}")
             for flag in history.flags:
                 print(f"  {flag}")
-            def metric(key, spec):
-                value = metrics[key]
-                return format(value, spec) if value is not None else "—"
-            print(f"{history.company.name}: rev_cagr={metric('revenue_cagr', '+.2%')} "
-                  f"roe={metric('avg_roe', '.1%')} pe={metric('current_pe', '.1f')} "
-                  f"pb={metric('current_pb', '.2f')} tsr={metric('tsr', '+.1%')}")
-            continue
-        print(
-            f"{history.company.name:12s} {history.company.market:2s} "
-            f"rev_cagr={metrics['revenue_cagr'] or 0:+.2%} "
-            f"roe={metrics['avg_roe'] or 0:.1%} "
-            f"pe={metrics['current_pe'] or 0:.1f}x pb={metrics['current_pb'] or 0:.2f}x "
-            f"tsr={metrics['tsr'] or 0:+.1%}"
-        )
+        def metric(key, spec, suffix=""):
+            value = metrics[key]
+            return format(value, spec) + suffix if value is not None else "—"
+
+        print(f"{history.company.name:12s} {history.company.market:2s} "
+              f"rev_cagr={metric('revenue_cagr', '+.2%')} "
+              f"roe={metric('avg_roe', '.1%')} pe={metric('current_pe', '.1f', 'x')} "
+              f"pb={metric('current_pb', '.2f', 'x')} tsr={metric('tsr', '+.1%')}")
     return 0
 
 
@@ -384,12 +501,16 @@ def cmd_data(args: argparse.Namespace) -> int:
     )
     _configure_logging(args.verbose)
     company, _ = resolve_target(args.company, settings)
+    args.resolved_key = company.key
     payload = load_data(company, settings)
     if args.json_out:
         path = Path(args.json_out)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
         print(f"json: {path}")
+        for notice in payload.get("caveats", []):
+            if notice["code"] == "AH_SOURCE":
+                print(notice["user_text"])
     else:
         print(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False))
     return 0
@@ -435,9 +556,16 @@ def cmd_recalculate(args):
     from .workbench import calculate
     raw = sys.stdin.read() if args.input == "-" else Path(args.input).read_text(encoding="utf-8")
     request = json.loads(raw)
+    if args.command == "portfolio" or request.get("action") == "portfolio":
+        from .basket import compare, report
+        result = compare(request)
+        Path(args.json).write_text(json.dumps({"portfolio": result}, ensure_ascii=False,
+                                            allow_nan=False), encoding="utf-8")
+        Path(args.out).write_text(report(result), encoding="utf-8")
+        return 0
     result = calculate(request)
     if isinstance(result, dict) and result.get("instrument_type") == "reit":
-        from .reit_report import render_reit_report, attach_growth_provenance
+        from .reit_report import attach_growth_provenance, render_reit_report
         result = attach_growth_provenance(result, request)
         payload, markdown = result, render_reit_report(result)
     elif isinstance(result, dict):
@@ -453,12 +581,15 @@ def cmd_identity(args: argparse.Namespace) -> int:
     """Inspect US/SG identity without triggering peers, financials or valuation."""
     from .cache import Cache
     from .identity import identity_payload
-    from .providers.us import USResolutionError, resolve_us
     from .providers.sg import resolve_sg
+    from .providers.us import USResolutionError, resolve_us
 
     cache = Cache(offline=args.offline, force=args.refresh)
     try:
         resolver = resolve_sg if args.company.strip().upper().endswith(".SI") else resolve_us
+        from .providers.overseas_etf import FUNDS, resolve
+        if args.company.strip().upper() in FUNDS:
+            resolver = resolve
         company = resolver(args.company, cache)
         result = dict(status="ok", identity=identity_payload(company))
     except USResolutionError as exc:
@@ -471,6 +602,8 @@ def cmd_reit(args) -> int:
     from .reit_workbench import load
 
     _configure_logging(args.verbose)
+    if args.company.strip().upper() == "C38U.SI":
+        from .sg_reit import load
     payload = load(args)
     output = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
     if args.json_out:
@@ -480,6 +613,10 @@ def cmd_reit(args) -> int:
     else:
         print(output)
     print(f"REIT {payload['code']} | {payload['as_of']} | {payload['status']} | P={payload['price']}", file=sys.stderr)
+    if payload["code"] == "C38U.SI":
+        from .fund_coverage import coverage_text
+        print(coverage_text(payload["quality"]), file=sys.stderr)
+        return 0
     trend = payload["growth_estimate"]
     print(f"  growth_estimate: {trend['growth_value']} | n={trend['sample_size']} | {trend['confidence']} | {trend['reason'] or trend['method']}", file=sys.stderr)
     if trend.get("confidence_downgraded"):
@@ -521,13 +658,60 @@ class HurdleOverride(argparse.Action):
         namespace.hurdle_overrides = {**getattr(namespace, "hurdle_overrides", {}), self.dest: values}
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+class _ExportParser(argparse.ArgumentParser):
+    def error(self, message):
+        from .export import ExportError
+
+        code = "invalid_profile" if "--profile:" in message else "invalid_request"
+        raise ExportError("error", code, message)
+
+
+def _profile_file(path):
+    from decimal import Decimal
+
+    from .export import ExportError, _unique_object
+
+    def finite_float(token):
+        value = float(token)
+        if Decimal(str(value)) != Decimal(token):
+            raise ValueError("配方数值溢出或精度丢失")
+        return value
+
+    try:
+        data = Path(path).read_text(encoding="utf-8-sig")
+        profile = json.loads(data, object_pairs_hook=_unique_object, parse_float=finite_float)
+        if not isinstance(profile, dict):
+            raise ValueError("配方须为 JSON 对象")
+        return profile
+    except (OSError, ValueError, ArithmeticError, RecursionError, ExportError) as exc:
+        raise ExportError("error", "invalid_profile", f"无法读取有效配方：{exc}") from exc
+
+
+def _export_capabilities(args):
+    from .export_contract import capabilities
+
+    print(json.dumps(capabilities(), ensure_ascii=False, allow_nan=False))
+    return 0
+
+
+def build_parser(*, parser_class=argparse.ArgumentParser) -> argparse.ArgumentParser:
+    parser = parser_class(
         prog="xborder",
         description="Cross-market 7-year peer comparison and hurdle-rate valuation.",
     )
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    export_cmd = sub.add_parser("export", help="export one verified research package", allow_abbrev=False)
+    export_cmd.add_argument("symbol")
+    export_cmd.add_argument("--json", required=True, action="append", metavar="envelope.json")
+    export_cmd.add_argument("--out", required=True, action="append", metavar="report.md")
+    export_cmd.add_argument("--profile", action="append", metavar="FILE", help="xborder.profile/1 JSON")
+    sub.add_parser("export-capabilities", help="print profile capabilities and schemas without acquisition").set_defaults(
+        func=_export_capabilities)
+    mode = export_cmd.add_mutually_exclusive_group()
+    mode.add_argument("--offline", action="count", default=0)
+    mode.add_argument("--refresh", action="count", default=0)
 
     identity = sub.add_parser("identity", help="resolve US/SG identity and industry only; SG requires .SI")
     identity.add_argument("company")
@@ -540,6 +724,12 @@ def build_parser() -> argparse.ArgumentParser:
     recalc.add_argument("--out", required=True)
     recalc.add_argument("--json", required=True)
     recalc.set_defaults(func=cmd_recalculate)
+
+    portfolio = sub.add_parser("portfolio", help="compare a portfolio of priced positions offline")
+    portfolio.add_argument("--input", required=True, help="portfolio JSON or - for stdin")
+    portfolio.add_argument("--out", required=True)
+    portfolio.add_argument("--json", required=True)
+    portfolio.set_defaults(func=cmd_recalculate)
 
     report = sub.add_parser("report", help="generate a Markdown research report")
     report.add_argument("company", help="e.g. 601088, 600036, D05.SI, 8306.T")
@@ -620,16 +810,42 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _export_main(argv):
+    from .export import ExportError, ExportRequest, _failure, _preflight, export
+
+    try:
+        args = build_parser(parser_class=_ExportParser).parse_args(argv)
+        if (len(args.json) != 1 or len(args.out) != 1 or len(args.profile or []) > 1
+                or args.offline > 1 or args.refresh > 1):
+            raise ExportError("error", "invalid_request", "导出参数不得重复")
+        request = ExportRequest(args.symbol, args.json[0], args.out[0],
+                                offline=bool(args.offline), refresh=bool(args.refresh))
+        if args.profile:
+            _preflight(request)
+            request = replace(request, profile=_profile_file(args.profile[0]))
+        with redirect_stdout(sys.stderr):
+            result = export(request)
+    except ExportError as exc:
+        result = _failure(exc)
+    print(json.dumps(result.receipt, ensure_ascii=False, allow_nan=False))
+    return result.exit_code
+
+
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")
         except (AttributeError, OSError):
             pass
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "export":
+        return _export_main(argv)
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
         return int(args.func(args))
+    except QuoteUnavailable as exc:
+        return _quote_failure(args, exc)
     except ReitError as exc:
         payload = exc.to_dict()
         serialized = json.dumps(payload, ensure_ascii=False)

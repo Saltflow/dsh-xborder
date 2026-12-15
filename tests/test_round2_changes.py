@@ -225,14 +225,7 @@ def test_ah_listing_uses_canonical_a_share_operating_basis(monkeypatch) -> None:
         def at(self, target_date):
             return None
 
-    class FakeYahoo:
-        def chart(self, symbol, range_="10y"):
-            return FakeChart()
-
-        def fx_rate(self, from_currency, to_currency, at=None):
-            return 1.0
-
-    repo.yahoo = FakeYahoo()
+    monkeypatch.setattr(repo, "_listing_quote", lambda listing: (FakeChart(), {}))
     history_h = repo.load_company(known_company("01088.HK"))
     assert history_h.latest.eps == pytest.approx(2.0)  # A-share basis, not 3.0
     assert history_h.latest.shares == pytest.approx(10.0)

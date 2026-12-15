@@ -52,6 +52,12 @@ def holding(missing=False):
 
 def test_cash_and_equity_are_distinct():
     b = holding()
+    from xborder.export_contract import export_schema
+    data = _bundle_json(b)
+    mode = data["valuations"]["base"]["terminal_mode"]
+    assert mode == "perpetual"
+    assert data["driver_model"]["profile"] == "holding"
+    assert mode in export_schema()["$defs"]["scenario"]["properties"]["terminal_mode"]["enum"]
     h = b.target
     assert h.latest.payout == pytest.approx(2.82 / 2.93)
     assert b.industry["tier2"]["received"] == 5314e6

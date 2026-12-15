@@ -8,9 +8,12 @@ rate shared across all forecast and comparison periods.
 
 from __future__ import annotations
 
+import csv
 import json
 from dataclasses import dataclass, field
 from datetime import date
+from functools import lru_cache
+from pathlib import Path
 from typing import Any, Iterable
 
 from .config import Settings
@@ -23,6 +26,14 @@ SHARE_ANOMALY_MARKER = "股本口径异常"
 # Equity valuation uses a two-stage perpetual DDM: explicit 7-year DPS growth
 # followed by a Gordon terminal value.  No exit P/E or P/B is an input.
 PERPETUAL_GROWTH = 0.025
+
+
+@lru_cache(maxsize=1)
+def _split_evidence():
+    path = Path(__file__).resolve().parents[1] / "data/manual/split_basis.csv"
+    with path.open(encoding="utf-8-sig", newline="") as f:
+        return {(r["symbol"], r["provider"], r["period_end"]): r for r in csv.DictReader(f)}
+
 
 
 @dataclass(frozen=True)
@@ -131,6 +142,15 @@ class FiscalYear:
     @property
     def roe_evidence(self) -> dict:
         return json.loads(self.sources.get("roe_evidence") or "{}")
+
+    def refresh_cash_derivatives(self) -> None:
+        """Call after replacing cash-flow inputs, before any model or serialization."""
+        self.fcf = self.cfo - abs(self.capex) if self.cfo is not None and self.capex is not None else None
+        self.fcf_conversion = self.fcf / self.net_income if self.fcf is not None and self.net_income not in (None, 0) else None
+        self.sources["cash_derivatives"] = json.dumps(dict(formula="FCF=CFO-abs(capex); fcf_conversion=FCF/net_income",
+            period_end=self.period_end.isoformat(), currency=self.currency,
+            inputs=dict(cfo=self.cfo, capex=self.capex, net_income=self.net_income),
+            affected=["fcf", "fcf_conversion"], reason="补数后同步刷新派生字段"), ensure_ascii=False)
 
     @property
     def label(self) -> str:
@@ -249,12 +269,36 @@ class CompanyHistory:
                 values.append(float(value))
         return values
 
+    def split_basis(self, year: FiscalYear) -> dict | None:
+        """Match the reported share unit, never infer a split from a change in shares."""
+        key = (self.company.key, str(self.source_notes.get("provider")), year.period_end.isoformat())
+        row = _split_evidence().get(key)
+        if not row or row["as_of"] > self.current_price_date.isoformat():
+            return None
+        prior, ratio = float(row["shares"]), float(row["ratio"])
+        if year.shares == prior * ratio:
+            return None  # the filing already restated this comparative
+        matched = year.shares == prior and year.eps == float(row["eps"])
+        return dict(row, divisor=ratio if matched else None)
+
+    def comparable(self, year: FiscalYear, field: str):
+        value = getattr(year, field, None)
+        if value is None or field not in ("eps", "bvps", "dps", "shares"):
+            return value
+        basis = self.split_basis(year)
+        if not basis:
+            return value
+        divisor = basis["divisor"]
+        if not divisor:
+            return None
+        return value * divisor if field == "shares" else value / divisor
+
     def cagr(self, field_name: str) -> float | None:
         """CAGR across the available observations (N points -> N-1 periods)."""
         pairs = [
-            (year.period_end, float(getattr(year, field_name)))
+            (year.period_end, float(value))
             for year in self.years
-            if getattr(year, field_name) is not None
+            if (value := self.comparable(year, field_name)) is not None
         ]
         if len(pairs) < 2:
             return None
@@ -358,6 +402,11 @@ class CompanyHistory:
             "financial_currency": self.company.financial_currency,
             "fx_current": self.fx_current,
             "years": [year.to_dict() for year in self.years],
+            "split_basis": [basis for year in self.years if (basis := self.split_basis(year))],
+            "comparable_per_share": {
+                str(y.year): {k: self.comparable(y, k) for k in ("eps", "dps", "bvps")}
+                for y in self.years if self.split_basis(y)
+            },
             "market": [self.market[y.year].to_dict() for y in self.years if y.year in self.market],
             "tsr": self.tsr,
             "source_notes": dict(self.source_notes),
@@ -429,7 +478,7 @@ class ValuationResult:
     scenario: str
     label: str
     projection: Projection
-    hurdle_prices: dict[float, float]
+    hurdle_prices: dict[float, float | None]
     current_irr: float | None
     current_price: float
     current_price_fin: float
@@ -440,7 +489,7 @@ class ValuationResult:
     price_currency: str = ""
     financial_currency: str = ""
     fx_current: float = 1.0
-    hurdle_prices_quote: dict[float, float] = field(default_factory=dict)
+    hurdle_prices_quote: dict[float, float | None] = field(default_factory=dict)
     implied_discount_rate: float | None = None
     buy_price_quote: float | None = None
     sell_price_quote: float | None = None
@@ -449,6 +498,7 @@ class ValuationResult:
     distance: float | None = None
     distance_kind: str = "unknown"
     horizon_sensitivity: dict | None = None
+    share_sensitivity: dict | None = None
 
 
 @dataclass
@@ -477,6 +527,8 @@ class ReportBundle:
     valuation_basis: str = "model"
     hurdles: dict = field(default_factory=lambda: Settings().hurdles)
     forecast_years: int = Settings.forecast_years
+    availability_policy: str = ""
+    quality: dict = field(default_factory=dict)
 
     @property
     def debt_used_by_model(self):
@@ -490,7 +542,7 @@ class ReportBundle:
         debt_used = self.debt_used_by_model
         old_debt_text = {c["user_text"] for c in self.caveats if c.get("code") == "D01"}
         self.model_failure = [text for text in self.model_failure if text not in old_debt_text]
-        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07", "H01", "G01", "D01", "SEC_ROE_SCOPE")]
+        self.caveats = [c for c in self.caveats if c.get("code") not in ("A02", "A03", "A06", "A07", "H01", "G01", "D01", "C01", "SEC_ROE_SCOPE")]
         receipts = [] if self.target.company.is_etf else [*input_caveats(self.target, debt_used), *capital_allocation(self.target)["caveats"]]
         if self.industry.get("profile") == "holding" and self.industry["tier2"].get("caveats"):
             receipts = [c for c in receipts if c["code"] != "D01"]
@@ -502,7 +554,7 @@ class ReportBundle:
                 self.caveats.append(item)
         self.caveats = [{**c, **source_fields(c.get("source"))} for c in self.caveats]
         refusals = [c for c in receipts if c.get("action") == "pause_valuation"]
-        if refusals:
+        if refusals and not self.availability_policy:
             reason = " ".join(c["user_text"] for c in refusals)
             self.valuations, self.sensitivity, self.heatmap, self.cross_check = {}, [], {}, {}
             self.workbench = {}
@@ -514,6 +566,12 @@ class ReportBundle:
         self.caveats = [c for c in self.caveats if c.get("code") != "R05"] + self.industry.get("tier2", {}).get("caveats", [])
         self.caveats = [c for c in self.caveats if c.get("code") not in ("B01", "B02", "B03", "B04")] + [
             c for c in self.driver_model.get("caveats", []) if c.get("code") in ("B01", "B02", "B03", "B04")]
+        from .share_tolerance import attach_price_disclosure
+        attach_price_disclosure(self)
+        from .tech_usability import attach as attach_tech_usability
+        attach_tech_usability(self)
+        from .usability import attach as attach_usability
+        attach_usability(self)
 
 
 def cagr_from_values(values: Iterable[float], periods: int) -> float | None:

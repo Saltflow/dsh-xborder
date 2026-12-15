@@ -1,0 +1,53 @@
+{
+  "symbol": "BRK.B",
+  "as_of": "2026-12-13",
+  "unit": "USD millions except per-share prices and share counts",
+  "decision": {"status":"blocked","grade":null,"existing_grade":"C","existing_basis":"statement_proxy","runtime_changed":false,"blockers":["母公司经常性现金上划与必要留存缺少可核对的分拆","保险法定盈余与免批额度无法推导持续上划能力","期中母公司资金变动和可重复的回购资金来源未闭合"]},
+  "policy": {"name":"BRK.B 三年回购压力情景","version":"v1","date":"2026-12-13","assumption":true,"method":"A","window":"FY2023–2025","weights":"equal","warning":"自主回购，非承诺、可能停止/减少。净回购不计为股息或保证收益。","price_condition":"CEO 与董事长协商后判断低于保守内在价值","minimum_consolidated_liquidity":30000,"minimum_repurchase":null,"expiry":null,"issuance_scope":"全部有偿及非现金股份发行，含库存股再发行，排除等价双类转换","dividend_scope":"FY2025 10-K Item 5；期中以留存收益及现金流量表交叉勾稽"},
+  "cover": {"period_end":"2026-09-30","observed":"2026-10-28","quote_date":"2026-12-11","class_a":480476,"class_b":1403805594,"conversion":1500,"fixed_equivalent_b":2124519594,"age_days":44,"max_age_days":45,"note":"10-Q Note 18"},
+  "annual": [
+    {"period":"2023-12-31","cash_dividends":0,"cash_repurchase":9171,"cash_issuance":0,"noncash_issuance":0,"net_repurchase":9171,"shareholder_return":9171,"treasury_cost":8976,
+     "earnings":{"underwriting":5428,"insurance_investment_income":9567,"BNSF":5087,"BHE":2331,"manufacturing_service_retail":13362,"investment_gains_after_tax":58873,"impairment_signed":0,"other":1575,"parent_profit":96223,"ex_gains_including_impairment":37350},
+     "group":{"cfo":49196,"capex":19409,"bnsf_capex":3920,"bhe_capex":9148,"post_capex":29787},
+     "parent":{"subsidiary_distributions":9717,"noncash_inbound":1811,"cash_inbound":7906,"cfo":7611,"cfo_ex_inbound":-295,"net_subsidiary_investment_outflow":-2649,"borrowings":2054,"debt_repaid":4310,"historical_screen":3301}},
+    {"period":"2024-12-31","cash_dividends":0,"cash_repurchase":2918,"cash_issuance":0,"noncash_issuance":1045,"net_repurchase":1873,"shareholder_return":1873,"treasury_cost":2918,
+     "earnings":{"underwriting":9020,"insurance_investment_income":13670,"BNSF":5031,"BHE":3730,"manufacturing_service_retail":13072,"investment_gains_after_tax":41558,"impairment_signed":0,"other":2914,"parent_profit":88995,"ex_gains_including_impairment":47437},
+     "group":{"cfo":30592,"capex":18976,"bnsf_capex":3690,"bhe_capex":9013,"post_capex":11616},
+     "parent":{"subsidiary_distributions":72607,"noncash_inbound":58339,"cash_inbound":14268,"cfo":13970,"cfo_ex_inbound":-298,"net_subsidiary_investment_outflow":1332,"borrowings":5525,"debt_repaid":1854,"historical_screen":10784}},
+    {"period":"2025-12-31","cash_dividends":0,"cash_repurchase":0,"cash_issuance":0,"noncash_issuance":0,"net_repurchase":0,"shareholder_return":0,"treasury_cost":0,
+     "earnings":{"underwriting":7258,"insurance_investment_income":12513,"BNSF":5476,"BHE":3979,"manufacturing_service_retail":13647,"investment_gains_after_tax":30737,"impairment_signed":-8255,"other":1613,"parent_profit":66968,"ex_gains_including_impairment":36231},
+     "group":{"cfo":45969,"capex":20927,"bnsf_capex":3796,"bhe_capex":10589,"post_capex":25042},
+     "parent":{"subsidiary_distributions":43665,"noncash_inbound":30479,"cash_inbound":13186,"cfo":12617,"cfo_ex_inbound":-569,"net_subsidiary_investment_outflow":1870,"borrowings":2972,"debt_repaid":1919,"historical_screen":8828}}
+  ],
+  "prices": [
+    {"period":"FY2023","A":{"shares":11667,"monthly_average_range_usd":[464461.13,550813.96]},"B":{"shares":9875568,"monthly_average_range_usd":[304.58,357.22]}},
+    {"period":"FY2024","A":{"shares":4787,"monthly_average_range_usd":[555126.46,626685.61]},"B":{"shares":0,"monthly_average_range_usd":null}},
+    {"period":"FY2025","A":{"shares":0,"monthly_average_range_usd":null},"B":{"shares":0,"monthly_average_range_usd":null}},
+    {"period":"9M2026","A":{"shares":5047,"monthly_average_range_usd":[716231.37,758332.88]},"B":{"shares":21414614,"monthly_average_range_usd":[476.01,506.64]}}
+  ],
+  "ttm": {"period_end":"2026-09-30","start":"2025-10-01","cash_dividends":0,"cash_repurchase":13757,"cash_issuance":0,"noncash_issuance":0,"net_repurchase":13757,"shareholder_return":13757,"treasury_cost":14409,"cfo":45106,"capex":22339,"post_capex":22767,"parent_profit":77084,"investment_gains_after_tax":34345,"ex_gains_including_impairment":42739,"parent_cfo":null,"used_in_normalization":false},
+  "funding": {"at_2025_12_31":{"parent_cash":14627,"parent_t_bills":112811,"parent_borrowings":22662,"us_insurance_statutory_surplus_approx":333000,"ordinary_dividend_limit_2026_approx":33000},"at_2026_09_30":{"insurance_and_other_liquidity_approx":352300,"parent_unrestricted_cash":null,"insurance_remaining_capacity":null,"bnsf_9m_cash_distributions":2415,"bnsf_9m_noncash_distributions":1385,"bhe_9m_cfo":7645,"bhe_9m_capex":7534},"source_assessment":"母公司 Schedule I 可对账年度现金池，无法逐笔归因或证明未来可持续。合并余额不能代替母公司可动用额。"},
+  "scenarios": [
+    {"name":"low","multiplier":0.5,"gross_target":2014.8333333333333,"mean_issuance":348.3333333333333,"unconstrained_return":1666.5,"inbound_decline_pct_to_exhaust_screen":47.70503393665159,"funded_return":null,"price_usd":null},
+    {"name":"base","multiplier":1,"gross_target":4029.6666666666665,"mean_issuance":348.3333333333333,"unconstrained_return":3681.333333333333,"inbound_decline_pct_to_exhaust_screen":30.610859728506792,"funded_return":null,"price_usd":null},
+    {"name":"high","multiplier":1.5,"gross_target":6044.5,"mean_issuance":348.3333333333333,"unconstrained_return":5696.166666666667,"inbound_decline_pct_to_exhaust_screen":13.516685520361992,"funded_return":null,"price_usd":null},
+    {"name":"stop","multiplier":0,"gross_target":0,"mean_issuance":348.3333333333333,"unconstrained_return":-348.3333333333333,"inbound_decline_pct_to_exhaust_screen":null,"funded_return":null,"price_usd":null}
+  ],
+  "retrieved_on": "2026-12-13",
+  "sources": [
+    {"issuer":"BRK","period_end":"2023-03-31","url":"https://www.sec.gov/Archives/edgar/data/1067983/000095017023018438/brka-20230331.htm","sha256":"5bf9437ff56c6476801e13b187bfcb0bfc0c34d0db4c08fdaae2af1fc599376b","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2023-06-30","url":"https://www.sec.gov/Archives/edgar/data/1067983/000095017023038705/brka-20230630.htm","sha256":"d7f95aa95e9bc5cf4ef5fa3e20cc51d2c925a9bef549016b6ebfd3da90fcba12","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2023-09-30","url":"https://www.sec.gov/Archives/edgar/data/1067983/000095017023058993/brka-20230930.htm","sha256":"6b8263c73987b2dda5e972f8aeba2ca11a6bd1bdf7a6bb32b50ee3571f30cb1d","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2023-12-31","url":"https://www.sec.gov/Archives/edgar/data/1067983/000095017024019719/brka-20231231.htm","sha256":"921975365c5a439a5c28d7bd890fcd41eb8f0bffc7d9d3bee672b1d07c3d3d1b","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2024-03-31","url":"https://www.sec.gov/Archives/edgar/data/1067983/000095017024053185/brka-20240331.htm","sha256":"76f0207fc8d085301448909a69c09fe52de70b3d0139bc0fb86fec148da503bc","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2024-06-30","url":"https://www.sec.gov/Archives/edgar/data/1067983/000095017024090305/brka-20240630.htm","sha256":"6d687b56cb84f46c0dd55665a949a34667bc2d80dd5d11ba5b147052b57d952f","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2024-09-30","url":"https://www.sec.gov/Archives/edgar/data/1067983/000095017024120241/brka-20240930.htm","sha256":"4503f246648416b2a5f7bf9d722945604653b6bd70e95509ae4a014b056a82d7","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2024-12-31","url":"https://www.sec.gov/Archives/edgar/data/1067983/000095017025025210/brka-20241231.htm","sha256":"8dbabe12351c0fb79551432af739373eb67583919c83f5f6593ceb6f8040eef1","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2025-12-31","url":"https://www.sec.gov/Archives/edgar/data/1067983/000119312526083899/brka-20251231.htm","sha256":"7dc1620e5a7652ccc62a8e18b3f59a037eec854a6422b6278d2d9706622d964d","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2026-03-31","url":"https://www.sec.gov/Archives/edgar/data/1067983/000119312526202243/brka-20260331.htm","sha256":"f1cb29b7aba276a362ad3509a1b351a3a173ee292e8fc87d384f296b572dc1af","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2026-06-30","url":"https://www.sec.gov/Archives/edgar/data/1067983/000119312526341032/brka-20260630.htm","sha256":"308434bf3c7e1cf5fdc3d520deecad1485472b1fd7c6e0f48a075e9dadac177c","retrieved_on":"2026-12-13"},
+    {"issuer":"BRK","period_end":"2026-09-30","url":"https://www.sec.gov/Archives/edgar/data/1067983/000119312526452412/brka-20260930.htm","sha256":"12e6dcafe5ea450d62fdc93087f1fa00f52357dc9ad12996b76bc9ac931e4ff9","retrieved_on":"2026-12-13"},
+    {"issuer":"BNSF","period_end":"2026-09-30","url":"https://www.sec.gov/Archives/edgar/data/934612/000093461226000017/bni-20260930.htm","sha256":"3ee8a997de0177475b1e738bc60bcdc2b302591fbe4821f0bed63b74d541292b","retrieved_on":"2026-12-13"},
+    {"issuer":"BHE","period_end":"2026-09-30","url":"https://www.sec.gov/Archives/edgar/data/1081316/000108131626000026/bhe-20260930.htm","sha256":"e57f6a96352d5585183248473e6077d0b6c76df352fdb55d4ae48fe0dca55d1a","retrieved_on":"2026-12-13"}
+  ]
+}

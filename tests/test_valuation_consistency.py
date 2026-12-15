@@ -206,29 +206,16 @@ def test_pipeline_stops_valuation_when_driver_model_unavailable(monkeypatch) -> 
 
     bundle = build_bundle(history.company, Settings(offline=True))
 
-    assert bundle.driver_model["status"] == "unavailable"
-    assert bundle.valuation_basis == "unavailable"
-    assert bundle.valuations == {}
+    assert bundle.driver_model["status"] == "ok" and bundle.driver_model['profile']=='statement'
+    assert bundle.valuation_basis == "statement_proxy"
+    assert len(bundle.valuations) == 3
     assert bundle.cross_check == {}
     assert bundle.sensitivity == []
     assert bundle.heatmap == {}
 
-    message = "行业模型不可用："
-    for notes in (bundle.data_notes, bundle.model_failure):
-        matches = [
-            note
-            for note in notes
-            if note.startswith(message)
-            and "已停止估值，未用通用模型替代" in note
-        ]
-        assert matches, notes
-
-    markdown = render_report(bundle)
-    assert "未估值" in markdown
-    assert "行业模型不可用" in markdown
-    assert "已停止估值，未用通用模型替代" in markdown
-    assert "| 基准 7% 买入价 | —（未估值） |" in markdown
-    assert "买入价约 ¥" not in markdown
+    d=next(c for c in bundle.caveats if c['code']=='D02')
+    assert d['source_detail']['original_model']=='nuclear_platform' and d['reason']
+    assert d['user_text'] in render_report(bundle) and not bundle.model_failure
 
 
 def test_pipeline_driver_bundle_keeps_one_chain(monkeypatch) -> None:

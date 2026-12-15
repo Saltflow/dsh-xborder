@@ -232,7 +232,9 @@ class SecProvider:
         )
         equity = self._pick(scope_facts, ("StockholdersEquity", "EquityAttributableToOwnersOfParent", "Equity",
                                   "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"))
-        shares = self._pick(
+        # Undimensioned companyfacts cannot establish Class B, even for historical years.
+        brk = company.key == "BRK-B"
+        shares = {} if brk else self._pick(
             facts,
             (
                 "WeightedAverageNumberOfDilutedSharesOutstanding",
@@ -318,7 +320,7 @@ class SecProvider:
                 net_income_value = roe_evidence["selected"]["profit"]["value"]
                 equity_value = roe_evidence["selected"]["equity"]["value"]
             eps_value = eps.get(year, (None, "", period_end))[0]
-            if shares_value is None and net_income_value and eps_value:
+            if not brk and shares_value is None and net_income_value and eps_value:
                 shares_value = net_income_value / eps_value
 
             dividends_value = dividends_paid.get(year, (None, "", period_end))[0]
@@ -394,7 +396,8 @@ class SecProvider:
                         "net_income": "SEC EDGAR companyfacts (annual FY frame)",
                         "eps": "SEC EDGAR companyfacts (annual FY frame)",
                         "equity": "SEC EDGAR companyfacts (annual FY frame)",
-                        "shares": "SEC EDGAR companyfacts (diluted weighted average)",
+                        "shares": ("SEC companyfacts 缺 Class B 年度股数，加权平均仅供核查" if brk
+                                   else "SEC EDGAR companyfacts (diluted weighted average)"),
                         "cfo": "SEC EDGAR companyfacts (annual FY frame)",
                         "capex": "SEC EDGAR companyfacts (annual FY frame)",
                         "dps": "SEC EDGAR companyfacts (declared DPS or dividends paid / shares)",
@@ -407,7 +410,7 @@ class SecProvider:
 
         if not years:
             raise DataUnavailable(f"no usable SEC annual rows for {ticker}")
-        return years, {
+        notes = {
             **company.identity_metadata.get("source_notes", {}),
             "provider": "sec_edgar",
             "url": SEC_FACTS.format(cik=cik),
@@ -415,3 +418,20 @@ class SecProvider:
             "sec_contact": sec_contact_note(),
             "receipt": f"{response.retrieved_at}; HTTP {response.status}; sha256={response.sha256}; stale={response.stale}",
         }
+        if company.financial_currency == "USD" and str(payload.get("cik", "")).zfill(10) == str(cik).zfill(10):
+            from .sales_interim import interim
+            notes["sales_interim"] = interim(us_gaap, response, company.key, "USD",
+                years[-1].period_end.isoformat(), notes["url"], sec=True)
+        if brk:
+            checks = []
+            for tag in ("WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfSharesOutstandingBasic"):
+                rows = [r for r in us_gaap.get(tag, {}).get("units", {}).get("shares", [])
+                        if r.get("end") and r.get("filed") and _to_float(r.get("val")) is not None]
+                if rows:
+                    latest = max((r["end"], r["filed"]) for r in rows)
+                    checks.extend(dict(concept=tag, observation=r) for r in rows if (r["end"], r["filed"]) == latest)
+            notes["brk_companyfacts"] = json.dumps(dict(cik=payload.get("cik"), source=notes["url"],
+                authority="cross_check_only", sha256=response.sha256, weighted_average=checks,
+                comparison="期间加权平均未拆股类，不能与时点 Class B 等同或代替该分母",
+                stale=response.stale, refresh_failed=response.refresh_failed))
+        return years, notes

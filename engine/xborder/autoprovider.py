@@ -522,6 +522,9 @@ class AutoProvisioner:
         return company, peers
 
     def provision(self, raw: str) -> tuple[Company, list[Company]]:
+        from .providers.overseas_etf import FUNDS, resolve
+        if raw.strip().upper() in FUNDS:
+            return resolve(raw, self.cache), []
         from .providers.reit import ReitProvider, reit_candidate
         if reit_candidate(raw):
             return ReitProvider(self.cache).resolve(raw), []
@@ -544,6 +547,12 @@ class AutoProvisioner:
 
     def _provision_etf(self, raw: str) -> tuple[Company, list[Company]]:
         key = etf_listing_key(raw)
+        from .providers.etf_holdings import FUNDS, company
+        if key in FUNDS:
+            return company(key), []
+        if key == "518660.SS":
+            from .providers.gold_etf import company as gold_company
+            return gold_company(), []
         code = key.split(".")[0]
         exchange = "SSE" if key.endswith(".SS") else "SZSE"
         try:
@@ -606,6 +615,7 @@ class AutoProvisioner:
             fiscal_year_end="12-31",
             yahoo=f"{code}{'.SS' if exchange == 'SSE' else '.SZ'}",
             eastmoney=secucode.replace(".SH", ".SH").replace(".SZ", ".SZ"),
+            dual_listing=(profile["STR_CODEH"] if re.fullmatch(r"\d{5}\.HK", str(profile.get("STR_CODEH") or "")) else None),
             description=str(profile.get("MAIN_BUSINESS") or profile.get("MAINBUSINESS")
                             or industry or "行业未分类")[:320],
             business_tags=tuple(part for part in re.split(r"[-/]", industry) if part),
@@ -687,6 +697,25 @@ class AutoProvisioner:
 
 def resolve_target(raw: str, settings: Settings) -> tuple[Company, list[Company]]:
     """Resolve a curated security or discover A/H/US identity on demand."""
+
+    from .providers.us_close import requested
+    if requested(raw):
+        from dataclasses import replace
+        from .providers.us import resolve_us, USResolutionError
+        from .universe import resolve_company
+
+        verified = resolve_us(raw, Cache(offline=settings.offline, force=settings.force_refresh))
+        curated = resolve_company(raw)
+        if curated is None:
+            return verified, []
+        if (curated.market != "US" or curated.is_etf or curated.is_reit
+                or curated.sec_ticker != verified.sec_ticker or curated.yahoo != verified.yahoo
+                or curated.exchange.upper() != verified.exchange.upper()
+                or curated.financial_currency != verified.financial_currency
+                or curated.price_currency != verified.price_currency):
+            raise USResolutionError("us_listing", "预设证券资料与公开来源不一致")
+        return replace(curated, identity_metadata=verified.identity_metadata,
+                       fiscal_year_end=verified.fiscal_year_end), []
 
     try:
         company = known_company(raw)

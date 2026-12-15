@@ -63,8 +63,8 @@ def test_original_amount_is_not_pc_amount_and_unknown_cashflow_currency_is_withh
     assert income["003015002"] == 17754000000
     evidence([income], "HKD")
     cashflow = provider._hk_statement(HK_CASHFLOW, "00388", date(2025,12,31))
-    assert not cashflow and cashflow.evidence["status"] == "currency_unverified"
-    assert cashflow.evidence["raw_values"]["003999"] == 999
+    assert not cashflow and cashflow.evidence["status"] == "rejected"
+    assert "单证券单期" in cashflow.evidence["reason"]  # Flat PC-like data cannot satisfy original VALUE_LIST contract.
 
 
 def exchange_bundle(missing=None):
@@ -201,6 +201,19 @@ def test_growth_frequency_selection_requires_same_period_and_dated_sources(endin
     assert recent_sample(h)["basis"] == basis
     data[-1]["origin"] = {"refresh_failed": True}
     h.source_notes["revenue_observations"] = json.dumps(data)
+    assert recent_sample(h)["value"] is None
+
+
+def test_old_zero_cannot_veto_recent_disclosures_but_in_window_zero_still_blocks():
+    h = bundle().target
+    rows = [dict(as_of=f"{y}-09-30", notice_date=f"{y}-10-29", value=v, origin={})
+            for y, v in [(1992, 0), (2024, 100), (2025, 80)]]
+    h.source_notes["revenue_observations"] = json.dumps(rows)
+    sample = recent_sample(h)
+    assert sample["value"] == pytest.approx(-0.2)
+    assert sample["excluded"] == [{"input": rows[0], "reason": "outside_comparison_window"}]
+    rows[-2]["value"] = 0
+    h.source_notes["revenue_observations"] = json.dumps(rows)
     assert recent_sample(h)["value"] is None
 
 

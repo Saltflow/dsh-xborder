@@ -1,0 +1,9 @@
+{
+  "repository": "trade_eyes_keeper",
+  "commit": "22ca8ef398abbe3c9372636ef0da00667a742a65",
+  "imported_on": "2026-12-12",
+  "source": "docs/design/xborder_export_v1.schema.json",
+  "bytes": 21384,
+  "sha256": "e16a0cfc6a4dcb18cbab14880ab515281609d20d3a887be3e5c711316810faae",
+  "notice": "原样只读。保留 TEK 指定提交的原始字节和换行，未经重排或重新序列化。"
+}

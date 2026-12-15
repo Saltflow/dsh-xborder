@@ -1,6 +1,6 @@
 # XBorder 开发边界
 
-- 权威源码与打包根为本独立仓库根目录；从 monorepo 拆分保留历史，来源及验证见 docs/split-plan-20261207.md。旧仓库与已安装 profile 路径保持不变。
+- 本仓库根目录是 XBorder 的唯一源码、测试和打包入口。DSH 与 Codex 开发模式使用同一目录。禁止同步编辑旧总仓、安装副本或验收目录。迁移说明见 docs/standalone-20261215.md。
 - 交付前运行 npm run check、npm test、npm run pack:check；可用 XBORDER_TEST_PYTHON 指定外部 Python。
 - 用户 2026-11-12 撤回重型报告研究方案；只保留小插件原有取数、计算及主营/行业识别修复。
 - 不得默认搜索年报、中报、季报和重组报告，不得让文本模型重读整套报告作为计算前置条件。

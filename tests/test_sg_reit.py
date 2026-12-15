@@ -1,0 +1,120 @@
+"""Offline CICT evidence and valuation gates."""
+from datetime import datetime
+import json
+
+import pytest
+
+from xborder import sg_reit as sg
+from xborder.cache import Cache, CachedResponse
+from xborder.cli import main
+from xborder.export import ExportError, _identity
+from xborder.fund_coverage import coverage_text
+from xborder.providers import sg_reit as feed
+from xborder.providers.sg import resolve_sg
+
+
+class Clock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls(2026, 12, 13, 15, tzinfo=feed.ZONE).astimezone(tz)
+
+
+@pytest.fixture
+def pages(monkeypatch, tmp_path):
+    monkeypatch.setattr(sg, "datetime", Clock)
+    monkeypatch.setattr(feed, "datetime", Clock)
+    monkeypatch.setattr("xborder.cache.CACHE_DIR", tmp_path)
+    bodies = dict(
+        exchange=f"{feed.NAME.upper()} MANAGEMENT LIMITED CAPITALAND INTEGRATED COMM TR - SG1M51904654 - C38U SG261029OTHROTHU",
+        quote=f'<title>{feed.NAME}</title>Updated: 11 Dec 2026 17:09 <table><tr>'
+              '<td headers="SgxSymbol">C38U</td><td headers="Currency">SGD</td>'
+              '<td headers="LastDone">2.220</td></tr></table>',
+        notices="".join(f'<tr><td><a href="?id={key}">Notice</a></td></tr>'
+                        for key in ("2635853", "2635849", "2635852")),
+        distributions="<tr>Year Period Ex-Date Payment Date Distribution per Unit (Cents)</tr>"
+                      "<tr>2026 29 Apr to 30 Jun 2026 19 Aug 2026 25 Sep 2026 2.04</tr>"
+                      "<tr>1 Jan to 28 Apr 2026 27 Apr 2026 8 Jun 2026 3.98</tr>",
+    )
+    responses = {url: CachedResponse(url, "2026-12-13T05:00:00+00:00", 200, bodies[k], True, "a"*64)
+                 for k, url in feed.URLS.items()}
+    monkeypatch.setattr(Cache, "get_text", lambda self, url: responses[url])
+    return {k: responses[url] for k, url in feed.URLS.items()}
+
+
+@pytest.fixture
+def evidence(pages):
+    return feed.observe(Cache(offline=True))
+
+
+def test_identity_and_export_boundary(pages):
+    trust = resolve_sg("c38u.si", Cache(offline=True))
+    assert trust.is_reit and trust.exchange == "SGX" and trust.price_currency == "SGD"
+    with pytest.raises(ExportError, match="基金市场"):
+        _identity(trust)
+
+
+def test_distribution_and_exit(evidence):
+    raw = sg.evaluate(evidence)
+    assert raw["quality"]["grade"] == "B" and raw["quality"]["selected_route"] == sg.ROUTE
+    assert raw["model"]["recurring_half_sgd"] == [409084000, 430456000]
+    md = sg.report(raw)
+    assert coverage_text(raw["quality"]) in md and "3.98" in md and "不清算" in md
+    for i, key in enumerate(("low", "base", "high")):
+        row = raw["model"]["scenarios"][key]
+        cash = (818168000 - (2-i)*13190000)/7977665660
+        r = (.09, .07, .05)[i]
+        exit_value = 2.13 * 7954479590 / 7977665660 * (.8 + .1*i)
+        value = cash * (1-(1+r)**-3)/r + exit_value/(1+r)**3
+        assert row["value_sgd"] == pytest.approx(value) and f"{value:.4f}" in md
+        assert row["distribution_yield"] == pytest.approx(cash/2.22)
+    evidence["quote"]["price"] *= 2
+    other = sg.evaluate(evidence)["model"]["scenarios"]["base"]
+    assert other["value_sgd"] == raw["model"]["scenarios"]["base"]["value_sgd"]
+    assert other["distribution_yield"] == raw["model"]["scenarios"]["base"]["distribution_yield"]/2
+
+
+@pytest.mark.parametrize("path,value", [
+    ("payments", []), ("quote", None), ("quote.price", -1), ("quote.counter", "G3B"),
+    ("quote.currency", "USD"), ("quote.unit", "lot"), ("quote.timezone", "UTC"),
+    ("quote.observed", "2026-12-08T17:09:00+08:00"), ("quote.observed", "2026-12-14T17:09:00+08:00"),
+    ("book.halves", []), ("book.group.nav", None), ("book.group.nav_sgd", 2.03),
+    ("book.risk.leverage_incl_jv", None), ("book.risk.leverage_incl_jv", .374),
+    ("book.risk.debt_bn", -10), ("book.risk.maturity_years", 0), ("book.risk.stressed_icr", .9),
+    ("book.latest.issued", 7954479590), ("book.currency", "CNY"), ("book.dpu_unit", "SGD"),
+    ("sources.quote.stale", True), ("sources.exchange.refresh_failed", True),
+    ("sources.distributions.url", feed.URLS["quote"]), ("notice_ids", []),
+])
+def test_no_stale_prices_on_rejection(evidence, path, value):
+    saved = sg.evaluate(evidence)
+    e = saved["quality"]["evidence"]["inputs"]
+    node = e
+    *parents, field = path.split(".")
+    for parent in parents:
+        node = node[parent]
+    if value is None:
+        del node[field]
+    else:
+        node[field] = value
+    result = sg.evaluate(e)
+    assert result["quality"]["grade"] == "C" and result["quality"]["missing"]
+    assert result["price"] is None and not result["model"] and result["valuation_basis"] == "unavailable"
+    md = sg.report(saved)
+    assert coverage_text(result["quality"]) in md and "1.8251" not in md and "退出款现值" not in md
+
+
+def test_refresh_failure_replaces_successful_files(pages, tmp_path):
+    md, out = tmp_path/"trust.md", tmp_path/"trust.json"
+    args = ["report", feed.KEY, "--offline", "--out", str(md), "--json", str(out)]
+    assert main(args) == 0 and "1.8251" in md.read_text(encoding="utf8")
+    pages["quote"].refresh_failed = True
+    assert main(args) == 0
+    raw = json.loads(out.read_bytes())
+    assert raw["quality"]["grade"] == "C" and not raw["model"]
+    assert "1.8251" not in md.read_text(encoding="utf8") and "刷新失败" in raw["quality"]["reason"]
+
+
+def test_no_domestic_residual(pages, tmp_path):
+    out = tmp_path/"reit.json"
+    assert main(["reit", feed.KEY, "--offline", "--json-out", str(out), "--residual-per-unit", "1"]) == 0
+    raw = json.loads(out.read_bytes())
+    assert raw["quality"]["grade"] == "C" and not raw["model"]

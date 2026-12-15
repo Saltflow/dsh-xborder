@@ -82,7 +82,7 @@ def _currency_unit(currency: str, kind: str) -> str:
 def _history_points(history, key: str) -> list[dict[str, Any]]:
     points = []
     for year in history.years:
-        value = _finite(getattr(year, key, None))
+        value = _finite(history.comparable(year, key))
         if value is None:
             continue
         points.append({
@@ -227,7 +227,8 @@ def _valuation(bundle: ReportBundle) -> dict[str, Any]:
                 "quote": quote,
                 "financial": _finite(result.hurdle_prices.get(rate)),
                 "status": "ok" if quote is not None else "unavailable",
-                "reason": None if quote is not None else "该折现率下没有产生可用现值",
+                "reason": None if quote is not None else (
+                    result.projection.bridge.get("valuation_gap") or "该折现率下没有产生可用现值"),
             }
         scenarios[scenario] = {
             "label": result.label,

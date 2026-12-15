@@ -1,0 +1,15 @@
+{
+  "original_source": {
+    "url": "https://www1.hkexnews.hk/search/titlesearch.xhtml?category=0&lang=EN&market=SEHK&stockId=2088",
+    "requested_at": "2026-12-08T14:23:03.487950+00:00",
+    "http_status": 200,
+    "attempt": 1,
+    "from_cache": false,
+    "retrieved_at": "2026-12-08T14:23:06.742456+00:00",
+    "sha256": "dddf509912cfb36e9b60d4acc89e8107fc455d29128579395b9d6e1b81d09b27",
+    "bytes": 130126
+  },
+  "uncompressed_sha256": "ae2f55378d6998701118b2099d7736d94c7eedabb05aba147ce0fbb225d92af3",
+  "purpose": "Sanitized issuer-table excerpt for offline regression, not live input; original response hash retained.",
+  "transformation": "Retain issuer results table only; remove page shell, contacts, scripts and form state; no valuation values changed."
+}

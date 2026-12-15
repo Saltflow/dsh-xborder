@@ -15,7 +15,7 @@ def oil_card(bundle, projections):
         scenarios[scenario] = (
             f"首期原油卖 {row['price']:.1f} 美元/桶，天然气卖 {row['gas_price']:.2f} 美元/千立方英尺，"
             f"桶油当量成本 {row['cost']:.1f} 美元。全年计划产量 {row['annual_target_mmboe']/100:.2f} 亿桶油当量，"
-            f"每采 1 桶补 {ratio:.2g} 桶。按这组假设，{next_full['year']} 年现金估计 {next_full['fcf']/1e8:.0f} 亿元。")
+            f"首期每采 1 桶补 {ratio:.2g} 桶，预测窗口结束后停止增储。按这组假设，{next_full['year']} 年现金估计 {next_full['fcf']/1e8:.0f} 亿元。")
     multiple = bool(projections["base"].bridge["oil_reserves"]["source_data"].get("segment_profit_mm"))
     return dict(description="开采原油和天然气出售。每年从卖油气的钱里扣生产成本、税费和维持储量的投入，按剩余可采量算到采尽；集团净现金计一次。"
                 + ("下游及其他业务按披露的分部利润占比另估。" if multiple else ""),
@@ -45,12 +45,61 @@ def unit_card(bundle, projections):
                 sources=[v["source"] for v in facts.values()])
 
 
+def statement_card(bundle, projections):
+    base = projections["base"].bridge
+    start = base.get("opening")
+    if not start:
+        return None
+    t = bundle.target
+    source = "滚动十二个月" if base["anchor"] == "paired_ttm" else "年度"
+    date = base["operating_reference_date"] or "期间未知"
+    description = (
+        f"截至 {date} 的{source}收入 {start['revenue']/1e8:,.2f} 亿 {t.company.financial_currency}，"
+        f"归母净利率 {start['net_margin']:.2%}。净利润可能含投资和一次性损益。"
+        "只按新增利润估计扩张投入，未单独预测产能和营运资金。"
+    )
+    sales = bundle.industry.get("sales_path")
+    if sales and bundle.valuation_basis not in ("statement_proxy", "core_estimate"):
+        description += sales["policy"] + "。" + sales["message"]
+    scenarios, seen = {}, {}
+    for key, p in projections.items():
+        path = p.bridge["annual_path"]
+        last = p.years[-1]
+        investment = sum(row["reinvestment"] for row in path)
+        funding = p.bridge["funding_summary"]
+        growth = path[0]["revenue_growth"]
+        first = f"首年收入{growth:+.2%}" if growth is not None else "首年收入沿用起点"
+        text = (f"{first}，第{len(path)}年收入 {last.revenue/1e8:,.2f} 亿，"
+                f"净利率 {path[-1]['net_margin']:.2%}，归母利润 {last.net_income/1e8:,.2f} 亿。"
+                f"累计再投资 {investment/1e8:,.2f} 亿，使用储备 {sum(r['cash_used'] for r in path)/1e8:,.2f} 亿，"
+                f"增发融资 {funding['equity_raised']/1e8:,.2f} 亿，股本 {start['shares']/1e8:.2f} → {last.shares/1e8:.2f} 亿股。")
+        if last.revenue > start["revenue"] and investment == 0:
+            text += "增收未带来新增利润，假定扩张无需额外资金。"
+        if key == "base":
+            for row in bundle.sensitivity:
+                if row.get("constant_path") and row.get("price_quote") is not None:
+                    text += (f"仅让{row['driver']}在预测期维持起点，"
+                             f"每股值 {row['price_quote']:.2f} {t.company.price_currency}。")
+        drivers = bundle.driver_model["scenarios"][key]["drivers"]
+        same = next((label for label, inputs in seen.items() if drivers == inputs), None)
+        seen[p.label] = drivers
+        scenarios[key] = text + (f"与{same}共用一组假设。" if same else "") + p.bridge.get("valuation_gap", "")
+    if all((p.bridge["annual_path"][0]["revenue_growth"] or 0) > 0 for p in projections.values()):
+        description += "三档首年均假设增收，低档也未覆盖收入持平或下滑。"
+    return dict(description=description, scenarios=scenarios, parts=[], controls=[
+        dict(key="revenue_growth", reference="相对上年营业收入"),
+        dict(key="net_margin", reference="归母净利润除以收入")])
+
+
+
 def overview(bundle, model):
     if not bundle.valuations or not all(s in bundle.valuations for s in SCENARIOS):
         return None
     projections = {s: bundle.valuations[s].projection for s in SCENARIOS}
     hurdle = bundle.hurdles["buy"]
-    if model == "holding":
+    if model == "statement":
+        card = statement_card(bundle, projections)
+    elif model == "holding":
         from .holding import card_for
         card = card_for(bundle, projections, hurdle)
     elif model == "coal":

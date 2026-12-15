@@ -58,5 +58,6 @@ def test_report_proxy_annotation_and_history_gate(monkeypatch, years):
     payload = _bundle_json(bundle)
     assert payload["industry"]["profile"] == "generic"
     assert "财务代理，未使用专用经营模型" in render_report(bundle)
-    assert bool(payload["valuations"]) == (years >= 3)
-    assert payload["driver_model"]["profile"] == ("statement" if years >= 3 else "generic")
+    assert len(payload["valuations"]) == 3
+    assert payload["driver_model"]["profile"] == "statement"
+    if years < 3: assert any(c['code']=='D02' for c in payload['caveats'])

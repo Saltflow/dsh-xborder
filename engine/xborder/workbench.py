@@ -95,6 +95,10 @@ def restore(snapshot):
     if not isinstance(bundle, models.ReportBundle):
         raise ValueError("缺少研究快照")
     bundle.forecast_years = snapshot["data"]["forecast_years"]
+    if bundle.diagnostics and any(bundle.target.split_basis(y) for y in bundle.target.years):
+        from .diagnostics import _growth_series, eps_bridge
+        bundle.diagnostics.update(eps_cagr=bundle.target.cagr("eps"), annual_eps_growth=_growth_series(bundle.target, "eps"),
+                                  eps_bridge=eps_bridge(bundle.target))
     if "hurdles" not in snapshot["data"]["bundle"]["fields"]:
         buy = bundle.assumptions.fixed.get("buy_hurdle", Settings.buy_hurdle)
         bundle.hurdles = Settings(buy_hurdle=buy).hurdles
@@ -113,6 +117,9 @@ def selected_panel(bundle, model):
 def default_model(bundle, model, years, projects=None):
     if model not in SPECS:
         raise ValueError("未知模型：" + str(model))
+    if bundle.availability_policy and bundle.quality.get('selected_route') in ('statement_proxy','core_estimate') and model == 'statement':
+        from .usability import build_fallback, settings_for
+        return build_fallback(bundle, settings_for(bundle), route=bundle.quality['selected_route'])[0]
     result = build_driver_model(bundle.target, selected_panel(bundle, model), bundle.assumptions, years,
                                 project_overrides=projects)
     if not result or result.get("status") != "ok":
@@ -185,7 +192,7 @@ def trace(projection, hurdles, fx):
         # Lifecycle has no terminal; reserve tail is valued at explicit horizon.
         horizon = len(projection.years)
         terminals[str(rate)] = terminal / scale / (1+rate)**discount_year(projection,horizon) if terminal is not None and scale else None
-    return dict(years=result, terminal_pv=terminals,
+    return dict(years=result, terminal_pv=terminals, valuation_gap=projection.bridge.get("valuation_gap"),
         net_cash_per_share=-projection.net_debt/shares if projection.cash_flow_basis == "fcff" else projection.bridge.get("opening_cash_per_share", 0),
         fx=fx, basis=projection.cash_flow_basis, terminal_mode=projection.terminal_mode,
         equation="今日财报币价值=逐年每股现金现值之和+期后价值现值+净现金调整；报价币价值=财报币价值/汇率")
@@ -498,11 +505,18 @@ def _calculate_stock(request):
     from .holding import holding_evidence
     if request["model_id"] == "statement" and holding_evidence(target):
         raise ValueError("权益法持股不能按营业收入估值，缺少应占利润和处置资料的旧快照请重新研究")
+    if bundle.target.company.key == "BRK-B":
+        if request["model_version"] != version():
+            raise ValueError("BRK.B 快照模型版本不匹配，请重新取证")
+        if bundle.target.valuation_shares is None:
+            raise ValueError("BRK.B 快照缺少有效的 Class B 等价股本，请重新取证")
     from .caveats import input_caveats
     from .providers.debt import debt_used_by_model
     selected_debt_used = debt_used_by_model(panel=selected_panel(bundle, request["model_id"]),
                                            project_overrides=request.get("project_inputs"))
-    if any(c["action"] == "pause_valuation" for c in input_caveats(bundle.target, selected_debt_used)):
+    from .usability import hard_reasons
+    if (hard_reasons(bundle.target) if bundle.availability_policy else
+            any(c["action"] == "pause_valuation" for c in input_caveats(bundle.target, selected_debt_used))):
         bundle.driver_model = {"profile": request["model_id"], "debt_used_by_model": selected_debt_used}
         bundle.__post_init__()
         bundle.workbench = prepare(bundle, request["snapshot"], request)
@@ -584,8 +598,13 @@ def _calculate_stock(request):
                 values = value.values() if key == "commitments_cny_bn" and isinstance(value, dict) else [value]
                 if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not isfinite(v) for v in values):
                     raise ValueError(f"交易字段{key}必须是有限数值或按年填写的数值表")
-    driver = build_driver_model(bundle.target, panel, bundle.assumptions, years,
-        overrides=overrides, project_overrides=projects)
+    fallback = bundle.availability_policy and bundle.quality.get('selected_route') in ('statement_proxy','core_estimate') and model == 'statement'
+    if fallback:
+        from .usability import build_fallback
+        driver = build_fallback(bundle, settings, route=bundle.quality['selected_route'], overrides=overrides)[0]
+    else:
+        driver = build_driver_model(bundle.target, panel, bundle.assumptions, years,
+            overrides=overrides, project_overrides=projects)
     if not driver or driver.get("status") != "ok":
         raise ValueError((driver or {}).get("reason") or "模型未产生结果")
     if model == "holding":
@@ -594,7 +613,8 @@ def _calculate_stock(request):
     for scenario, parameters in request["parameters"].items():
         current = getattr(bundle.assumptions, scenario)
         current.update({k: v for k, v in parameters.items() if k in current and not isinstance(v, list)})
-    values = evaluate(bundle.target, bundle.assumptions, settings, driver, industry_panel=panel)
+    from .usability import view
+    values = evaluate(view(bundle.target) if fallback else bundle.target, bundle.assumptions, settings, driver, industry_panel=panel)
     if not values:
         raise ValueError(driver.get("valuation_error") or "估值不适用")
     driver["dcf_paths"] = {"hurdle": {s: dcf_path(v.projection, settings.buy_hurdle) for s,v in values.items()}}
@@ -606,7 +626,8 @@ def _calculate_stock(request):
         c for c in driver.get("caveats", []) if c.get("code") in ("B01", "B02", "B03", "B04")]
     bundle.data_notes = [n for n in bundle.data_notes if not n.startswith("行业模型不可用：")]
     bundle.model_failure = [n for n in bundle.model_failure if not n.startswith("行业模型不可用：")]
-    bundle.valuation_basis = "pro_forma_nuclear" if model == "nuclear_platform" else "model"
+    if not fallback:
+        bundle.valuation_basis = "pro_forma_nuclear" if model == "nuclear_platform" else "model"
     bundle.heatmap = {}
     bundle.sensitivity = sensitivity(bundle.target, bundle.assumptions, settings, driver_model=driver, industry_panel=panel)
     bundle.cross_check = {}

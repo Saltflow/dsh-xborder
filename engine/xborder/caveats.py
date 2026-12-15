@@ -59,6 +59,20 @@ def input_caveats(history, debt_used=False):
             status=status, user_text=text, reason=text, affected=affected,
             original_input=original, replacement_input=replacement, **source_fields(source), as_of=as_of))
     source = history.source_notes
+    if source.get("price_provider") == "tencent_us_close":
+        from .providers.us_close import KLINE
+        result.append(dict(code="US_CLOSE", severity="warning", action="use_closed_session",
+            user_text=source["price"], affected=["证券身份", "股价", "历史倍数", "历史全收益", "同业"],
+            original_input="StockAnalysis + Yahoo Finance chart", replacement_input=history.current_price,
+            source=source["identity_sources"] + " ; " + KLINE, as_of=history.current_price_date.isoformat(),
+            reason="服务器访问公司页与历史行情受限", status="substituted"))
+    if source.get("price_provider") == "tencent_hk_close":
+        from .providers.hk_close import KLINE
+        result.append(dict(code="HK_CLOSE", severity="warning", action="use_closed_session",
+            user_text=source["price"], affected=["股价", "历史倍数", "历史全收益"],
+            original_input="Yahoo Finance chart", replacement_input=history.current_price,
+            source=KLINE, as_of=history.current_price_date.isoformat(),
+            reason="服务器需使用可访问且已收盘的港股行情", status="substituted"))
     balance = json.loads(source.get("balance_sheet") or "{}")
     period = history.latest.period_end.isoformat()
     receipt = balance.get("periods", {}).get(period)
@@ -79,7 +93,7 @@ def input_caveats(history, debt_used=False):
             ["股权估值", "净债务"], dict(cash=None, debt=history.latest.debt), None,
             history.latest.period_end.isoformat(), "missing", history.latest.sources or source)
     for item in result:
-        if item["code"] == "A02":
+        if item["code"] == "A02" or (item["code"] == "H01" and item.get("payout_bridge")):
             continue
         item["trigger"] = ("invalid" if item["code"] == "A02" and history.current_shares is not None
                            and (not isfinite(history.current_shares) or history.current_shares <= 0)
@@ -100,6 +114,10 @@ def input_caveats(history, debt_used=False):
             trigger=evidence["reason"], user_text=text, reason=evidence["reason"],
             original_input=evidence["candidates"], replacement_input=evidence["selected"],
             source=evidence["source"], as_of=evidence["as_of"], affected=evidence["affected"]))
+    if history.source_notes.get('valuation_only_policy'):
+        from .usability import POLICY, soften
+        if history.source_notes['valuation_only_policy'] == POLICY:
+            return soften(result)
     return result
 
 
@@ -134,9 +152,9 @@ def banner(caveats):
         return ""
     def row(item):
         detail = item.get("source_detail", {})
-        if item.get("code") == "A02" and isinstance(detail, dict) and detail.get("display_text"):
+        if item.get("code") in ("A02", "D02") and isinstance(detail, dict) and detail.get("display_text"):
             return ('<li style="margin:6px 0;overflow-wrap:anywhere">' + escape(item['user_text'])
-                    + '<details><summary>展开股数来源与口径</summary>'
+                    + '<details><summary>' + ('展开降级依据与研究假设' if item['code']=='D02' else '展开股数来源与口径') + '</summary>'
                     + escape(detail['display_text']) + '</details></li>')
         text = f"{item['user_text']} 来源：{source_fields(item.get('source'))['source']}；日期：{item['as_of']}"
         return '<li style="margin:6px 0;overflow-wrap:anywhere">' + escape(text) + '</li>'
@@ -147,6 +165,12 @@ def banner(caveats):
             + ''.join(row(item) for item in important[3:]) + '</ul></details>') if len(important) > 3 else ''
     if info:
         more += f'<details><summary>另有 {len(info)} 条说明</summary><ul>' + ''.join(row(c) for c in info) + '</ul></details>'
+    quality = next((c for c in caveats if c.get('code') == 'Q01'), None)
+    if quality:
+        alerts = [c for c in important if c["code"] in ("AH_SOURCE", "AH_SKIP")]
+        rows = row(quality) + ''.join(row(c) for c in alerts)
+        more = '<details><summary>展开缺项、降级与来源证据</summary><ul>' + ''.join(
+            row(c) for c in caveats if c != quality and c not in alerts) + '</ul></details>'
     return ('<!-- xborder-caveats:start -->\n'
             '<style>@media print{.xb-caveats{color:#000!important;border-color:#665000!important;'
             'print-color-adjust:exact}.xb-caveats details>*{display:block!important}'

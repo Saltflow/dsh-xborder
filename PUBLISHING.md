@@ -1,7 +1,7 @@
 # XBorder 源码分发与本地安装
 
 本仓库根目录是独立 XBorder bundle。包名 `dsh-xborder`，保持 `private: true`，不发布 npm。
-package.json 的 GitHub URL 是未来目标占位；本次只拆分本地仓库，不代表远端已经建立或公开。
+源码位置为 [Saltflow/dsh-xborder](https://github.com/Saltflow/dsh-xborder)。发布前单独复核第三方数据与样本的分发范围。
 
 ## 1. 定位包
 
@@ -17,17 +17,16 @@ npm pack --dry-run
 npm run pack
 ```
 
-当前产物为 `dist/dsh-xborder-1.4.0.tgz`，版本随 package.json。
+当前产物为 `dist/dsh-xborder-1.8.0.tgz`，版本随 package.json。
 归档包含 Host/Client、Python 引擎、locale、icon 和包文档；分发清单由 `files` 字段限定。
 
 ```text
 plugin_manager install_bundle "<abs-path-to-xborder>"
 # 或安装已检查的归档
-plugin_manager install_bundle "<abs-path-to-xborder>/dist/dsh-xborder-1.4.0.tgz"
+plugin_manager install_bundle "<abs-path-to-xborder>/dist/dsh-xborder-1.8.0.tgz"
 ```
 
-不要在 DSH profile 手工运行包管理器覆盖其他依赖。现有 desktop profile 已链接到 monorepo 包；
-本次本地拆分不改变该链接，不自动安装新目录。
+不要在 DSH profile 手工运行包管理器覆盖其他依赖。开发模式可链接本仓库，Python 指向本仓库的虚拟环境。变更后核对 Host 返回的引擎目录和 Python 路径。
 
 ## 3. Python 环境与检查
 
@@ -51,4 +50,4 @@ git diff --check
 根测试脚本自动选择 `.venv`；`XBORDER_TEST_PYTHON` 可显式指定其他解释器。
 Windows 本地环境仍依赖原基础 Python，不能作为可移植运行时分发。
 运行缓存默认位于 `~/.cache/xborder-research`，不属于安装归档；`engineDir` 默认取包内 `engine/`。
-原 monorepo 收拢时的历史审计与 Host 验证见 [收拢记录](docs/xborder-standalone-retirement-20261128.md)。
+Codex 开发目录可以在仓库根运行 `.venv/Scripts/python.exe scripts/build_codex_plugin.py --out dist/codex-dev --dev` 生成，输出目录需不存在。安装该本地市场后核对 `dev-source.txt` 指向本仓库。参见[迁移记录](docs/standalone-20261215.md)。

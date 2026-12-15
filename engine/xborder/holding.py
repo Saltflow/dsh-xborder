@@ -168,12 +168,12 @@ def project(history, scenario, driver, years, tier):
         flow = (amount - call) * HUNDRED_MILLION
         schedule.append(dict(**period, remittance=amount, extra_investment=call, cash_per_share=flow/shares))
         rows.append(ProjectionYear(period["year"], None, None, None, None, None, flow, shares, None))
-    bridge = dict(operating_path=schedule, valuation_date=str(history.current_price_date),
+    bridge = dict(profile="holding", operating_path=schedule, valuation_date=str(history.current_price_date),
                   balance_reference_date=tier["latest"]["period"],
                   opening_cash_per_share=d["opening_cash"] * HUNDRED_MILLION / shares,
                   next_cash_per_share=amount * (1+growth) * HUNDRED_MILLION / shares)
     return Projection(scenario, driver.label, rows, d, bridge=bridge, perpetual_growth=growth,
-                      cash_flow_basis="fcfe", terminal_mode="holding", warnings=[tier["facts"]["assumption"]])
+                      cash_flow_basis="fcfe", terminal_mode="perpetual", warnings=[tier["facts"]["assumption"]])
 
 
 def card_for(bundle, projections, hurdle):

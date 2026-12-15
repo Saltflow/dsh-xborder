@@ -1,0 +1,47 @@
+{
+  "repository": "trade_eyes_keeper",
+  "commit": "22ca8ef398abbe3c9372636ef0da00667a742a65",
+  "imported_on": "2026-12-12",
+  "source": "docs/design/fixtures/xborder_export",
+  "producer_version": "1.4.0",
+  "notice": "原样只读。来自 TEK 固定的 XBorder 1.4.0 report 实跑原件及投影。清单摘要按文件存储字节计算，含 gzip 压缩字节，不含本清单。",
+  "total_bytes": 312502,
+  "files": {
+    "etf.json": {
+      "bytes": 6244,
+      "sha256": "17ef13ed15bdfc7260160384cf27e6337a22b3ce0a6f142a325d292a854be32e"
+    },
+    "raw/etf.json.gz": {
+      "bytes": 6345,
+      "sha256": "f571345c66ec23c80486e49b1f65f327fee7c416d9c2617a4af05ed0cec37b2c"
+    },
+    "raw/etf.md": {
+      "bytes": 6639,
+      "sha256": "b6765bd5bc37296e7e98fc84406476225d4d994c27f52dea74a904415a7bee1a"
+    },
+    "raw/reit.json.gz": {
+      "bytes": 26582,
+      "sha256": "97c26a6fa7be29fd9e2784a710005a12c83057caf164a47acc9a1f2cfc2243fd"
+    },
+    "raw/reit.md": {
+      "bytes": 10383,
+      "sha256": "5430054e400951fcc571fb20283e1103678b7f6af0c02c7f6d1c13a9cf7469cf"
+    },
+    "raw/stock.json.gz": {
+      "bytes": 190866,
+      "sha256": "09782da3d0efa9417a8082d87e2ecca25da73a0375c53f46755e30b81f552095"
+    },
+    "raw/stock.md": {
+      "bytes": 44007,
+      "sha256": "9fd7bb6d14032c69d95f8f7c96dc5be5c4abef3799e9fb29483045a35129bb21"
+    },
+    "reit.json": {
+      "bytes": 8203,
+      "sha256": "d5e1c260f30c6f8be284f39b5249562aad1b41268feedd109bd4df8160f62064"
+    },
+    "stock.json": {
+      "bytes": 13233,
+      "sha256": "f08f9c3e3419deaa85581b624461067e3479bd9d17b4f32a36a2866a07746198"
+    }
+  }
+}

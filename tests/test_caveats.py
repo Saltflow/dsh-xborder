@@ -161,11 +161,13 @@ def test_pipeline_missing_growth_exports_refusal(monkeypatch):
     monkeypatch.setattr(pipeline, "ResearchRepository", lambda settings: repo)
     result = pipeline.build_bundle(h.company, Settings())
     payload = _bundle_json(result)
-    assert payload["valuations"] == {} and payload["valuation_basis"] == "unavailable"
+    assert len(payload["valuations"]) == 3 and payload["quality"]["status"] == "degraded"
     item = next(c for c in payload["caveats"] if c["code"] == "A04")
     assert item["code"] == "A04" and item["status"] == "missing"
-    assert "暂停" in item["user_text"] and item["user_text"] in render_report(result)
-    assert payload["diagnostics"]["base_growth"] is None
+    assert item['action']=='degraded_input' and item["user_text"] in render_report(result)
+    assert any(c['code']=='D02' for c in payload['caveats'])
+    assert payload["diagnostics"].get("base_growth") is None
+    assert next(c for c in payload['caveats'] if c['code']=='D02')['source_detail']['original_diagnostics']['base_growth'] is None
 
 
 def test_reit_source_receipt_reaches_json_and_report():

@@ -39,6 +39,7 @@ def wide_components(row, kind, columns):
         names += ["TOTAL_OTHER_PAYABLE"] if number(row.get("TOTAL_OTHER_PAYABLE")) is not None else ["OTHER_PAYABLE", "INTEREST_PAYABLE", "DIVIDEND_PAYABLE"]
         if number(row.get("CURRENT_LIAB_OTHER")) is None:
             names.append("ACCRUED_EXPENSE")
+        names += ["FVTPL_FINLIAB"] if number(row.get("FVTPL_FINLIAB")) is not None else ["TRADE_FINLIAB_NOTFVTPL", "TRADE_FINLIAB", "APPOINT_FVTPL_FINLIAB"]
     else:
         names = (common + " IOFI_DEPOSIT ACCEPT_DEPOSIT OUTWARD_REMIT OTHER_LIAB LIAB_OTHER"
                  " INTEREST_PAYABLE DIVIDEND_PAYABLE AMORTIZE_COST_FINLIAB HOLDSALE_LIAB").split()
@@ -91,6 +92,9 @@ def wide_debt(row, template, failure=""):
     invalid = [k for k in columns if row.get(k) not in (None, "", "-", "--") and number(row[k]) is None]
     # These can be bond subcomponents. Never add them on top of a bond total.
     ambiguous = [k for k in ("SUBBOND_PAYABLE", "PERPETUAL_BOND_PAYBALE") if number(row.get(k)) not in (None, 0)]
+    if kind == "GBALANCE" and number(row.get("FVTPL_FINLIAB")) is None and all(
+            number(row.get(k)) is not None for k in ("TRADE_FINLIAB_NOTFVTPL", "TRADE_FINLIAB")):
+        ambiguous += ["TRADE_FINLIAB_NOTFVTPL", "TRADE_FINLIAB"]
     if kind == "BBALANCE" and sum(number(row.get(k)) is not None and number(row.get(k)) > 0
                                   for k in ("CD_NOTE_PAYABLE", "DEPOSIT_CERTIFICATE")) > 1:
         ambiguous += ["CD_NOTE_PAYABLE", "DEPOSIT_CERTIFICATE"]
@@ -109,7 +113,8 @@ def wide_debt(row, template, failure=""):
         if not proof:
             reason = "零值或空债务字段不足以确认无债务；缺少完整非借款负债勾稽"
     excluded = [dict(code=k, name=n, amount=number(row[k]), reason=EXCLUSION_REASON)
-                for k, n in (("NOTE_PAYABLE", "应付票据"), ("LONG_PAYABLE", "长期应付款"))
+                for k, n in (("NOTE_PAYABLE", "应付票据"), ("LONG_PAYABLE", "长期应付款"),
+                             ("TRADE_FINLIAB_NOTFVTPL", "交易性金融负债；仅参与负债勾稽"))
                 if number(row.get(k)) not in (None, 0)]
     if excluded and proof:
         proof, reason = None, "无正额明确有息科目，且存在有息属性未确认的排除项；不能确认零债务"

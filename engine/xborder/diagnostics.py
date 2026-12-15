@@ -42,8 +42,8 @@ def _growth_series(history: CompanyHistory, field: str) -> list[float]:
     for previous, current in zip(years, years[1:]):
         if field == "revenue" and current.year != previous.year + 1:
             continue
-        old = getattr(previous, field)
-        new = getattr(current, field)
+        old = history.comparable(previous, field)
+        new = history.comparable(current, field)
         if old not in (None, 0) and new is not None:
             values.append(float(new) / float(old) - 1.0)
     return values
@@ -67,8 +67,8 @@ def _cagr_over_last(history: CompanyHistory, field: str, periods: int) -> float 
 def _latest_growth(history: CompanyHistory, field: str) -> float | None:
     if len(history.years) < 2:
         return None
-    previous = getattr(history.years[-2], field)
-    latest = getattr(history.years[-1], field)
+    previous = history.comparable(history.years[-2], field)
+    latest = history.comparable(history.years[-1], field)
     if previous in (None, 0) or latest is None:
         return None
     return float(latest) / float(previous) - 1.0
@@ -80,7 +80,8 @@ def eps_bridge(history: CompanyHistory) -> dict[str, Any]:
     if len(history.years) < 2:
         return {}
     previous, latest = history.years[-2], history.years[-1]
-    if not previous.eps or not latest.eps:
+    eps_growth = _latest_growth(history, "eps")
+    if eps_growth is None:
         return {}
     revenue_growth = (
         latest.revenue / previous.revenue - 1.0
@@ -92,12 +93,8 @@ def eps_bridge(history: CompanyHistory) -> dict[str, Any]:
         if previous.net_margin and latest.net_margin
         else None
     )
-    share_effect = (
-        previous.shares / latest.shares - 1.0
-        if previous.shares and latest.shares
-        else None
-    )
-    eps_growth = latest.eps / previous.eps - 1.0
+    old, new = (history.comparable(y, "shares") for y in (previous, latest))
+    share_effect = old / new - 1.0 if old and new else None
     known = [value for value in (revenue_growth, margin_growth, share_effect) if value is not None]
     residual = eps_growth - sum(known) if known else None
     return {

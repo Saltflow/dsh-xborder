@@ -91,11 +91,16 @@ class EtfProvider:
                 headers={"Referer": "https://fund.eastmoney.com/"},
             ).payload
             data = payload.get("Datas") if isinstance(payload, dict) else None
+            reason = "基金接口缺少有效资料或代码"
         except DataUnavailable:
             data = None
+            reason = "基金接口不可用"
         if isinstance(data, dict) and data.get("FCODE"):
             return data
-        return self._fund_profile_html(code)
+        profile = self._fund_profile_html(code)
+        return {**profile, "profile_fallback": dict(reason=reason, original=FUND_BASIC_URL,
+                source=FUND_F10_URL.format(code=code), retrieved=date.today().isoformat(),
+                affected=["跟踪指数身份", "三档估值", "覆盖评级"])}
 
     def _fund_profile_html(self, code: str) -> dict[str, Any]:
         if self.cache.offline:
@@ -120,6 +125,10 @@ class EtfProvider:
             cell = node.find_next_sibling("td")
             return cell.get_text(strip=True) if cell is not None else ""
 
+        from .etf_series import SERIES
+        if any(key[:6] == code for key in SERIES):
+            if not value("基金代码").startswith(code + "（主代码）") or not soup.title or f"({code})" not in soup.title.get_text():
+                raise DataUnavailable(f"东方财富 F10 主代码与 {code} 无法核对")
         name = value("基金简称")
         fund_type = value("基金类型")
         tracking = value("跟踪标的")
@@ -385,7 +394,7 @@ class EtfProvider:
             return f"{code}.CSI"
         return f"{code}.SH"
 
-    def _index_history(self, index_code: str) -> list[dict[str, Any]]:
+    def _index_history(self, index_code: str, *, trace=None) -> list[dict[str, Any]]:
         """Seven years of daily close/PE/PB/ROE from Jiucaishuo."""
 
         if self.cache.offline:
@@ -395,7 +404,7 @@ class EtfProvider:
         response = requests.post(
             INDEX_DATA_URL,
             json={
-                "code": self._funddb_code(index_code),
+                "code": trace["request_code"] if trace is not None else self._funddb_code(index_code),
                 "start_time": start.isoformat(),
                 "end_time": today.isoformat(),
             },
@@ -411,7 +420,14 @@ class EtfProvider:
             raise DataUnavailable(f"指数历史估值接口不可用：{index_code}")
         payload = response.json()
         table = payload.get("data") if isinstance(payload, dict) else None
-        if not isinstance(table, list) or len(table) < 2:
+        if trace is not None:
+            import hashlib
+            if not isinstance(table, list) or not table or table[0][:5] != ["日期", "收盘价", "pe", "pb", "roe"]:
+                raise DataUnavailable("指数接口缺少日期、收盘价、PE、PB 或 ROE 列")
+            trace.update(columns=table[0], row_count=len(table)-1,
+                         history_sha256=hashlib.sha256(response.content).hexdigest(),
+                         last_date=max((str(v[0]) for v in table[1:]), default=None))
+        elif not isinstance(table, list) or len(table) < 2:
             raise DataUnavailable(f"指数 {index_code} 无历史估值数据")
         header = [str(item) for item in table[0]]
         rows: list[dict[str, Any]] = []
@@ -438,7 +454,10 @@ class EtfProvider:
                 }
             )
         rows.sort(key=lambda row: row["date"])
-        if not rows:
+        if trace is not None:
+            if len({r["date"] for r in rows}) != len(rows):
+                raise DataUnavailable("指数日线日期重复")
+        elif not rows:
             raise DataUnavailable(f"指数 {index_code} 历史 PE 为空（可能为非股票指数）")
         return rows
 
@@ -468,6 +487,7 @@ class EtfProvider:
             annual.append(
                 {
                     "year": year,
+                    "sample_days": len({v["date"] for v in values if v["pb"]}),
                     "close": close,
                     "pe": pe,
                     "pb": pb,
@@ -492,6 +512,14 @@ class EtfProvider:
 
     def fetch_index_metrics(self, company) -> dict[str, Any]:
         code = company.key.split(".")[0]
+        from .etf_series import SERIES, fetch, receipt
+        if company.key in SERIES:
+            self.series = receipt(company.key)
+            try:
+                profile = None if "listing" in self.series else self.fund_profile(code)
+                return fetch(self, company, profile, self.series)
+            except (requests.RequestException, ValueError, KeyError, TypeError, IndexError, AttributeError) as exc:
+                raise DataUnavailable(f"{self.series['request_code']} 数据来源失败或结构无效（{type(exc).__name__}）") from exc
         profile = self.fund_profile(code)
         raw_index = str(profile.get("INDEXCODE") or "").strip()
         index_name = str(
@@ -500,7 +528,6 @@ class EtfProvider:
             or profile.get("BENCH")
             or ""
         ).strip()
-        fund_name = str(profile.get("SHORTNAME") or company.name)
         if raw_index:
             index_code = raw_index.zfill(6)
             if not index_code.isdigit():
@@ -512,6 +539,11 @@ class EtfProvider:
             raise DataUnavailable(f"{code} 未披露跟踪指数，无法做成分股聚合")
 
         rows = self._index_history(index_code)
+        return self._metrics(company, profile, index_code, index_name, rows, None)
+
+    def _metrics(self, company, profile, index_code, index_name, rows, dividend_yield, *, splits=None):
+        code = company.key.split(".")[0]
+        fund_name = str(profile.get("SHORTNAME") or company.name)
         annual = self._annual_history(rows)
         current = rows[-1]
         current_pe = current["pe"]
@@ -596,8 +628,10 @@ class EtfProvider:
             warnings.append(
                 "当前 PE 与 7 年中位 PE 偏离超过 50%；情景价格区间会较宽，需结合盈利质量复核"
             )
-        dividend_yield = self._index_dividend_yield(index_code)
-        splits = self._fund_splits(code)
+        if dividend_yield is None:
+            dividend_yield = self._index_dividend_yield(index_code)
+        if splits is None:
+            splits = self._fund_splits(code)
         if splits:
             warnings.append(
                 "基金发生过份额拆分：历史回报已按拆分比例复权；当前价/PE 不受影响"
@@ -646,6 +680,9 @@ class EtfProvider:
             )
         return {
             "fund_code": code,
+            "profile_code": profile.get("FCODE"),
+            "profile_fallback": profile.get("profile_fallback"),
+            "yield_retrieved": date.today().isoformat() if dividend_yield is not None else None,
             "fund_name": fund_name,
             "fund_type": str(profile.get("FTYPE") or ""),
             "index_code": index_code,

@@ -524,14 +524,7 @@ def test_repository_load_company_preserves_anomalous_share_field(
         def at(self, target):
             return None
 
-    class FakeYahoo:
-        def chart(self, symbol, range_="10y"):
-            return FakeChart()
-
-        def fx_rate(self, from_currency, to_currency, at=None):
-            return 1.0
-
-    repo.yahoo = FakeYahoo()
+    monkeypatch.setattr(repo, "_listing_quote", lambda listing: (FakeChart(), {}))
     history = repo.load_company(company)
 
     assert history.latest.shares == pytest.approx(A_SHARE_CAPITAL_FIELD)

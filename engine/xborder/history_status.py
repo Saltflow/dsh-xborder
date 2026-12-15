@@ -41,7 +41,7 @@ def history_status(company, years=None, as_of=None):
     tier, note = ("7+", "沿用现有窗口") if count >= 7 else (
         ("5-6", "历史不足：历史缩短，按实际窗口计算") if count >= 5 else
         ("3-4", "历史不足：低置信度；仅计算有效样本支持的指标，估值仍需通过既有模型必需字段门槛") if count >= 3 else
-        ("<3", "历史不足：完整可比年度少于 3 年，不自动生成三情景估值；保留公司资料和已有财务"))
+        ("<3", "历史不足：完整可比年度少于 3 年，专用模型历史窗口不足；估值是否降级及所用假设见当前报告，保留已有财务"))
     result.update(history_years_available=count, history_insufficient=count < 7,
                   history_tier=tier, history_note=note, comparable_years=complete,
                   history_count_basis="当前历史窗口内，具有收入与净利润且已结束的独立完整年度；不要求盈利，不以缺失行补数")

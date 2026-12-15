@@ -152,7 +152,7 @@ def terminal_value_at_horizon(projection: Projection, hurdle: float) -> float | 
             return None
         return 0.0  # User-approved finite window; no book recovery or perpetuity.
     growth = projection.perpetual_growth
-    if projection.terminal_mode == "holding":
+    if projection.terminal_mode == "perpetual" and projection.bridge.get("profile") == "holding":
         recurring = projection.bridge["next_cash_per_share"]
         return recurring / (hurdle - growth) if hurdle > growth and recurring >= 0 else None
     if projection.terminal_mode == "tech_cycle":

@@ -41,9 +41,23 @@ def _build_etf_bundle(
 
     company = target.company
     metrics: dict[str, object] = {}
+    import json
+    from .providers.etf_series import SERIES, validate
+    provider = EtfProvider(repo.cache)
+    anchor = target.current_price
     try:
-        metrics = EtfProvider(repo.cache).fetch_index_metrics(company)
-    except (DataUnavailable, ValueError, KeyError) as exc:
+        metrics = provider.fetch_index_metrics(company)
+        if company.key in SERIES:
+            anchor = validate(target, metrics)
+            target.source_notes.pop("index_rejection", None)
+            if metrics["series"].get("anchor") and not target.source_notes.get("price_provider"):
+                target.source_notes["price"] = (
+                    f"Yahoo Finance chart: {company.yahoo}；adjusted close 用于历史全收益，当前价只作比较")
+    except (DataUnavailable, ValueError, KeyError, TypeError, IndexError) as exc:
+        if company.key in SERIES:
+            evidence = getattr(provider, "series", None) or metrics.get("series") or {}
+            target.source_notes["index_rejection"] = json.dumps(
+                dict(evidence, status="rejected", reason=str(exc)), ensure_ascii=False)
         reason = f"ETF 指数估值数据不可用：{exc}"
         return ReportBundle(
             hurdles=settings.hurdles, forecast_years=settings.forecast_years,
@@ -84,9 +98,11 @@ def _build_etf_bundle(
 
     current = float(target.current_price or 0)
     current_pe = float(metrics.get("pe") or 0)
-    eps0 = current / current_pe if current_pe > 0 else 0.0
+    eps0 = float(anchor or 0) / current_pe if current_pe > 0 else 0.0
     payout = metrics.get("payout")
     cf0 = eps0 * float(payout) if payout is not None else None
+    if company.key == "VOO":
+        cf0 = metrics["series"]["cash"]["cf0"]
     scenarios = metrics.get("scenarios") or {}
     if current <= 0 or current_pe <= 0 or eps0 <= 0 or cf0 is None or cf0 <= 0:
         reason = "ETF 价格/PE 缺失，或派息率缺失/非正，无法建立正的股息现金流；未假定100%派息"
@@ -190,6 +206,7 @@ def _build_etf_bundle(
             implied_exit_multiple=None,
             implied_roe=None,
             warnings=[
+                "美元实派与扣除跟踪损耗的指数分派估算取低" if company.key == "VOO" else
                 "ETF 使用可分配利润 = 指数 EPS × 派息率作为永续现金流；"
                 "避免把全部利润和留存增长同时计入（双重计算）",
                 *metrics.get("warnings", []),
@@ -305,7 +322,8 @@ def _build_etf_bundle(
     else:
         metrics["total_return_cagr"] = None
     metrics["annual"] = annual_metrics
-    metrics["return_basis"] = "ETF adjusted close（分红再投资 + 份额拆分复权）"
+    metrics["return_basis"] = ("ETF adjusted close（分红再投资 + 份额拆分复权）" if adjusted else
+                               "复权序列不可用，历史全收益留空")
     if split_events:
         metrics["split_note"] = "；".join(
             f"{day.isoformat()} 1:{ratio:g}" for day, ratio in split_events
@@ -351,7 +369,10 @@ def _build_etf_bundle(
         "ETF 三情景来自 7 个完整年度的历史 ROE 低2/中3/高2，乘以留存率得到可持续"
         "利润增长；不再用单点当前 PE 代表全部估值。",
         f"ETF 采用永续 DCF：预测前 {horizon} 年股息，再按各情景的稳态增长率估算后续分配。",
-        "每份 ETF 的现金起点等于指数利润代理（ETF 报价 ÷ 指数 PE）乘以估算派息率。",
+        ("美元实派与扣除跟踪损耗的指数分派估算取低，仅扣一次。" if company.key == "VOO" else
+         "每份现金起点为折算指数敞口 ÷ 指数 PE × 派息率，基金报价只作比较。"
+         if metrics.get("series", {}).get("anchor") else
+         "每份 ETF 的现金起点等于指数利润代理（ETF 报价 ÷ 指数 PE）乘以估算派息率。"),
         "历史价格变化拆分为 PE 变化（估值扩张/收缩）与 EPS 变化（利润改善）；"
         "PE 抬升不等于盈利改善。",
         "ETF 不是企业内在价值或基金净值；指数股息率与历史估值来自第三方数据，"
@@ -414,10 +435,26 @@ def _build_etf_bundle(
 def load_data(company: Company, settings: Settings) -> dict:
     """Route REIT records before any company history or ETF loading."""
     repo = ResearchRepository(settings)
+    from .providers.etf_holdings import FUNDS, history as holdings_history
+    if company.key in FUNDS:
+        target = holdings_history(company, repo.cache)
+        return target.to_dict()
+    if company.key == "518660.SS":
+        from .providers.gold_etf import history
+        return history(company, repo.cache).to_dict()
+    if company.key == "C38U.SI":
+        from .providers.sg_reit import observe
+        return observe(repo.cache)
     if company.is_reit:
         from .providers.reit import ReitProvider
         return ReitProvider(repo.cache).load(company).to_dict()
-    return repo.load_company(company).to_dict()
+    history = repo.load_company(company)
+    payload = history.to_dict()
+    if company.yahoo in repo.quotes.traces:
+        repo.quotes.disclose(company.yahoo, history.current_price_date, "目标", history.source_notes,
+                             has_tsr=history.tsr is not None)
+        payload["caveats"].extend(repo.quotes.notices)
+    return payload
 
 
 def build_bundle(
@@ -428,19 +465,35 @@ def build_bundle(
     auto_peers: list[Company] | None = None,
     overrides: dict[str, float] | None = None,
     driver_overrides: dict[str, float] | None = None,
+    export_profile: dict | None = None,
 ) -> ReportBundle:
     from .providers.reit import reit_candidate
-    if isinstance(target_key, str) and reit_candidate(target_key):
+    from .usability import POLICY
+    from .providers.etf_holdings import FUNDS, history as holdings_history, uses_holdings
+    if isinstance(target_key, str) and (reit_candidate(target_key) or target_key.upper() in
+                                        ("518660", "518660.SS", "520550", "520650", "588510", *FUNDS)):
         from .autoprovider import resolve_target
         target_key, _ = resolve_target(target_key, settings)
     if isinstance(target_key, Company) and target_key.is_reit:
         raise DataUnavailable("REIT本轮仅支持 xborder data <code>；未实现报告或估值")
     repo = ResearchRepository(settings)
+    if isinstance(target_key, Company) and uses_holdings(target_key):
+        from .etf_lookthrough import REFERENCE_FUNDS, build
+        return build(holdings_history(target_key, repo.cache), repo.cache, settings,
+                     reference=target_key.key in REFERENCE_FUNDS)
+    if isinstance(target_key, Company) and target_key.key == "518660.SS":
+        from .providers.gold_etf import build, history
+        return build(history(target_key, repo.cache), repo.cache, settings)
     target, peers, selection_notes = repo.load_bundle(
         target_key, explicit_peers, auto_peers
     )
+    price_notices = getattr(getattr(repo, "quotes", None), "notices", [])
+    if target.company.key == "G3B.SI":
+        from .etf_reference import build_sg
+        return build_sg(target, repo.cache, settings)
     if target.company.is_etf:
-        return _build_etf_bundle(target, repo, settings, selection_notes)
+        from .providers.etf_series import checked_bundle
+        return checked_bundle(_build_etf_bundle(target, repo, settings, selection_notes))
     from .history_status import history_status, history_status_text
     history = history_status(target.company, target.years)
     target.source_notes["listing_history"] = history_status_text(history)
@@ -451,8 +504,12 @@ def build_bundle(
     # FX-dependent price/valuation calculation.
     known_currency = (target.company.financial_currency or "").strip().upper() in cny_per_unit()
     if short_history or not known_currency or not target.fx_current:
-        from .diagnostics import growth_diagnostics
+        if export_profile is not None:
+            from .export import ExportError
+
+            raise ExportError("error", "override_not_applied", "历史期间、币种或汇率不足，无法建立指定模型")
         from .caveats import growth_caveat
+        from .diagnostics import growth_diagnostics
         diagnostics = growth_diagnostics(target, require_revenue=target.company.sector != "financial")
         caveats = ([growth_caveat(target, diagnostics)] if target.company.sector != "financial"
                    and diagnostics.get("base_growth") is None else [])
@@ -486,6 +543,7 @@ def build_bundle(
             f"{key}: {value}" for key, value in target.source_notes.items()
         )
         return ReportBundle(
+            availability_policy=POLICY,
             hurdles=settings.hurdles, forecast_years=settings.forecast_years,
             target=target,
             peers=peers,
@@ -493,7 +551,7 @@ def build_bundle(
                 sector=target.company.sector, base={}, low={}, high={}
             ),
             valuations={},
-            diagnostics=diagnostics, caveats=caveats,
+            diagnostics=diagnostics, caveats=[*price_notices, *caveats],
             selection_notes=selection_notes,
             generated_at=date.today(),
             data_notes=data_notes,
@@ -524,15 +582,31 @@ def build_bundle(
             status="not_applicable", reason="控股回款不按合并收入增长或净利率外推"))
     else:
         assumptions = derive_assumptions(target, settings, event_set)
+    if export_profile is not None:
+        from .export_profile import driver_inputs
+
+        if overrides or driver_overrides:
+            raise ValueError("正式配方不能与其他覆盖混用")
+        driver_overrides = driver_inputs(export_profile, industry)
+    from .tech_cycle import applies as tech_applies
+    if tech_applies(target.company,industry) and target.company.market=='HK' and any(
+            y.cfo is None or y.capex is None or y.cfo<y.capex for y in target.years[-3:]):
+        from .tech_cash_source import apply as supplement_cash
+        supplement_cash(target,repo.cache)
+        assumptions=derive_assumptions(target,settings,event_set)
     refusals = [c for c in assumptions.diagnostics.get("caveats", []) if c["action"] == "pause_valuation"]
     if "available_cash_fin" in (driver_overrides or {}):
         refusals = [c for c in refusals if c["code"] != "A03"]
     if refusals:
+        if export_profile is not None:
+            from .export import ExportError
+
+            raise ExportError("error", "override_not_applied", " ".join(c["user_text"] for c in refusals))
         reason = " ".join(c["user_text"] for c in refusals)
-        return ReportBundle(target=target, peers=peers, assumptions=assumptions, valuations={},
+        return ReportBundle(availability_policy=POLICY, target=target, peers=peers, assumptions=assumptions, valuations={},
             selection_notes=selection_notes, generated_at=date.today(), data_notes=[reason],
             risks=risks_for(target.company), model_failure=[reason],
-            diagnostics=assumptions.diagnostics, caveats=assumptions.diagnostics["caveats"],
+            diagnostics=assumptions.diagnostics, caveats=[*price_notices, *assumptions.diagnostics["caveats"]],
             cache_manifest=repo.cache.manifest(), events=event_set.to_dict(),
             industry=industry,
             driver_model={"profile": industry.get("profile"), "status": "unavailable", "reason": reason, "scenarios": {}},
@@ -540,11 +614,23 @@ def build_bundle(
     if overrides:
         assumptions = apply_overrides(assumptions, overrides)
     sg_financial = target.company.market == "SG" and target.company.is_financial
+    if not (sg_financial or overrides or driver_overrides or export_profile):
+        from .sales import activate
+        activate(target, industry, assumptions, settings.forecast_years)
     if sg_financial and industry.get("profile") == "generic":
         driver_model = dict(profile="generic", status="unavailable", scenarios={},
                             reason="SG 金融公司缺少可核验的金融专用模型/KPI；未使用工业 statement 路径")
     else:
         driver_model = build_driver_model(target, industry, assumptions, settings.forecast_years, overrides=driver_overrides)
+        if export_profile is not None:
+            from .export import ExportError
+
+            if not driver_model or driver_model.get("status") != "ok" or driver_model["profile"] != "oil_gas":
+                raise ExportError("error", "override_not_applied",
+                                  (driver_model or {}).get("reason") or "未建立指定油气模型")
+            driver_model["requires_specialized_model"] = True
+            for scenario in driver_model["scenarios"].values():
+                scenario["calibration"]["price"] = "用户指定显式期实现油价，按最近披露的实现油价折算"
     if sg_financial and industry.get("profile") == "bank" and driver_model is None:
         driver_model = dict(profile="bank", profile_label="银行", status="unavailable", scenarios={},
                             reason="银行模型入口停止：季度NIM、信用减值及平均贷款等经营 KPI 未核验；未用工业财务代理替代")
@@ -554,6 +640,7 @@ def build_bundle(
         assumptions.rationale = driver_model["scenarios"].get("base", {}).get("calibration", {})
     if (driver_model or {}).get("profile") == "tech_cycle":
         from dataclasses import replace
+
         from .tech_research import HORIZON
         settings = replace(settings, forecast_years=HORIZON)
         assumptions.fixed["forecast_years"] = HORIZON
@@ -676,6 +763,7 @@ def build_bundle(
     dual = repo.dual_listing_snapshot(target.company)
 
     return ReportBundle(
+        availability_policy=POLICY,
         hurdles=settings.hurdles, forecast_years=settings.forecast_years,
         target=target,
         peers=peers,
@@ -687,6 +775,7 @@ def build_bundle(
         risks=risks_for(target.company),
         model_failure=model_failure,
         dual_listing=dual,
+        caveats=list(price_notices),
         sensitivity=sens,
         heatmap=heatmap,
         events=event_set.to_dict(),

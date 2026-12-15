@@ -130,11 +130,12 @@ def test_sg_financial_report_stops_without_industrial_fallback(sg_source, monkey
         return original_panel(target, peers, provider)
     monkeypatch.setattr(pipeline, "build_industry_panel", panel)
     bundle = pipeline.build_bundle(company, Settings(offline=True))
-    assert bundle.driver_model["profile"] == profile
-    assert bundle.driver_model["status"] == "unavailable" and bundle.valuations == {}
-    assert "工业" in bundle.driver_model["reason"]
+    assert bundle.driver_model["profile"] == 'statement'
+    assert bundle.driver_model["status"] == "ok" and len(bundle.valuations) == 3
+    original=next(c for c in bundle.caveats if c['code']=='D02')['source_detail']
+    assert original['original_model']==profile and "工业" in original['original_reason']
     if profile == "bank":
-        assert "NIM" in bundle.driver_model["reason"]
+        assert "NIM" in original['original_reason']
     from xborder.report import render_report
     markdown = render_report(bundle)
     assert "millions SGD" in markdown and "January - December" in markdown

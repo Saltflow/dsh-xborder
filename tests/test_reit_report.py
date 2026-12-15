@@ -21,6 +21,83 @@ def fixture():
     return data, evidence
 
 
+@pytest.fixture
+def income_case():
+    """Controlled quote with the three historical fixture amounts, all in memory."""
+    from tests.test_export_common import inputs
+
+    data, evidence = fixture()
+    data.fund.code = "508091"
+    data.as_of = "2026-12-12"
+    data.fund.quote = dict(price="4.746", currency="CNY", timestamp="2026-12-11T06:56:41Z")
+    data.sources = []
+    result = build(data, evidence)
+    result["income"] = inputs("reit")["raw"]["income"]
+    for row in result["income"].values():
+        row["rate"] = row["per_unit"] / result["price"]
+    return result
+
+
+def headline(report):
+    line, = [s for s in report.splitlines() if s.startswith("**分派率主口径**")]
+    assert report.index("## 三口径分派率") < report.index(line) < report.index("| 口径 | 每份金额")
+    return line
+
+
+def test_primary_ttm_matches_export_and_keeps_interval_cash_supplementary(income_case):
+    from xborder import __version__
+    from xborder.export import project_envelope
+
+    before = json.dumps(income_case).encode()
+    report = render_reit_report(income_case)
+    assert json.dumps(income_case).encode() == before
+    envelope = project_envelope(income_case, raw_bytes=before, markdown=report.encode(),
+                                raw_path="bundle.json", markdown_path="report.md", producer_version=__version__)
+    rows = envelope["reit"]["income"]
+    assert set(rows) == {"annual_available", "historical_paid", "forward_12m"}
+    annual = rows["annual_available"]
+    main = headline(report)
+    assert "年化可供分配率（TTM）" in main and "非估算" in main
+    assert "5.59%" == f"{annual['rate']:.2%}" and "5.59%" in main and "0.2651 元" in main
+    assert "2025-10-01 至 2026-09-30" in main and "reported_ttm" in main and annual["basis"] in main
+    assert "4.40%" not in main and "5.03%" not in main
+    assert "| 历史实派率（非 TTM、未年化） | 0.2087 | 4.40% | 2026-01-01 至 2026-09-30" in report
+    assert "observed_interval_not_ttm" in report and "5.03%" in report
+
+
+@pytest.mark.parametrize("change", [{"rate": None}, {"status": "unavailable"}, {"status": "unknown"}])
+def test_primary_forecast_explains_why_and_when(income_case, change):
+    income_case["income"]["annual_available"].update(change)
+    main = headline(render_reit_report(income_case))
+    assert "可供分配率不可用" in main and "未来12个月预测分派率（条件估算，非已实现）" in main
+    assert "5.03%" in main and "0.2386 元" in main and "2026-12-12 至 2027-12-12" in main
+    assert "conditional_calendar_estimate" in main and income_case["income"]["forward_12m"]["basis"] in main
+
+
+def test_no_primary_even_with_observed_cash(income_case):
+    for key in ("annual_available", "forward_12m"):
+        income_case["income"][key]["rate"] = None
+    report = render_reit_report(income_case)
+    main = headline(report)
+    assert "TTM 可供分配与未来12个月预测均不可用，不提供主口径分派率" in main
+    assert "%" not in main and "4.40%" in report
+
+
+@pytest.mark.parametrize("status", ["annualized_estimate", "annualized_reference"])
+def test_primary_annualization_identifies_estimate(income_case, status):
+    income_case["income"]["annual_available"].update(
+        status=status, estimated=True, period_start="2026-04-01", basis="受控半年现金按天数外推")
+    main = headline(render_reit_report(income_case))
+    assert "5.59%" in main and "年化估算，非四季实绩" in main and status in main
+    assert "2026-04-01 至 2026-09-30" in main and "受控半年现金按天数外推" in main
+
+
+def test_primary_zero_is_not_missing(income_case):
+    income_case["income"]["annual_available"].update(per_unit=0, rate=0)
+    main = headline(render_reit_report(income_case))
+    assert "0.00%" in main and "reported_ttm" in main and "预测" not in main
+
+
 def test_manual_quarterly_growth_provenance_preserves_automatic_gate_and_prices():
     from tests.test_reit_growth import quarters
     from xborder.reit_report import attach_growth_provenance
@@ -136,6 +213,7 @@ def test_no_quarter_report_has_only_identity_rights_and_reason():
     result = build(data, evidence)
     markdown = render_reit_report(result)
     assert "拒绝估值" in markdown and "身份与募集资料来源" in markdown
+    assert "不提供主口径分派率" in markdown
     assert "## 三口径" not in markdown and "IRR" not in markdown
     assert all(item["lifecycle"] is None for item in result["residual_sensitivity"]["scenarios"].values())
 

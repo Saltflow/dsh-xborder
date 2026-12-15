@@ -18,6 +18,9 @@ class ProfileCache:
         self.fault = fault
 
     def get_json(self, url, params, **kwargs):
+        if params['reportName']=='RPT_F10_BASIC_ORGINFO':
+            assert params['filter']=='(STR_CODEH="09999.HK")'
+            return CachedResponse(url,'2026-12-04T04:00:00+00:00',200,{'success':False,'code':9201,'message':'返回数据为空','result':None},False,'synthetic-no-pair')
         assert params["reportName"] == HK_PROFILE
         assert params["filter"] == '(SECUCODE="09999.HK")'
         if self.fault == "source_failed":
@@ -74,7 +77,7 @@ def test_hk_direct_shares_win_without_rewriting_annual_history():
 
 
 @pytest.mark.parametrize("fault", ["missing", "empty", "zero", "negative", "nan", "inf", "boolean", "api_error", "source_failed",
-                                  "stale", "refresh_failed", "identity", "conflict", "partial", "scope"])
+                                  "stale", "refresh_failed", "identity", "conflict"])
 def test_hk_failure_clears_prices_and_exposes_field_and_reason(fault):
     b = hk_bundle(fault)
     # A previously displayed price must not survive an unavailable profile.

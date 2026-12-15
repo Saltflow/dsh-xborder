@@ -52,12 +52,8 @@ def test_pipeline_json_report_remove_all_valuation_outputs(monkeypatch, theta):
     monkeypatch.setattr(ResearchRepository, "dual_listing_snapshot", lambda *a: None)
     bundle = build_bundle(h.company, Settings(offline=True))
     data, report = _bundle_json(bundle), render_report(bundle)
-    assert data["valuation_basis"] == data["driver_model"]["status"] == "growth_unmodelled"
-    assert not data["valuations"] and not data["driver_model"]["projections"]
-    assert not data["driver_model"]["dcf_paths"] and not data["sensitivity"]
-    assert not data["charts"]["valuation"]["available"]
-    assert not set(data["price_range"]) & {"low", "base", "high", "paths"}
-    assert data["tech_implied_growth"]["implied_g1"] is not None
-    assert "模型无法为该增速提供可解释价格" in report and "ASP" in report
-    assert "growth_unmodelled" in report and "现价隐含 g1" in report
-    assert all(word not in report for word in ("7%", "买入价", "对应价区间", "单点值", "| —"))
+    assert data['valuation_basis']=='statement_proxy' and data['driver_model']['profile']=='statement'
+    assert len(data['valuations'])==3 and data['quality']['status']=='degraded'
+    d=next(c for c in data['caveats'] if c['code']=='D02')
+    assert d['source_detail']['original_model']=='tech_cycle' and d['reason']
+    assert d['user_text'] in report and '财务代理' in report
