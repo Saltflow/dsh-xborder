@@ -217,3 +217,24 @@ def test_reference_missing_or_conflict(monkeypatch, sg, field, value):
     else:
         obj[key] = value
     stopped(b)
+
+
+def test_sgx_half_day_requires_two_closed_bars(monkeypatch):
+    from datetime import datetime
+
+    b = sample(monkeypatch, True)
+    series = b.quality["evidence"]["series"]
+    tick, idx = series["quote"], series["index_quote"]
+    end = datetime.fromisoformat(DAY+"T12:16:00+08:00")
+    period = {"currentTradingPeriod": {"regular": {"end": int(end.timestamp())}}}
+    for row, clock in ((tick, "11:57:04"), (idx, "12:20:00")):
+        row.update(close_time=f"{DAY}T{clock}+08:00", retrieved=DAY+"T04:30:00+00:00",
+                   **foreign.sg_session(period, end))
+    assert _bundle_json(b)["quality"]["grade"] == "B" and "半日市" in render_report(b)
+    tick["retrieved"] = DAY+"T04:15:59+00:00"
+    assert _bundle_json(b)["quality"]["grade"] == "C"
+    tick["retrieved"] = idx["retrieved"]
+    idx.pop("half_day_end")
+    assert _bundle_json(b)["quality"]["grade"] == "C"
+    assert foreign.sg_session(period, end.replace(day=10)) == {}
+    assert not foreign.sg_closed(end, tick["retrieved"], {})

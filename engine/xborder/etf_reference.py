@@ -74,10 +74,12 @@ def sg_values(t, e, result, rates):
             and e["unit"] == "SGD/份" and e["local_fx"] == 1 and e["splits"] == []
             and e["index_code"] == "STI" and e["request_code"] == idx["symbol"] == "^STI",
             "G3B 派息柜台、分派单位、币种或 STI 身份冲突")
+    require(idx.get("half_day_end") == tick.get("half_day_end"), "基金与指数收市时段不一致")
     for row in (idx, tick):
         source(row, foreign.CHART.format(symbol=row["symbol"]), day)
         stamp = datetime.fromisoformat(row["close_time"])
-        require(idx["zone"] == "Asia/Singapore" and stamp.date() == day and stamp.hour >= 17
+        require(idx["zone"] == "Asia/Singapore" and stamp.date() == day
+                and foreign.sg_closed(stamp, row["retrieved"], row)
                 and stamp.utcoffset() == stamp.astimezone(ZoneInfo(idx["zone"])).utcoffset()
                 and stamp <= datetime.now(ZoneInfo(idx["zone"])), "收市时点或时区冲突")
     require(tick["observed"] == e["observed"] == str(day) and tick["price"] == t.current_price
@@ -198,6 +200,8 @@ def report(b):
     elif b.target.company.key == SG:
         e = q["evidence"]["series"]
         m, s = e["manager"], e["yield_sheet"]
+        if e["quote"].get("half_day_end"):
+            lines.append("SGX 半日市，基金与 STI 日线均在新加坡时间 12:16 收市后取得，末笔时间可早于收市。")
         lines += [f"SGX G3B 派息类，SG1X52941694。基金 {e['quote']['close_time']}，STI {e['index_quote']['close_time']}。",
                   "STI 七个年度的收盘样本数 / 年末点位（仅作历史门槛） " +
                   "、".join(f"{y} 年 {n} / {e['year_ends'][y][1]:.2f}" for y, n in e["close_days"].items()),

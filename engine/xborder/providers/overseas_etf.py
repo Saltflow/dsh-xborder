@@ -32,6 +32,28 @@ def check(ok, reason):
         raise DataUnavailable(reason)
 
 
+# https://www.sgx.com/securities/trading — half days end at 12:16 SGT.
+# A thin ETF's last trade can precede the close. Only trust the completed
+# same-day session supplied by the feed, with an independently checked daily bar.
+def sg_session(meta, stamp):
+    period = meta.get("currentTradingPeriod", {}).get("regular", {})
+    if not period.get("end"):
+        return {}
+    end = datetime.fromtimestamp(period["end"], ZoneInfo("Asia/Singapore"))
+    if end.date() == stamp.date() and end.strftime("%H:%M:%S") == "12:16:00":
+        return {"half_day_end": end.isoformat()}
+    return {}
+
+
+def sg_closed(stamp, retrieved, session):
+    if not session.get("half_day_end"):
+        return stamp.hour >= FUNDS["G3B.SI"]["close_hour"]
+    end = stamp.replace(hour=12, minute=16, second=0, microsecond=0)
+    fetched = datetime.fromisoformat(retrieved.replace("Z", "+00:00"))
+    return (session["half_day_end"] == end.isoformat() and fetched.tzinfo is not None
+            and stamp.hour >= 9 and max(stamp, end) <= fetched <= datetime.now(ZoneInfo("Asia/Singapore")))
+
+
 def quote(symbol, cache):
     f = FUNDS[symbol]
     zone = ZoneInfo(f["zone"])
@@ -47,11 +69,14 @@ def quote(symbol, cache):
     day, price = stamp.date(), meta["regularMarketPrice"]
     dates = [datetime.fromtimestamp(v, zone).date() for v in result["timestamp"]]
     closes = result["indicators"]["quote"][0]["close"]
-    check(day == dates[-1] and stamp <= now and day.weekday() < 5 and stamp.hour >= f["close_hour"]
+    singapore = f["exchange"] == "SGX"
+    session = sg_session(meta, stamp) if singapore else {}
+    closed = sg_closed(stamp, response.retrieved_at, session) if singapore else stamp.hour >= f["close_hour"]
+    check(day == dates[-1] and stamp <= now and day.weekday() < 5 and closed
           and now.date() - day <= timedelta(days=4) and len(dates) == len(closes)
           and 0 < price and isclose(price, closes[-1], rel_tol=1e-6), "本地收盘时点、日线或报价冲突")
     evidence = dict(symbol=symbol, price=price, observed=day.isoformat(), close_time=stamp.isoformat(),
-                    source=response.url, retrieved=response.retrieved_at, sha256=response.sha256)
+                    source=response.url, retrieved=response.retrieved_at, sha256=response.sha256, **session)
     return result, dates, evidence
 
 
@@ -197,11 +222,14 @@ def inputs(cache, company, e):
                              for y in range(days[-1].year - 7, days[-1].year)})
         check(min(e["close_days"].values()) >= 60 and dates == sorted(set(dates)), "STI 缺七年合格收盘历史")
         stamp = datetime.fromtimestamp(meta["regularMarketTime"], ZoneInfo(f["zone"]))
-        check(stamp.date() == dates[-1] and 17 <= stamp.hour and stamp <= datetime.now(ZoneInfo(f["zone"]))
+        session = sg_session(meta, stamp)
+        check(stamp.date() == dates[-1] and sg_closed(stamp, r.retrieved_at, session)
+              and session.get("half_day_end") == tick.get("half_day_end")
+              and stamp <= datetime.now(ZoneInfo(f["zone"]))
               and isclose(meta["regularMarketPrice"], closes[-1], rel_tol=1e-6), "STI 收盘时点或价格无效")
         e.update(manager=amova(cache), yield_sheet=STI_YIELD.copy(), payments={d: v.copy() for d, v in PAYMENTS.items()},
                  index_quote=dict(source=r.url, retrieved=r.retrieved_at, sha256=r.sha256, close_time=stamp.isoformat(),
-                                  symbol=meta["symbol"], zone=meta["exchangeTimezoneName"], currency=meta["currency"]),
+                                  symbol=meta["symbol"], zone=meta["exchangeTimezoneName"], currency=meta["currency"], **session),
                  year_ends={}, yield_url=STI_YIELD["source"])
         for d, value in zip(dates, closes, strict=True):
             if value and value > 0:
