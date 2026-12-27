@@ -204,7 +204,8 @@ def quotes(market, p, locked):
             rows.append(dict(row, name=name, strategy=k, expiry=expiry))
     require(rows, "期限内缺同步盘口")
     omitted = [x["code"] for x in snap["chain"] if "reason" in x]
-    return dict(end=snap["end"], spot=spot, rows=rows, locked=locked, omitted=omitted)
+    details = {k: snap[k] for k in ("sampling", "history_end", "quote_time", "observed_at", "source", "max_age_seconds") if k in snap}
+    return dict(end=snap["end"], spot=spot, rows=rows, locked=locked, omitted=omitted, **details)
 
 
 def protect(req, market, source=PROJECT_ROOT / "data/holding_risk.json.gz"):
@@ -219,6 +220,8 @@ def protect(req, market, source=PROJECT_ROOT / "data/holding_risk.json.gz"):
         locked = req.get("locked", 0)
         require(type(locked) is int and locked >= 0 and market.symbol == t, "检查标的和可锁定份额")
         out = quotes(market, p, locked)
+        if out.get("sampling") == "intraday":
+            notes.append(f'盘中 {out["source"]} {out["quote_time"]}，按当天开仓。')
         notes.append(f"可锁定 {locked} 份。30–60 天，卖取买一、买取卖一，逐腿检查深度。仅展示最优或最接近的一档。")
         if out["omitted"]:
             notes.append(f"排除 {len(out['omitted'])} 个缺同步双边报价的标准合约，详见 JSON omitted。")

@@ -50,8 +50,38 @@ def describe_exclusions(result):
                                "可能遗漏更优组合。持仓、成交或整日清单缺失仍停止。详见排除明细。")
 
 
+def batch(req, market):
+    """One instrument per call, one immutable book for every rule in this sample."""
+    require(set(req) <= {"operation", "symbol", "requests", "sampling"}
+            and isinstance(req.get("requests"), list) and req["requests"], "检查批量参数")
+    if "sampling" in req:
+        from .option_live import prepare
+        prepare(market, req["sampling"])
+    results = []
+    for entry in req["requests"]:
+        require(isinstance(entry, dict) and set(entry) <= {"operation", "mode", "params", "locked"}
+                and (entry["operation"] == "value" or
+                     (entry["operation"] == "protect" and entry.get("mode") == "quote")),
+                "仅允许单笔和保护报价")
+        try:
+            results.append(research(dict(entry, symbol=market.symbol), market))
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            results.append(dict(status="error", reason=str(exc)))
+    return dict(operation="batch", symbol=market.symbol, results=results, notes=[],
+                status="incomplete" if any(x["status"] in ("error", "incomplete")
+                                           for x in results) else "ok")
+
+
 def research(req, market):
     op, symbol = req["operation"], req["symbol"]
+    if op == "batch":
+        return batch(req, market)
+    if "sampling" in req:
+        from .option_live import prepare
+        require(op == "value" or (op == "protect" and req.get("mode") == "quote"),
+                "自选采样仅用于单笔估值和保护报价")
+        req = req.copy()
+        prepare(market, req.pop("sampling"))
     if op == "protect":
         from .option_protection import protect
         return protect(req, market)
@@ -269,7 +299,11 @@ def command(args):
         finally:
             market.pool.shutdown()
         bundle = dict(options=result)
-        markdown = report(result)
+        if result["operation"] == "batch":
+            markdown = "\n\n".join(report(x) if x["status"] != "error" else
+                                    "期权估值不可用 · " + x["reason"] for x in result["results"])
+        else:
+            markdown = report(result)
         json.dumps(bundle, allow_nan=False)
         code = 3 if result["status"] == "incomplete" else 0
     except Exception as exc:

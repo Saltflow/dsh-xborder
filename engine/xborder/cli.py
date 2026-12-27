@@ -327,9 +327,9 @@ def _report(args: argparse.Namespace) -> int:
     expected = {"508091": "508091.SS", "508091.SS": "508091.SS", "BRK.B": "BRK-B", "BRK-B": "BRK-B"}
     if requested in expected and getattr(args, "residual_per_unit", None) is None and not any(
             getattr(args, k, None) for k in ("assumptions", "growth_from_quarters", "peers", "set", "driver", "tech_inputs")):
-        from .reference_report import load_reference, render
-        from .fund_coverage import coverage_text
         from .cache import DataUnavailable
+        from .fund_coverage import coverage_text
+        from .reference_report import load_reference, render
         key = expected[requested]
         try:
             company, _ = resolve_target(args.company, settings)
@@ -352,7 +352,8 @@ def _report(args: argparse.Namespace) -> int:
     args.resolved_key = company.key
     if company.is_reit:
         if company.key == "C38U.SI":
-            from .sg_reit import load, report as render_reit_report
+            from .sg_reit import load
+            from .sg_reit import report as render_reit_report
             payload = load(args)
         else:
             from .reit_report import render_reit_report
@@ -719,8 +720,8 @@ def build_parser(*, parser_class=argparse.ArgumentParser) -> argparse.ArgumentPa
     identity.add_argument("--refresh", action="store_true")
     identity.set_defaults(func=cmd_identity)
 
-    options = sub.add_parser("options", help="ETF options research at the close")
-    options.add_argument("operation", nargs="?", choices=["chain", "screen", "backtest", "value", "roll", "protect"])
+    options = sub.add_parser("options", help="ETF options research and sampled valuations")
+    options.add_argument("operation", nargs="?", choices=["chain", "screen", "backtest", "value", "roll", "protect", "batch"])
     options.add_argument("symbol", nargs="?")
     options.add_argument("--input", help="dated request JSON or - for stdin")
     options.add_argument("--out", required=True)

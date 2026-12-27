@@ -5144,7 +5144,7 @@ window.__ModuleLoader__.load({
         const distance=x=>x==null?'—':signed(x)
         return h('section',{className:'xb-sp'},
           h('div',{className:'xb-sp-title'},h('strong',null,o.symbol+'　¥'+o.spot.toFixed(3)),
-            h('span',null,o.end+' 15:00 收盘 · 拟 '+o.next+' 开仓'),
+            h('span',null,(o.quote_time?o.quote_time.slice(0,19).replace('T',' ')+' 盘中':o.end+' 15:00 收盘')+' · 拟 '+o.next+' 开仓'),
             h('small',null,'可比 '+o.priced.length+' / '+o.evaluated+'　达标 '+o.passing)),
           h('div',{className:'xb-toolbar'},Object.entries(names).map(([k,v])=>
             h('button',{type:'button',key:k,disabled:!v.priced,'aria-pressed':r.strategy===k,
@@ -5187,7 +5187,7 @@ window.__ModuleLoader__.load({
       const toggle=(row,n)=>h('button',{type:'button','aria-pressed':n===choice,onClick:()=>select(n)},row.low.toFixed(2)+' / '+row.high.toFixed(2))
       return h('section',{className:'xb-sp'},
         h('div',{className:'xb-sp-title'},h('strong',null,o.symbol+'　¥'+o.spot.toFixed(3)),
-          h('span',null,o.end+' 15:00 收盘 · 拟 '+o.next+' 开仓'),
+          h('span',null,(o.quote_time?o.quote_time.slice(0,19).replace('T',' ')+' 盘中':o.end+' 15:00 收盘')+' · 拟 '+o.next+' 开仓'),
           h('small',null,o.priced.length+' / '+o.evaluated+' 组可比　'+o.passing+' 组达标')),
         h('div',{className:'xb-sp-card'},
           h('div',{className:'xb-sp-title'},h('strong',null,(bull?'买购 ':'卖购 ')+r.low.toFixed(2)+(bull?'　卖购 ':'　买购 ')+r.high.toFixed(2)),
@@ -5217,9 +5217,9 @@ window.__ModuleLoader__.load({
         h('small',null,'单笔年化 = 期望净利 ÷ 单笔占用 × 365 ÷ 持有天数。保守口径取前三项最低净利。'),
         h('details',null,h('summary',null,'查看盘口与资金假设'),
           h('p',null,'卖 '+r.sell+' 买一 '+r.bid.toFixed(4)+'　买 '+r.buy+' 卖一 '+r.ask.toFixed(4)+'　两腿可见深度取小 '+r.depth+' 张'),
-          h('p',null,'单笔占用取开仓需求与保证金加预留中的较大值。按收盘价估保证金，开仓前须复核盘口、追保及实物交收资金。')),
+          h('p',null,'单笔占用取开仓需求与保证金加预留中的较大值。按卖腿最新成交价估保证金，开仓前须复核盘口、追保及实物交收资金。')),
         h('strong',null,'可比组合 · 按资金可覆盖、单笔期望年化排序'),
-        h('p',{className:'xb-sp-note'},'点击行权价查看推导。只评价 15:00 同刻有深度的组合，报价不保证成交。'),
+        h('p',{className:'xb-sp-note'},'点击行权价查看推导。只评价同刻有深度的组合，报价不保证成交。'),
         opTable((bull?'到期日 买购／卖购 净付 最高可付 占用 ':'到期日 卖购／买购 净收 最低应收 占用 ')+(p.method==='three_max'?'长期年化':'所选年化')+' 保守年化 最大亏损 资金',
           o.priced.map((x,n)=>[x.expiry,toggle(x,n),money(Math.abs(x.credit)),threshold(x.required),money(x.peak),signed(p.method==='three_max'?x.method_annual.history:x.annual_return),
             signed(x.method_annual.three_max),money(x.option_limit),x.funded?'可覆盖':'不足'])),
@@ -5239,8 +5239,8 @@ window.__ModuleLoader__.load({
       const phaseName=['双数月到期','单数月到期']
       const metric=(label,v,hint)=>h('div',{key:label},h('span',null,label),h('b',null,v),h('small',null,hint))
       return h('section',{className:'xb-sp xb-business '+(quote?'xb-op-quotes':'xb-op-history')},
-        h('div',{className:'xb-business-heading'},h('h2',null,quote?'最近收盘估值':'单笔保护对比'),
-          h('span',null,o.symbol+'　'+(quote?'收盘 ¥'+o.spot:o.start+' 至 '+o.end))),
+        h('div',{className:'xb-business-heading'},h('h2',null,quote?(o.quote_time?'盘中估值':'最近收盘估值'):'单笔保护对比'),
+          h('span',null,o.symbol+'　'+(quote?(o.quote_time||o.end+' 收盘')+' ¥'+o.spot:o.start+' 至 '+o.end))),
         h('p',{className:'xb-business-lead'},'敞口 '+amount(o.params.exposure)+'　到期跌 '+opPct(o.params.shock)+'，最多亏 '+opPct(o.params.loss),
           quote?'　可锁定 '+opNum(o.locked)+' 份':''),
         o.gaps.length>0 && h('p',{className:'xb-warning',role:'alert'},'资料缺口 · '+o.gaps.join('，')+'。缺价日未计入观察回撤，可能低估风险。'),
@@ -5299,8 +5299,10 @@ window.__ModuleLoader__.load({
       useEffect(()=>()=>{ request.current?.abort(); request.current=null },[])
       const operation=view==='payoff'?'screen':view
       const protect=operation==='protect',roll=operation==='roll',valuation=roll || protect || operation==='value'
+      const [sampling,setSampling]=useState('close')
       const protectionFields={exposure:'等效敞口 元',shock:'到期跌幅 %',loss:'最多亏损 %',fee:valueFields.fee,slip:valueFields.slip}
       const [shield,setShield]=useState({mode:'history',exposure:'200000',shock:'10',loss:'5',locked:'0',fee:'2',slip:'0.0001'})
+      const timed=operation==='value'||(protect&&shield.mode==='quote')
       const adjust=(k,v)=>{stop();setShield({...shield,[k]:v})}
       const stop=()=>{
         request.current?.abort(); request.current=null
@@ -5320,6 +5322,7 @@ window.__ModuleLoader__.load({
         setPending(true)
         try {
           const query={symbol:form.symbol,operation}
+          if(timed&&sampling==='intraday') query.sampling=sampling
           if (!valuation && form.end) query.end=form.end
           if (operation==='backtest' && form.start) query.start=form.start
           if (operation!=='chain') {
@@ -5352,6 +5355,8 @@ window.__ModuleLoader__.load({
             headers:{'content-type':'application/json','x-xborder-client':'web'},signal:controller.signal,body:JSON.stringify(query)})
           const body=await res.json()
           if (!res.ok || !body.ok || !body.options) throw Error(body.message || '期权研究失败')
+          if(query.sampling && (body.options.sampling!==query.sampling || !body.options.quote_time))
+            throw Error('未返回盘中同步报价')
           if (request.current===controller) {
             const prior=protect&&data?.options.rows[choice]
             const next=prior?body.options.rows.findIndex(r=>r.strategy===prior.strategy&&r.expiry===prior.expiry):-1
@@ -5394,14 +5399,14 @@ window.__ModuleLoader__.load({
       }},actions[k])
       const hint=protect?'输入需要保护的 ETF 市值和可承受的到期损失。比较五种策略的成本与上涨空间。':
         roll?'按同一批合约，对照机械滚动和达到年化门槛才开仓的结果。':
-        valuation?'按最近收盘盘口估计单笔收益、资金占用和到期盈亏。':'查看历史行情，模拟现货、领口和认沽价差。'
+        valuation?'按所选时点的盘口估计单笔收益、资金占用和到期盈亏。':'查看历史行情，模拟现货、领口和认沽价差。'
       return h('section',{className:'xb-workbench xb-options'},
         h('header',{className:'xb-header'},h('div',null,h('h1',{className:'xb-title'},'ETF 期权研究'),
-          h('p',{className:'xb-sub'},hint)),h('span',{className:'xb-header-meta'},o?'数据截至 '+o.end:'人民币 · 按需计算')),
+          h('p',{className:'xb-sub'},hint)),h('span',{className:'xb-header-meta'},o?'数据截至 '+(o.quote_time||o.end):'人民币 · 按需计算')),
         h('nav',{className:'xb-toolbar xb-op-nav','aria-label':'期权研究工具'},Object.keys(actions).map(tab)),
         h('section',{className:'xb-business'},
         h('div',{className:'xb-business-heading'},h('h2',null,actions[view]),h('span',null,protect?
-          (shield.mode==='history'?'约 45 天 · 持有至到期 · 未达标则裸持':'30–60 天 · 最近收盘双边报价'):operation==='value'?
+          (shield.mode==='history'?'约 45 天 · 持有至到期 · 未达标则裸持':'30–60 天 · 同步双边报价'):operation==='value'?
           (held?'已有 10,000 份 · 每腿一张 · 持有至到期':'一组 · 无现货 · 持有至到期'):'')),
         h('div',{className:'xb-assumptions xb-op-main'},
           h('label',{className:'xb-business-field'},'期权标的',
@@ -5411,6 +5416,9 @@ window.__ModuleLoader__.load({
               ? h('option',{value:'588000'},'588000 · 科创50')
               : h('option',{value:'510500'},'510500 · 中证 500 ETF'),
             !valuation && h('option',{value:'159915'},'159915 · 创业板 ETF'))),
+          timed && h('label',null,'报价时点',h('select',{'aria-label':'报价时点',value:sampling,
+            onChange:e=>{reset();setSampling(e.target.value)}},
+            h('option',{value:'close'},'最近收盘'),h('option',{value:'intraday'},'盘中同步盘口'))),
           operation==='value' && h('label',null,'估值策略',h('select',{'aria-label':'估值策略',value:values.strategy,onChange:e=>change('strategy',e.target.value)},
             Object.entries({holdings:'现货 · 三策略比较',covered_call:'备兑',protective_put:'保护性认沽',collar:'领口',bear_call:'认购熊市价差 · 卖低买高',bull_call:'认购牛市价差 · 买低卖高'})
               .map(([key,v])=>h('option',{value:key,key},v)))),
@@ -5421,7 +5429,7 @@ window.__ModuleLoader__.load({
           (roll||operation==='value') && field('hurdle',valueFields.hurdle,values,change,[15,.1]),
           roll && field('capital','价差本金 / 新增现金上限 元',values,change,[100000,1000]),
           protect && h('label',null,'保护模式',h('select',{value:shield.mode,onChange:e=>{reset();setShield({...shield,mode:e.target.value})}},
-              h('option',{value:'history'},'历史回测'),h('option',{value:'quote'},'最近收盘估值'))),
+              h('option',{value:'history'},'历史回测'),h('option',{value:'quote'},'保护报价'))),
           protect && ['exposure','shock','loss'].map(k=>field(k,protectionFields[k],shield,adjust,k==='exposure'?[500000,5000]:[k==='shock'?30:15,.5])),
           protect && shield.mode==='quote' && field('locked','可锁定 ETF 份额',shield,adjust),
           operation==='backtest' && input('start','开始日（默认近五年）','date'),
@@ -5450,6 +5458,7 @@ window.__ModuleLoader__.load({
           !form.symbol && h('span',{role:'status'},'原标的不支持此功能，请重新选取。'),
           dirty && h('span',{role:'status',className:'xb-assumption-pending'},'假设已修改，尚未计算。下方仍为上次结果。'),
           o && !pending && !dirty && ['json','md'].map(ext=>h('button',{key:ext,type:'button',onClick:()=>save(ext)},'导出 '+ext.toUpperCase()))),
+        o?.quote_time && h('p',{className:'xb-sp-note'},'ETF 与各腿同批同秒，允许延迟 '+o.max_age_seconds+' 秒。历史截至 '+o.history_end+'，盘中按当日开仓，仅代表取数时点。'),
         error && h('p',{className:'xb-warning',role:'alert'},error+(o?'。下方仍为上次结果。':''))),
         o && operation==='value' && spreadQuote(o,choice,setChoice,data.report),
         o && protect && protectionResult(o,choice,setChoice,phase,setPhase),

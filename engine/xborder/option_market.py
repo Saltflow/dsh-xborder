@@ -68,11 +68,11 @@ class Market:
         budget = os.getenv("XBORDER_OPTION_SECONDS")
         self.deadline = time.monotonic()+float(budget) if budget else None
 
-    def fetch(self, url, referer, parse=json.loads):
+    def fetch(self, url, referer, parse=json.loads, *, live=False):
         key = self.cache._key(url, {"format": "events-v2"} if url == DIV.format(self.symbol) else {})
-        cached = self.cache._read(key)
+        cached = None if live else self.cache._read(key)
         now = datetime.now(timezone.utc)
-        if cached and not self.cache.force:
+        if cached and not live and not self.cache.force:
             payload, meta = cached
             stamp = datetime.fromisoformat(meta["retrieved_at"])
             if self.cutoff <= stamp <= now and meta["url"] == url:
@@ -97,7 +97,11 @@ class Market:
                     raise ValueError(f"取数失败 {url} · {exc}") from exc
                 time.sleep(0.6)
         at = datetime.now(timezone.utc).isoformat()
-        digest = self.cache._write(key, url, {}, payload, retrieved_at=at)
+        if live:
+            import hashlib
+            digest = hashlib.sha256(response.content).hexdigest()
+        else:
+            digest = self.cache._write(key, url, {}, payload, retrieved_at=at)
         self.receipts[url] = dict(at=at, cache=False, sha256=digest)
         return payload
 
