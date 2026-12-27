@@ -719,6 +719,17 @@ def build_parser(*, parser_class=argparse.ArgumentParser) -> argparse.ArgumentPa
     identity.add_argument("--refresh", action="store_true")
     identity.set_defaults(func=cmd_identity)
 
+    options = sub.add_parser("options", help="ETF options research at the close")
+    options.add_argument("operation", nargs="?", choices=["chain", "screen", "backtest", "value", "roll", "protect"])
+    options.add_argument("symbol", nargs="?")
+    options.add_argument("--input", help="dated request JSON or - for stdin")
+    options.add_argument("--out", required=True)
+    options.add_argument("--json", required=True)
+    def option_research(args):
+        from .options import command
+        return command(args)
+    options.set_defaults(func=option_research)
+
     recalc = sub.add_parser("recalculate", help="offline valuation on a fixed snapshot")
     recalc.add_argument("--input", required=True, help="recipe JSON path, or - for stdin")
     recalc.add_argument("--out", required=True)

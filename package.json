@@ -22,6 +22,8 @@
     "PUBLISHING.md",
     "engine/xborder/**/*.py",
     "engine/data/manual/*.csv",
+    "engine/data/holding_risk.json.gz",
+    "engine/data/spread_risk.json.gz",
     "engine/data/events/*.yaml",
     "engine/data/*_kpis.yaml",
     "engine/data/valuation_fx.yaml",

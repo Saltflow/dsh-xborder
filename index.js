@@ -28,6 +28,7 @@ export const inject = ['webServer']
 const PACKAGE_DIR = dirname(fileURLToPath(import.meta.url))
 const RESEARCH_PATH = '/xborder/research'
 const RECALCULATE_PATH = '/xborder/recalculate'
+const OPTIONS_PATH = '/xborder/options'
 // Portable fixed snapshots include financial histories and project tables.
 const MAX_BODY_BYTES = 4 * 1024 * 1024
 const STDERR_TAIL_BYTES = 5000
@@ -880,6 +881,28 @@ function engineResponse(bundle, markdown) {
   const object = value => value && typeof value === 'object' && !Array.isArray(value)
   try {
     if (!object(bundle)) throw Error('bundle')
+    if (object(bundle.options)) {
+      const o = bundle.options
+      const valid = o.operation === 'protect'
+        ? ['510300','588000'].includes(o.symbol) && ['quote','history'].includes(o.mode) &&
+          object(o.params) && Array.isArray(o.rows) && o.rows.length>0 && o.rows.every(r=>object(r) &&
+          (o.mode==='quote'?Number.isInteger(r.tested):Array.isArray(r.trades)&&Array.isArray(r.phases)))
+        : o.operation === 'roll'
+        ? ['510300','588000'].includes(o.symbol) && Array.isArray(o.rows) && o.rows.length>0 &&
+          o.rows.every(x=>object(x) && Array.isArray(x.ledger) && (x.gaps>0 ||
+            [x.mechanical,x.gated,x.screened].every(m=>object(m)&&Number.isFinite(m.gain)&&Number.isFinite(m.dd))))
+        : o.operation === 'value'
+        ? ['510300','588000'].includes(o.symbol) && o.summary && o.end && Array.isArray(o.priced) &&
+          o.model==='option-trade/3' && o.priced.every(x=>object(x) && (['bear_call','bull_call'].includes(x.strategy) || (Array.isArray(x.scenarios) && Number.isFinite(x.overlay) && x.shares===10000)) && Number.isFinite(x.annual_return) &&
+            Number.isFinite(x.holding_return) && x.peak>0 && object(x.method_annual) && object(x.method_required)) && object(o.methods) && object(o.policy) && (o.status === 'ok' ? object(o.candidate) && o.candidate.funded &&
+            Number.isFinite(o.candidate.edge) && o.candidate.edge >= 0 : o.candidate === null)
+        : ['510300','510500','159915'].includes(o.symbol) && ['chain','screen','backtest'].includes(o.operation)
+      if (!valid ||
+          !['incomplete','ok','no_solution'].includes(o.status) || !Array.isArray(o.notes) ||
+          !Array.isArray(o.gaps) || !markdown || (o.status === 'incomplete') !== Boolean(o.gaps.length) ||
+          !Array.isArray(o.operation === 'backtest' ? o.curve : ['roll','protect'].includes(o.operation) ? o.rows : o.chain)) throw Error('期权结果不完整')
+      return {ok:true, options:o, report:markdown}
+    }
     if (object(bundle.portfolio) && Array.isArray(bundle.portfolio.positions) && bundle.portfolio.current)
       return {ok:true, portfolio:bundle.portfolio, report:markdown}
     if (bundle.ok === false && bundle.code && bundle.message) return bundle
@@ -933,7 +956,7 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
       '--json',
       jsonPath,
     ]
-    if (experiment) args.splice(2, 2, 'recalculate', '--input', '-')
+    if (experiment) args.splice(2, 2, experiment.action === 'options' ? 'options' : 'recalculate', '--input', '-')
     if (refresh && !experiment) args.push('--refresh')
 
     let child
@@ -947,6 +970,7 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
           PYTHONUTF8: '1',
           PYTHONIOENCODING: 'utf-8',
           XBORDER_CACHE_DIR: settings.cacheDir,
+          ...(experiment?.action === 'options' ? {XBORDER_OPTION_SECONDS:String(Math.max(1, settings.timeoutMs/1000-25))} : {}),
         },
       })
     } catch (error) {
@@ -999,6 +1023,8 @@ function runResearch(settings, symbol, refresh = false, signal = null, experimen
       if (code !== 0) {
         try {
           const failure = JSON.parse(readFileSync(jsonPath, 'utf8'))
+          if (code === 3 && experiment?.action === 'options' && failure.options?.status === 'incomplete')
+            return finish(engineResponse(failure, readFileSync(markdownPath, 'utf8')))
           if (failure.schema_version === 'reference-report-1' && failure.quality?.grade === 'C') {
             finish(engineResponse(failure, readFileSync(markdownPath, 'utf8')))
             return
@@ -1286,7 +1312,7 @@ export function apply(ctx, config) {
     'xborder.cached-route',
   )
 
-  for (const routePath of [RESEARCH_PATH, RECALCULATE_PATH]) {
+  for (const routePath of [RESEARCH_PATH, RECALCULATE_PATH, OPTIONS_PATH]) {
   ctx.effect(
     () =>
       webServer.register({
@@ -1331,7 +1357,11 @@ export function apply(ctx, config) {
             })
             return
           }
-          const experiment = routePath === RECALCULATE_PATH ? body : null
+          if (routePath === RECALCULATE_PATH && body?.action === 'options') {
+            sendJson(response, 400, {ok:false, message:'请使用期权研究入口'})
+            return
+          }
+          const experiment = routePath === OPTIONS_PATH ? {...body, action:'options'} : routePath === RECALCULATE_PATH ? body : null
           const symbol = experiment ? 'snapshot' : String(body?.symbol ?? '').trim()
           const jobKey = experiment
             ? `experiment:${createHash('sha256').update(JSON.stringify(body)).digest('hex')}`

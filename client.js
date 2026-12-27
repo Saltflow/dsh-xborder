@@ -5036,6 +5036,447 @@ window.__ModuleLoader__.load({
           h(MarkdownReport, { markdown: result.report || '', t, onDownload })))
     }
 
+    const books = {base:'裸持 ETF', collar:'ETF ＋ 领口', spread:'ETF ＋ 价差', total:'完整组合'}
+    const opNum = x => Number.isFinite(x) ? Number(x.toPrecision(6)).toLocaleString('zh-CN',{maximumFractionDigits:7}) : '不可评价'
+    const opPct = x => Number.isFinite(x) ? (100*x).toFixed(2)+'%' : '不可评价'
+    function opTable(labels, rows) {
+      return h('div',{className:'xb-op-scroll'},h('table',null,
+        h('thead',null,h('tr',null,labels.split(' ').map(k=>h('th',{key:k},k)))),
+        h('tbody',null,rows.map((row,i)=>h('tr',{key:i},row.map((v,j)=>
+          h('td',{key:j},typeof v==='number'?opNum(v):v)))))))
+    }
+
+    function optionPlot(rows, series, payoff=false) {
+      if (rows.length < 2) return null
+      const colors=series.total&&Object.keys(series).length===2?['#8291a6','var(--dsw-alias-brand-primary,#435caa)']:['#929eae','#c18932','#9775da','#149889']
+      const values=rows.flatMap(r=>Object.keys(series).map(k=>r[k])).filter(Number.isFinite)
+      if(!values.length) return null
+      const low=Math.min(...values), high=Math.max(...values)
+      const y=v=>202-(v-low)*180/(high-low || 1)
+      const x=(r,i)=>92+622*(payoff?r.spot/rows[rows.length-1].spot:i/(rows.length-1))
+      const label=r=>payoff?opNum(r.spot):r.day
+      const names=Object.entries(series)
+      return h('figure',{style:{margin:'14px 0'}},
+        h('figcaption',null,payoff?'到期损益（元） / ETF 到期价':'组合净资产（元） / 交易日',
+          names.map(([k,name],i)=>h('strong',{key:k,style:{color:colors[i],marginLeft:12}},name))),
+        h('svg',{viewBox:'0 0 736 238',width:'100%',role:'img','aria-label':payoff?'到期盈亏曲线':names.length===2?'裸持与组合净资产':'四组历史净资产'},
+          [low,(low+high)/2,high,...(low<0&&high>0?[0]:[])].map((v,i)=>h('g',{key:i},
+            h('line',{x1:92,x2:714,y1:y(v),y2:y(v),stroke:'currentColor',opacity:v===0?.5:.12}),
+            h('text',{x:84,y:y(v)+4,textAnchor:'end',fill:'currentColor',fontSize:12},opNum(v)))),
+          names.map(([k],i)=>h('path',{key:k,stroke:colors[i],strokeWidth:k==='total'?2.2:1.6,
+            fill:'none',strokeDasharray:k==='base'?'4 3':undefined,
+            d:linePath(rows.map((r,j)=>({x:x(r,j),y:Number.isFinite(r[k])?y(r[k]):NaN})))})),
+          h('text',{x:92,y:226,fontSize:12,fill:'currentColor'},label(rows[0])),
+          h('text',{x:714,y:226,fontSize:12,textAnchor:'end',fill:'currentColor'},label(rows[rows.length-1]))))
+    }
+
+    function optionResults(o, view, choice, select) {
+      if (view==='chain') return opTable('合约 类型 到期日 行权价 单位 收盘 成交量 IV Delta Gamma Theta Vega Rho 限制',
+        o.chain.map(x=>[x.code,x.side==='P'?'沽':'购',x.expiry,x.strike,x.unit,x.close,x.volume,opPct(x.iv),
+          ...['delta','gamma','theta','vega','rho'].map(k=>opNum(x[k])),x.unpriced || '—']))
+      if (view==='backtest') {
+        const first=o.curve[0], last=o.curve[o.curve.length-1]
+        if (!first || o.curve.length<2) return h('p',null,'未形成可回测的连续区间。')
+        const stats=data=>opTable('持仓 年化 最大回撤 夏普 上涨月数 上涨月均 上涨捕获 下跌月数 下跌月均 下跌捕获',
+          Object.entries(data).map(([k,v])=>[books[k],opPct(v.annual),opPct(v.drawdown),opNum(v.sharpe),
+            v.up.months,opPct(v.up.mean),opPct(v.up.capture),v.down.months,opPct(v.down.mean),opPct(v.down.capture)]))
+        return h('section',null,
+          h('strong',null,first.day+' 至 '+last.day+' · '+o.curve.length+' 日 · 未对冲 '+o.unhedged+' 日'),
+          h('p',null,'认沽价差累计 '+opNum(last.spread_pnl)+' 元 · 交易摩擦 '+opNum(o.fees)+' 元 · 年度净开仓支出 '+
+            Object.entries(o.annual_cost).map(([y,x])=>y+' 年 '+opNum(x)+' 元').join(' / ')),
+          h('p',null,'最大备兑 '+opNum(Math.max(...o.curve.map(x=>x.covered)))+' 份 · 最大认沽资金 '+
+            opNum(Math.max(...o.curve.map(x=>x.put_cash)))+' 元'),
+          optionPlot(o.curve,books),stats(o.metrics),
+          h('details',null,h('summary',null,'双倍交易摩擦'),stats(o.stress_metrics)),
+          h('details',null,h('summary',null,'信号及无解原因'),
+            opTable('日期 核实合约 缺价排除 合格数 入选编码 预算 估计支出 实际支出 MA20 MA60 HV20 距60日高点 限制 排除',o.signals.map(s=>
+              [s.day,s.verified,s.excluded,s.eligible,s.codes.join(' / '),s.budget,s.estimated_cost,s.filled_cost,
+               opNum(s.technical?.ma20),opNum(s.technical?.ma60),opPct(s.technical?.hv20),opPct(s.technical?.drawdown60),
+               s.technical?.reason || '—',JSON.stringify(s.rejected)]))),
+          h('details',null,h('summary',null,'开平仓与条款调整 · '+o.trades.length),
+            opTable('信号 日期 动作 编码 张数 单位 行权价 开盘 摩擦',o.trades.map(t=>
+              [t.signal,t.day,t.event,t.code,t.qty,t.unit,t.strike,t.price,t.cost]))))
+      }
+      if (!o.candidates?.length) return null
+      const c=o.candidates[choice]
+      return h('section',null,
+        h('strong',null,o.expiry+' 到期 · '+o.eligible+' 个合格组合'),
+        h('div',{className:'xb-toolbar'},o.candidates.map((x,i)=>h('button',{key:i,type:'button',
+          disabled:i===choice,onClick:()=>select(i)},x.label))),
+        h('p',null,'净权利金 '+opNum(c.net_premium)+' 元 · 含摩擦 '+opNum(c.cost)+' 元 · 上涨参与 '+opPct(c.participation)),
+        h('p',null,'备兑 '+opNum(c.covered)+' 份 · 认沽资金 '+opNum(c.put_cash)+' 元 · 最差损益 '+opNum(c.worst)+
+          ' 元 · 平衡点 '+(c.breakeven.map(opNum).join(' / ')||'无')),
+        h('p',null,'相对持平，价差下跌增量 '+opNum(c.spread_gain)+' 元'),
+        opTable('情景 裸持损益 领口损益 价差净收益 超额 组合总损益', [c.up,c.flat,c.down].map(x=>
+          [opPct(x.change),x.base,x.collar,x.spread,x.excess,x.total])),
+        view==='screen' ? h('div',null,
+          opTable('分组 编码 方向 张数 行权价 单位 收盘 摩擦', c.legs.map(x=>[x.group==='collar'?'领口':'价差',x.code,
+            (x.qty>0?'买':'卖')+(x.side==='C'?'购':'沽'),Math.abs(x.qty),x.strike,x.unit,x.close,x.cost])),
+          h('p',null,'合并张数 '+Object.entries(c.holdings).map(([k,v])=>k+' × '+v).join(' / ')),
+          c.greeks ? opTable('Delta Gamma Theta Vega Rho',[Object.values(c.greeks)]) :
+            h('p',{className:'xb-warning'},'组合敏感性暂停 · '+c.legs.map(x=>x.unpriced).filter(Boolean).join(' / '))) :
+          h('div',null,optionPlot(c.curve,{base:'裸持',spread:'价差净收益',total:'完整组合'},true),
+            opTable('到期价 涨跌 裸持 保护沽 备兑购 买沽 卖沽 超额 总损益',c.curve.map(x=>
+              [x.spot,opPct(x.change),x.base,...x.legs,x.excess,x.total]))))
+    }
+    function spreadQuote(o, choice, select, report) {
+      const r=o.priced[choice], p=o.policy
+      const money=x=>'¥'+x.toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})
+      const diff=x=>(x<0?'−':'+')+money(Math.abs(x))
+      const notes=h('details',null,h('summary',null,'计算口径、行情来源和完整报告'),h('pre',null,report))
+      if (!r) return h('section',{role:'status'},o.end+' · '+o.summary,notes)
+      const pass=r.funded && r.edge>=0
+      const risk=r.drawdown
+      const dd=x=>x.drawdown?.count ? opPct(x.drawdown.fraction) : '无样本'
+      const method=o.methods[p.method]
+      const signed=x=>(x>0?'+':'')+opPct(x)
+      const metric=(label,x,hint)=>h('div',{key:label},h('span',null,label),h('b',null,x),h('small',null,hint))
+      const line=(label,v)=>h('div',{key:label,className:'xb-sp-line'},label,h('b',null,v))
+      const title=r.funded?(pass?'达到门槛，待复核':'未达到门槛'):'资金不足'
+      const bull=p.strategy==='bull_call'
+      if (!bull && p.strategy!=='bear_call') {
+        const names=o.coverage
+        const points=x=>(x>0?'+':'')+(x*100).toFixed(2)+' 个百分点'
+        const cash=x=>(x>=0?'收 ':'付 ')+money(Math.abs(x))
+        const limit=x=>!x.sell && x.required>0?'免费也不达标':(x.required>=0?'至少收 ':'最多付 ')+money(Math.abs(x.required))
+        const leg=x=>[x.put?'买沽 '+x.put:'',x.call?'卖购 '+x.call:''].filter(Boolean).join('　')
+        const jump=(x,n)=>h('button',{type:'button','aria-pressed':n===choice,onClick:()=>select(n)},leg(x))
+        const distance=x=>x==null?'—':signed(x)
+        return h('section',{className:'xb-sp'},
+          h('div',{className:'xb-sp-title'},h('strong',null,o.symbol+'　¥'+o.spot.toFixed(3)),
+            h('span',null,o.end+' 15:00 收盘 · 拟 '+o.next+' 开仓'),
+            h('small',null,'可比 '+o.priced.length+' / '+o.evaluated+'　达标 '+o.passing)),
+          h('div',{className:'xb-toolbar'},Object.entries(names).map(([k,v])=>
+            h('button',{type:'button',key:k,disabled:!v.priced,'aria-pressed':r.strategy===k,
+              onClick:()=>select(o.priced.findIndex(x=>x.strategy===k))},v.label+'　'+v.passing+' 达标 / '+v.priced+' 可比'))),
+          h('div',{className:'xb-sp-card'},
+            h('div',{className:'xb-sp-title'},h('strong',null,names[r.strategy].label+'　'+leg(r)),
+              h('span',null,r.expiry+' 到期 · '+r.dte+' 天'),
+              h('b',{className:pass?'xb-sp-pos':'xb-sp-neg'},(r.funded?title:'新增现金不足')+'　收益差 '+diff(r.edge))),
+            h('div',{className:'xb-sp-metrics'},
+              metric('组合期望年化',signed(r.annual_return),method+' · 目标 '+opPct(p.hurdle)),
+              metric('持有期组合净利',diff(r.net),'裸持 '+diff(r.stock_net)),
+              metric('期权相对裸持增益',diff(r.overlay),'已扣双边摩擦 '+money(r.cost)),
+              metric('到期最大亏损',money(r.max_loss),'样本亏损占比 '+opPct(r.loss))),
+            h('div',{className:'xb-sp-eq'},'盘口净'+cash(r.credit),'　／　达标需 ',h('b',null,limit(r)),
+              '　·　现货 '+money(r.stock_value)+' ＋ 新增现金 '+money(r.opening)+' ＝ 占用 '+money(r.peak))),
+          h('strong',null,'到期涨跌对照 · 元'),
+          opTable('情景 '+r.scenarios.map(x=>signed(x.change)).join(' '),
+            [['裸持','stock'],['期权增益','overlay'],['组合净利','net']].map(([name,k])=>[name,...r.scenarios.map(x=>diff(x[k]))])),
+          h('p',{className:'xb-sp-note'},'同一批 '+r.samples+' 个历史窗口 · 实取'+o.methods[r.chosen]+'。'+o.risk_note),
+          risk?.count ? h('div',null,
+            h('strong',null,'历史单笔对照 · 约 '+risk.band+' 天 · 有效 '+risk.count+' / 排除 '+risk.excluded),
+            opTable('持仓 平均收益 平均最大回撤 最差最大回撤',[
+              ['裸持',opPct(risk.bare),opPct(risk.bare_dd),opPct(risk.bare_worst)],
+              ['当前策略',opPct(risk.total),opPct(risk.dd),opPct(risk.worst)]]),
+            h('p',null,'相对裸持收益 '+points(-risk.cost)+'　平均回撤改善 '+points(risk.relief)))
+            : h('p',null,'暂无有效历史回撤样本'),
+          h('details',null,h('summary',null,'查看盘口、资金与五种估计'),
+            h('p',null,(r.sell?'卖购 '+r.sell+' 买一 '+r.bid.toFixed(4)+' · 锁券 10,000 份　':'')+
+              (r.buy?'买沽 '+r.buy+' 卖一 '+r.ask.toFixed(4)+'　':'')+'可见深度 '+r.depth+' 张。'),
+            h('p',null,'按现货市值、买沽支出及开仓摩擦计算占用，卖购款不抵预留。单买沽变价联动占用，领口固定买沽价反推卖购门槛。'),
+            opTable('方法 裸持 组合净利 组合年化 收益差',Object.entries(o.methods).map(([k,v])=>
+              [v,diff(r.method_stock[k]),diff(r.method_net[k]),signed(r.method_annual[k]),diff(r.method_edges[k])]))),
+          h('strong',null,'各档行权价 · 点击查看推导'),
+          h('p',{className:'xb-sp-note'},'跌幅与涨幅均为行权价相对现价的距离。按新增现金是否足够、组合年化排序。仅列同刻有深度的非实值合约。'),
+          opTable('到期日 行权价 下方距 上方距 权利金 达标门槛 期权增益 组合年化 最大亏损',o.priced.map((x,n)=>
+            [x.expiry,jump(x,n),distance(x.downside),distance(x.upside),cash(x.credit),limit(x),diff(x.overlay),signed(x.annual_return),money(x.max_loss)])),
+          notes)
+      }
+      const threshold=x=>bull && x<=0?'无正价':money(x)
+      const toggle=(row,n)=>h('button',{type:'button','aria-pressed':n===choice,onClick:()=>select(n)},row.low.toFixed(2)+' / '+row.high.toFixed(2))
+      return h('section',{className:'xb-sp'},
+        h('div',{className:'xb-sp-title'},h('strong',null,o.symbol+'　¥'+o.spot.toFixed(3)),
+          h('span',null,o.end+' 15:00 收盘 · 拟 '+o.next+' 开仓'),
+          h('small',null,o.priced.length+' / '+o.evaluated+' 组可比　'+o.passing+' 组达标')),
+        h('div',{className:'xb-sp-card'},
+          h('div',{className:'xb-sp-title'},h('strong',null,(bull?'买购 ':'卖购 ')+r.low.toFixed(2)+(bull?'　卖购 ':'　买购 ')+r.high.toFixed(2)),
+            h('span',null,r.expiry+' 到期 · '+r.dte+' 天 · 一组'),
+            h('b',{className:pass?'xb-sp-pos':'xb-sp-neg'},title+'　'+diff(r.edge))),
+          h('div',{className:'xb-sp-metrics'},
+            metric('单笔期望年化',h('span',{className:pass?'xb-sp-pos':'xb-sp-neg'},signed(r.annual_return)),method+' · 目标 '+opPct(p.hurdle)),
+            metric('持有期收益率',signed(r.holding_return),'预计净利 '+diff(r.net)),
+            metric('单笔资金占用',money(r.peak),'保证金 '+money(r.locked)),
+            metric('最大合同亏损',money(r.option_limit),'含摩擦 · 持有至到期')),
+          bull ? h('div',{className:'xb-sp-eq'},'盘口净付 '+money(-r.credit)+'　／　最高可付 '+threshold(r.required),
+            '　·　预计到期收入 '+money(r.payout)+' − 摩擦 '+money(r.cost)+' − 净付 '+money(-r.credit))
+          : h('div',{className:'xb-sp-eq'},'盘口净收 ',h('b',null,money(r.credit)),'　／　最低应收 ',h('b',null,money(r.required)),
+            '　≈ 赔付 '+money(r.payout)+' ＋ 摩擦 '+money(r.cost)+' ＋ 目标净利 '+money(r.target))),
+        h('div',{className:'xb-sp-grid'},
+          h('div',null,h('strong',null,'资金与定价'),line('开仓瞬时需求',money(r.opening)),
+            line('组合保证金 ＋ 追保预留',money(r.locked)+' ＋ '+money(r.reserve)),
+            line(bull?'按目标收益所需到期收入':'按目标收益允许的赔付',money(r.allowed)),line((bull?'到期收入 · ':'预计赔付 · ')+r.samples+' 个窗口',money(r.payout))),
+          h('div',null,h('strong',null,'持仓风险'),line('历史最大毛回撤 / 价差宽度',dd(r)),
+            line('同期限相近合约',risk?'有效 '+risk.count+' · 排除 '+risk.excluded:'资料不可用'),
+            line('期权亏损样本占比',opPct(r.loss)),line('自动解除日',r.unlock))),
+        h('p',{className:'xb-sp-note'},o.risk_note),
+        h('strong',null,'同一组行权价 · 五种估计'),
+        opTable(bull?'方法 到期收入 最高可付 期望净利 单笔年化 距门槛':'方法 预计赔付 最低应收 期望净利 单笔年化 距门槛',Object.entries(o.methods).map(([k,v])=>[
+          h('span',{className:k===p.method?'xb-sp-active':''},v),money(r.estimates[k]),threshold(r.method_required[k]),
+          diff(r.method_net[k]),signed(r.method_annual[k]),diff(r.method_edges[k])])),
+        h('small',null,'单笔年化 = 期望净利 ÷ 单笔占用 × 365 ÷ 持有天数。保守口径取前三项最低净利。'),
+        h('details',null,h('summary',null,'查看盘口与资金假设'),
+          h('p',null,'卖 '+r.sell+' 买一 '+r.bid.toFixed(4)+'　买 '+r.buy+' 卖一 '+r.ask.toFixed(4)+'　两腿可见深度取小 '+r.depth+' 张'),
+          h('p',null,'单笔占用取开仓需求与保证金加预留中的较大值。按收盘价估保证金，开仓前须复核盘口、追保及实物交收资金。')),
+        h('strong',null,'可比组合 · 按资金可覆盖、单笔期望年化排序'),
+        h('p',{className:'xb-sp-note'},'点击行权价查看推导。只评价 15:00 同刻有深度的组合，报价不保证成交。'),
+        opTable((bull?'到期日 买购／卖购 净付 最高可付 占用 ':'到期日 卖购／买购 净收 最低应收 占用 ')+(p.method==='three_max'?'长期年化':'所选年化')+' 保守年化 最大亏损 资金',
+          o.priced.map((x,n)=>[x.expiry,toggle(x,n),money(Math.abs(x.credit)),threshold(x.required),money(x.peak),signed(p.method==='three_max'?x.method_annual.history:x.annual_return),
+            signed(x.method_annual.three_max),money(x.option_limit),x.funded?'可覆盖':'不足'])),
+        notes)
+    }
+
+
+    function protectionResult(o,choice,select,phase,setPhase) {
+      const quote=o.mode==='quote', row=o.rows[choice]||o.rows[0], account=row.phases?.[phase]
+      const amount=x=>Number.isFinite(x)?'¥'+x.toLocaleString('zh-CN',{maximumFractionDigits:2}):'—'
+      const change=x=>Number.isFinite(x)?h('span',{className:x>0?'xb-sp-pos':x<0?'xb-sp-neg':''},
+        (x>0?'+':'')+(100*x).toFixed(2),h('span',{className:'xb-op-unit'},' 个百分点')):'—'
+      const pick=(r,i)=>h('button',{type:'button','aria-pressed':r===row,onClick:()=>select(i),
+        title:quote?r.name+' · '+r.expiry:r.name},r.name)
+      const caption=quote?'选择策略查看报价。金额按全部组数合计，负净付代表收款。':'选择策略查看连续持有结果。均值含未开仓窗口，回撤取单笔最大回撤均值。差值单位为百分点。'
+      const legs=r=>[r.sold?'卖购 '+r.sold:'',r.bought?(r.strategy==='collar'||r.strategy==='protective_put'?'买沽 ':'买购 ')+r.bought:''].filter(Boolean).join(' · ')
+      const phaseName=['双数月到期','单数月到期']
+      const metric=(label,v,hint)=>h('div',{key:label},h('span',null,label),h('b',null,v),h('small',null,hint))
+      return h('section',{className:'xb-sp xb-business '+(quote?'xb-op-quotes':'xb-op-history')},
+        h('div',{className:'xb-business-heading'},h('h2',null,quote?'最近收盘估值':'单笔保护对比'),
+          h('span',null,o.symbol+'　'+(quote?'收盘 ¥'+o.spot:o.start+' 至 '+o.end))),
+        h('p',{className:'xb-business-lead'},'敞口 '+amount(o.params.exposure)+'　到期跌 '+opPct(o.params.shock)+'，最多亏 '+opPct(o.params.loss),
+          quote?'　可锁定 '+opNum(o.locked)+' 份':''),
+        o.gaps.length>0 && h('p',{className:'xb-warning',role:'alert'},'资料缺口 · '+o.gaps.join('，')+'。缺价日未计入观察回撤，可能低估风险。'),
+        h('p',{className:'xb-sub'},caption),
+        h('label',{className:'xb-all-cols'},h('input',{type:'checkbox'}),'展开全部列'),
+        quote?opTable('策略 到期 卖出 买入 组数 覆盖 净付 上限 压力盈亏 上涨让利 结果',o.rows.map((r,i)=>
+          [pick(r,i),r.expiry,...(r.tested?[r.sold??'—',r.bought??'—',r.n,opPct(r.coverage),amount(r.debit),amount(r.limit),amount(r.stress),amount(r.upside_cost),r.meets?'达标':'未达标']:
+            ['—','—','—','—','—','—','—','—','无可用组合'])])):
+          opTable('策略 开仓/机会 裸持收益 组合收益 收益差 裸持回撤 组合回撤 回撤改善',o.rows.map((r,i)=>
+            [pick(r,i),r.entered+'/'+r.trades.length,...(r.valid?[opPct(r.bare_gain),opPct(r.gain),change(r.gain-r.bare_gain),opPct(r.bare_dd),opPct(r.dd),change(r.bare_dd-r.dd)]:Array(6).fill('—'))])),
+        quote?h('div',{className:'xb-sp-card'},
+          h('strong',null,row.name+'　'+row.expiry+'　'+(row.tested?legs(row):'无可用组合')),
+          row.tested>0 && h('div',{className:'xb-sp-metrics'},
+            metric('到期压力盈亏',amount(row.stress),row.meets?'达到保护目标':'未达到保护目标'),
+            metric('净权利金',amount(row.debit),'净付上限 '+amount(row.limit)),
+            metric('期权净补偿',amount(row.relief),'扣除双边摩擦 '+amount(row.cost)),
+            metric('对称上涨时让利',amount(row.upside_cost),row.codes.join(' / '))),
+          row.tested>0 && h('div',{className:'xb-sp-eq'},'净补偿 = 到期赔付 '+amount(row.payout)+' − 净付权利金 '+amount(row.debit)+' − 双边摩擦 '+amount(row.cost))):
+        h('div',null,
+          h('div',{className:'xb-business-heading'},h('h2',null,'连续持有 · '+row.name),
+            h('div',{className:'xb-toolbar'},phaseName.map((label,i)=>h('button',{key:i,type:'button','aria-pressed':phase===i,onClick:()=>setPhase(i)},label)))),
+          account?.nav?h('div',null,
+            h('div',{className:'xb-sp-metrics'},
+              metric('累计收益',opPct(account.gain),'裸持 '+opPct(o.gain)),
+              metric('收益差',change(account.gain-o.gain),'组合减裸持'),
+              metric('最大回撤',opPct(account.dd),'裸持 '+opPct(o.dd)),
+              metric('回撤改善',change(o.dd-account.dd),'裸持减组合')),
+            h('p',{className:'xb-sub'},'期初等值 ETF 固定份额 · 开仓 '+account.entered+' / '+account.ledger.length+' 次 · 两条路径分别滚动，间隔裸持。'),
+            optionPlot(o.dates.map((day,i)=>({day,base:o.bare[i],total:account.nav[i]})),{base:'裸持',total:row.name})):
+            h('p',{className:'xb-warning'},'连续路径资料不完整，暂停该组比较。'),
+          h('details',{className:'xb-research-details'},h('summary',null,'全部策略 · 连续持有对比'),
+            opTable('策略 到期月 开仓/机会 累计收益 收益差 最大回撤 回撤改善',o.rows.flatMap(r=>r.phases.map(a=>
+              [r.name,a.phase?'单':'双',a.entered+'/'+a.ledger.length,...(a.nav?[opPct(a.gain),change(a.gain-o.gain),opPct(a.dd),change(o.dd-a.dd)]:['缺口','—','—','—'])])))),
+          h('details',{className:'xb-research-details'},h('summary',null,row.name+' · 单笔开仓和到期记录'),
+            opTable('开盘日 到期日 结果 候选合约 组数 压力盈亏 期权盈亏 裸持收益 组合收益',row.trades.map(x=>
+              [x.date,x.expiry,x.reason,x.order.codes?.join(' / ')||'—',x.order.n??'—',amount(x.fill?.stress),amount(x.net),opPct(x.bare_gain),opPct(x.gain)])))),
+        h('details',{className:'xb-research-details'},h('summary',null,'计算口径与资料来源'),o.notes.map((v,i)=>h('p',{key:i},v))))
+    }
+
+
+    function OptionsPanel({initialView='chain'}={}) {
+      const [form,setForm]=useState({symbol:'510300',shares:'100000',fee:'',slip:'',up:'10',down:'10',target:'7',
+        spread_cap:'50',budget:'1',min_days:'25',max_days:'50',roll:'5',start:'',end:'',spread_floor:'0',excess_floor:'0'})
+      const [values,setValues]=useState({strategy:'holdings',moves:'-20,-10,-5,0,5,10,20',method:'three_max',capital:'25000',hurdle:'5',markup:'20',
+        fee:'2',slip:'0.0001',first:'30',last:'60'})
+      const held=!['bear_call','bull_call'].includes(values.strategy)
+      const valueFields={capital:held?'新增现金上限 元':'资金上限 元',hurdle:'目标年化 %',markup:'保证金上浮 %',
+        fee:'单边手续费 元/张',slip:'单边滑点 元/份',first:'最短自然日',last:'最长自然日'}
+      const [view,setView]=useState(initialView)
+      const [phase,setPhase]=useState(0)
+      const [choice,setChoice]=useState(0)
+      const [data,setData]=useState(null)
+      const [error,setError]=useState('')
+      const [pending,setPending]=useState(false)
+      const request=useRef(null)
+      useEffect(()=>()=>{ request.current?.abort(); request.current=null },[])
+      const operation=view==='payoff'?'screen':view
+      const protect=operation==='protect',roll=operation==='roll',valuation=roll || protect || operation==='value'
+      const protectionFields={exposure:'等效敞口 元',shock:'到期跌幅 %',loss:'最多亏损 %',fee:valueFields.fee,slip:valueFields.slip}
+      const [shield,setShield]=useState({mode:'history',exposure:'200000',shock:'10',loss:'5',locked:'0',fee:'2',slip:'0.0001'})
+      const adjust=(k,v)=>{stop();setShield({...shield,[k]:v})}
+      const stop=()=>{
+        request.current?.abort(); request.current=null
+        setPending(false); setError('')
+      }
+      const reset=()=>{
+        stop(); setData(null); setChoice(0); setPhase(0)
+      }
+      const update=(k,v)=>{reset();setForm({...form,[k]:v})}
+      const fields={shares:'底仓份额',fee:'单边手续费 元/张',slip:'单边滑点 元/份',up:'上涨情景 %',target:'组合最低涨幅 %',
+        down:'下跌幅度 %',budget:'净支出上限 %',spread_cap:'价差规模上限 %',min_days:'最短自然日',max_days:'最长自然日',
+        roll:'提前展期交易日',spread_floor:'价差净收益和下跌增量均须超过 %',excess_floor:'下跌超额须超过 %'}
+      const run=async()=>{
+        if(valuation) stop(); else reset()
+        const controller=new AbortController()
+        request.current=controller
+        setPending(true)
+        try {
+          const query={symbol:form.symbol,operation}
+          if (!valuation && form.end) query.end=form.end
+          if (operation==='backtest' && form.start) query.start=form.start
+          if (operation!=='chain') {
+            query.params=valuation&&!protect?{method:values.method}:{}
+            if (protect) {
+              query.mode=shield.mode
+              if(shield.mode==='quote'){
+                if(!shield.locked.trim() || !Number.isSafeInteger(+shield.locked))throw Error('请填写可锁定份额')
+                query.locked=+shield.locked
+              }
+            }
+            if (operation==='value') {
+              query.params.strategy=values.strategy
+              if (held) {
+                const parts=values.moves.split(/[,，]/)
+                if (parts.some(v=>!v.trim() || !Number.isFinite(Number(v)) || Number(v)<-100))
+                  throw Error('请用逗号分隔涨跌幅，最低为 -100%')
+                query.params.moves=[...new Set(parts.map(v=>Number(v)/100))].sort((a,b)=>a-b)
+              }
+            }
+            const inputs=protect?shield:valuation?values:form
+            for (const [k,label] of Object.entries(protect?protectionFields:valuation?valueFields:fields)) {
+              if (roll && ['first','last'].includes(k)) continue
+              if (operation==='value' && held && k==='markup') continue
+              if (!inputs[k].trim() || !Number.isFinite(Number(inputs[k]))) throw Error('请填写'+label)
+              query.params[k]=Number(inputs[k])/(label.endsWith('%')?100:1)
+            }
+          }
+          const res=await fetch('/xborder/options',{method:'POST',credentials:'same-origin',cache:'no-store',
+            headers:{'content-type':'application/json','x-xborder-client':'web'},signal:controller.signal,body:JSON.stringify(query)})
+          const body=await res.json()
+          if (!res.ok || !body.ok || !body.options) throw Error(body.message || '期权研究失败')
+          if (request.current===controller) {
+            const prior=protect&&data?.options.rows[choice]
+            const next=prior?body.options.rows.findIndex(r=>r.strategy===prior.strategy&&r.expiry===prior.expiry):-1
+            setChoice(next>=0?next:0)
+            setData({...body,submitted:{values,shield,form}})
+          }
+        } catch(e) {
+          if (request.current===controller) setError(e.message)
+        } finally {
+          if (request.current===controller) {request.current=null;setPending(false)}
+        }
+      }
+      const save=ext=>{
+        const a=document.createElement('a')
+        a.href=URL.createObjectURL(new Blob([ext==='md'?data.report:JSON.stringify({options:data.options})],{type:'text/plain;charset=utf-8'}))
+        a.download='xborder-'+form.symbol+'-'+operation+'.'+ext
+        a.click(); URL.revokeObjectURL(a.href)
+      }
+      const o=data?.options
+      const input=(k,label,type='number')=>h('label',{key:k},label,h('input',{type,step:'any',value:form[k],
+        placeholder:k==='fee'||k==='slip'?'必填':undefined,onChange:e=>update(k,e.target.value)}))
+      const trail=data?.submitted
+      const dirty=!!trail && JSON.stringify(trail)!==JSON.stringify({values,shield,form})
+      const undo=()=>{stop();setShield(trail.shield);setValues(trail.values);setForm(trail.form)}
+      const change=(k,v)=>{stop();setValues({...values,[k]:v})}
+      const field=(k,label,source,edit,range)=>{
+        const value=source[k]
+        return h('div',{className:'xb-business-field',key:k},
+          h('label',null,h('span',{className:'xb-assumption-name'},label),
+            h('input',{type:'number',step:'any',value,onChange:e=>edit(k,e.target.value)})),
+          range && h('input',{type:'range','aria-label':label+' 滑块',min:Math.min(0,+value),max:Math.max(range[0],+value),step:range[1],
+            value:value||0,onChange:e=>edit(k,e.target.value)}))
+      }
+      const actions={value:'期权单笔估值',protect:'敞口保护',roll:'估值门槛回测',chain:'期权链',screen:'策略筛选',payoff:'收益模拟',backtest:'历史回测'}
+      const tab=k=>h('button',{type:'button',key:k,'aria-pressed':view===k,onClick:()=>{
+        if ((k==='payoff'?'screen':k)!==operation) reset()
+        if (['roll','value','protect'].includes(k) ? !['510300','588000'].includes(form.symbol) : form.symbol==='588000')
+          setForm({...form,symbol:''})
+        setView(k)
+      }},actions[k])
+      const hint=protect?'输入需要保护的 ETF 市值和可承受的到期损失。比较五种策略的成本与上涨空间。':
+        roll?'按同一批合约，对照机械滚动和达到年化门槛才开仓的结果。':
+        valuation?'按最近收盘盘口估计单笔收益、资金占用和到期盈亏。':'查看历史行情，模拟现货、领口和认沽价差。'
+      return h('section',{className:'xb-workbench xb-options'},
+        h('header',{className:'xb-header'},h('div',null,h('h1',{className:'xb-title'},'ETF 期权研究'),
+          h('p',{className:'xb-sub'},hint)),h('span',{className:'xb-header-meta'},o?'数据截至 '+o.end:'人民币 · 按需计算')),
+        h('nav',{className:'xb-toolbar xb-op-nav','aria-label':'期权研究工具'},Object.keys(actions).map(tab)),
+        h('section',{className:'xb-business'},
+        h('div',{className:'xb-business-heading'},h('h2',null,actions[view]),h('span',null,protect?
+          (shield.mode==='history'?'约 45 天 · 持有至到期 · 未达标则裸持':'30–60 天 · 最近收盘双边报价'):operation==='value'?
+          (held?'已有 10,000 份 · 每腿一张 · 持有至到期':'一组 · 无现货 · 持有至到期'):'')),
+        h('div',{className:'xb-assumptions xb-op-main'},
+          h('label',{className:'xb-business-field'},'期权标的',
+          h('select',{'aria-label':'期权标的',value:form.symbol,onChange:e=>{update('symbol',e.target.value);setShield({...shield,locked:'0'})}},
+            !form.symbol && h('option',{value:'',disabled:true},'请重新选择支持的标的'),
+            h('option',{value:'510300'},'510300 · 沪深300'),valuation
+              ? h('option',{value:'588000'},'588000 · 科创50')
+              : h('option',{value:'510500'},'510500 · 中证 500 ETF'),
+            !valuation && h('option',{value:'159915'},'159915 · 创业板 ETF'))),
+          operation==='value' && h('label',null,'估值策略',h('select',{'aria-label':'估值策略',value:values.strategy,onChange:e=>change('strategy',e.target.value)},
+            Object.entries({holdings:'现货 · 三策略比较',covered_call:'备兑',protective_put:'保护性认沽',collar:'领口',bear_call:'认购熊市价差 · 卖低买高',bull_call:'认购牛市价差 · 买低卖高'})
+              .map(([key,v])=>h('option',{value:key,key},v)))),
+          (roll||operation==='value') && h('label',null,'赔付估计',
+            h('select',{'aria-label':'赔付估计',value:values.method,onChange:e=>change('method',e.target.value)},
+              Object.entries({three_max:'保守 · 组合净利取低',history:'长期历史',rv20:'20日波动调整',rv60:'60日波动调整',pair_max:roll||values.strategy!=='bear_call'?'长期与60日取低':'长期与60日取大'})
+                .map(([key,v])=>h('option',{value:key,key},v)))),
+          (roll||operation==='value') && field('hurdle',valueFields.hurdle,values,change,[15,.1]),
+          roll && field('capital','价差本金 / 新增现金上限 元',values,change,[100000,1000]),
+          protect && h('label',null,'保护模式',h('select',{value:shield.mode,onChange:e=>{reset();setShield({...shield,mode:e.target.value})}},
+              h('option',{value:'history'},'历史回测'),h('option',{value:'quote'},'最近收盘估值'))),
+          protect && ['exposure','shock','loss'].map(k=>field(k,protectionFields[k],shield,adjust,k==='exposure'?[500000,5000]:[k==='shock'?30:15,.5])),
+          protect && shield.mode==='quote' && field('locked','可锁定 ETF 份额',shield,adjust),
+          operation==='backtest' && input('start','开始日（默认近五年）','date'),
+          !valuation && input('end','截至日（默认最近收盘）','date')),
+        protect && h('p',{className:'xb-sub'},shield.mode==='quote'?'只有可锁定的同标的 ETF 能用于备兑和领口。切换标的后需重新填写份额。':'假设足额持有对应 ETF。只检验指定到期跌幅，期间回撤和更深跌幅可能超过目标。'),
+        (protect||roll) && h('details',{className:'xb-other-assumptions'},
+          h('summary',null,roll?'费用与保证金':'手续费与滑点'),
+          h('div',{className:'xb-assumptions'},(roll?['fee','slip','markup']:['fee','slip']).map(k=>field(k,valueFields[k],protect?shield:values,protect?adjust:change)))),
+
+        operation==='value' && h('details',{className:'xb-sp-form'},
+          h('summary',null,(held?'涨跌情景与费用　·　新增现金上限 ¥'+values.capital:'资金与费用设置　·　上限 ¥'+values.capital+'　·　保证金上浮 '+values.markup+'%')+'　·　'+values.first+'–'+values.last+' 天'),
+          held && h('label',null,'到期涨跌 %（逗号分隔）',h('input',{style:{width:'min(100%,300px)'},value:values.moves,
+            onChange:e=>change('moves',e.target.value)})),
+          h('p',null,held?'情景只用于到期对照。已持有现货按市值计入年化，现金上限只检查买沽和开仓费用。':'资金上限只判断能否开仓。年化按单笔资金占用计算。'),
+          h('div',{className:'xb-op-inputs'},Object.entries(valueFields).filter(([k])=>k!=='hurdle' && (!held || k!=='markup')).map(([k,label])=>
+            h('label',{key:k},label,h('input',{type:'number',step:'any',value:values[k],
+              onChange:e=>change(k,e.target.value)}))))),
+        operation!=='chain' && !valuation && h('div',null,
+          h('p',null,'部分领口 ＋ 熊市认沽价差 · 研究假设可修改。各收益门槛以底仓市值为分母，费用与滑点需填写。'),
+          h('div',{className:'xb-op-inputs'},Object.entries(fields).map(([k,label])=>input(k,label)))),
+        h('div',{className:'xb-business-action'},
+          h('button',{type:'button',className:'xb-run',disabled:pending||!form.symbol,onClick:run},pending?'计算中…':operation==='chain'?'读取期权链':
+            protect?'计算保护方案':roll?'对照五种策略':operation==='backtest'?'回放历史':'计算组合'),
+          pending && h('button',{type:'button',onClick:stop},'取消'),
+          dirty && h('button',{type:'button',onClick:undo},'撤销待算修改'),
+          !form.symbol && h('span',{role:'status'},'原标的不支持此功能，请重新选取。'),
+          dirty && h('span',{role:'status',className:'xb-assumption-pending'},'假设已修改，尚未计算。下方仍为上次结果。'),
+          o && !pending && !dirty && ['json','md'].map(ext=>h('button',{key:ext,type:'button',onClick:()=>save(ext)},'导出 '+ext.toUpperCase()))),
+        error && h('p',{className:'xb-warning',role:'alert'},error+(o?'。下方仍为上次结果。':''))),
+        o && operation==='value' && spreadQuote(o,choice,setChoice,data.report),
+        o && protect && protectionResult(o,choice,setChoice,phase,setPhase),
+        o && roll && h('section',{className:'xb-sp'},
+          h('h3',null,o.symbol+'　'+o.start+' 至 '+o.end+' · 单笔门槛 '+opPct(o.params.hurdle)),
+          o.gaps.map((x,i)=>h('p',{className:'xb-warning',key:i},x)),
+          h('details',null,h('summary',null,'计算口径与资料来源'),o.notes.map((x,i)=>h('p',{key:i},x))),
+          h('strong',null,'累计收益差 = 门槛 − 机械　·　回撤改善 = 机械 − 门槛'),
+          opTable('策略 A B 到期月 开仓/机会 机械收益 门槛收益 收益差 机械回撤 门槛回撤 回撤改善 越界日',o.rows.map(r=>
+            [r.name,r.a==null?'—':opPct(r.a),r.b==null?'—':opPct(r.b),r.phase?'单':'双',r.entered+'/'+r.count,
+             ...(r.gaps?['有缺口','—','—','—','—','—']:[r.mechanical.gain,r.gated.gain,r.gain_delta,r.mechanical.dd,r.gated.dd,r.relief].map(x=>opPct(x))),String(r.suspect)]))),
+        o && !valuation && h('div',null,
+          h('h3',null,o.symbol+' · '+o.start+' 至 '+o.end+(o.spot?' · ETF 收盘 '+opNum(o.spot)+' · 1M Shibor '+opPct(o.rate):'')),
+          o.status!=='ok' && h('p',{role:'alert',className:'xb-warning'},
+            o.status==='incomplete'?'数据不完整，计算已暂停':'没有合格组合'),
+          o.notes.map((n,i)=>h('p',{key:i},n)),
+          o.technical && h('p',null,'标的行情 · '+o.technical.day+' · '+(o.technical.reason ||
+            'MA20 '+opNum(o.technical.ma20)+' · MA60 '+opNum(o.technical.ma60)+' · HV20 '+opPct(o.technical.hv20)+
+            ' · 距 60 日高点 '+opPct(o.technical.drawdown60))),
+          o.gaps.length>0 && h('details',{open:o.gaps.length<4},h('summary',null,'数据缺口 · '+o.gaps.length+' 项 · '+o.gaps[0]),
+            o.gaps.slice(1).map((n,i)=>h('div',{key:i,className:'xb-warning'},n))),
+          o.exclusions?.length>0 && h('details',null,h('summary',{className:'xb-warning'},'候选缺价排除 · '+o.exclusions.length+' 个合约日'),
+            opTable('日期 合约 到期日 原因',o.exclusions.map(x=>[x.day,x.code,x.expiry,x.reason]))),
+          o.rejected && h('p',null,'排除统计 · '+JSON.stringify(o.rejected)),
+          optionResults(o,view,choice,setChoice),
+          h('details',null,h('summary',null,'来源、日期与完整报告'),h('pre',null,data.report))))
+    }
     function BasketPanel({ leg, blocked, problem }) {
       const [form, setForm] = useState({ rows: [], rate:'7', mode:'current', issuer:'', group:'', objective:'base' })
       const [last, setLast] = useState(null)
@@ -5175,6 +5616,7 @@ window.__ModuleLoader__.load({
               p.notes.map((note,i)=>h('p',{key:i},note)))]))))
     }
     function Page(props) {
+      const [options,setOptions]=useState(false)
       const { locale } = props || {}
       const language = activeLanguage(locale)
       useEffect(() => {
@@ -5322,6 +5764,11 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { className: 'xb-inner' },
+          h('nav',{className:'xb-market xb-workbench','aria-label':language==='zh'?'研究类型':'Research'},
+            (language==='zh'?['股票研究','期权研究']:['Stocks','Options']).map((label,i)=>
+              h('button',{type:'button',key:i,'aria-pressed':options===!!i,onClick:()=>setOptions(!!i)},label))),
+          h('div',{hidden:!options},h(OptionsPanel,{initialView:'protect'})),
+          h('div',{hidden:options,className:'xb-stock-area'},
           h(
             'header',
             { className: 'xb-header' },
@@ -5756,7 +6203,7 @@ window.__ModuleLoader__.load({
                 ),
                 h('p', { className: 'xb-disclaimer' }, t('disclaimer')),
               )
-            : null,
+            : null),
         ),
       )
     }
@@ -5862,6 +6309,78 @@ window.__ModuleLoader__.load({
 
 .xb-basket { margin:14px 0; border:1px solid var(--border-color,#dce1e8); padding:12px; border-radius:12px; font-size:13px; }
 .xb-basket > summary { font-weight:600; cursor:pointer; }
+.xb-sp { font-variant-numeric:tabular-nums; line-height:1.55; }
+.xb-sp-title { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; }
+.xb-sp-title strong { font-size:17px; }
+.xb-sp-title > :last-child { margin-left:auto; font-size:14px; font-weight:600; }
+.xb-sp-pos,.xb-sp-title small { color:var(--xb-teal,#08796e); }
+.xb-sp-neg { color:#bf5b27; }
+.xb-sp-card { border:1px solid #258d803b; background:#258d8009; border-radius:14px; padding:16px 20px; margin:14px 0; }
+.xb-sp-metrics,.xb-sp-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,175px),1fr)); gap:14px; margin:16px 0; }
+.xb-sp-metrics b { display:block; font-size:clamp(18px,2vw,25px); letter-spacing:-.5px; }
+.xb-sp-active { color:#0b8276; font-weight:700; }
+.xb-sp .xb-op-scroll tr:has(.xb-sp-active) { background:#178c8010; }
+.xb-sp-form .xb-op-inputs { gap:9px 15px; }
+.xb-sp-grid strong { display:block; margin-bottom:5px; }
+.xb-sp-eq { border-top:1px solid #258d8038; padding-top:12px; }
+.xb-sp-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:16px 32px; padding:0 8px; }
+.xb-sp-line { display:flex; justify-content:space-between; gap:12px; border-bottom:1px solid #8992a327; padding:5px 0; }
+.xb-sp-note,.xb-sp-metrics small,.xb-sp-title span { opacity:.8; font-size:12px; }
+.xb-sp-form .xb-op-inputs { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.xb-sp .xb-op-scroll button { padding:4px 9px; }
+
+@media(max-width:620px){.xb-sp-form .xb-op-inputs{grid-template-columns:repeat(2,minmax(0,1fr))}.xb-sp-title > :last-child{margin-left:0}}
+.xb-options { min-width:0; overflow-wrap:anywhere; font-size:13px; }
+.xb-options .xb-toolbar { flex-wrap:wrap; gap:10px; margin:14px 0; }
+.xb-stock-area:not([hidden]) { display:contents; }
+.xb-market { display:flex; align-self:flex-start; padding:4px; border-radius:12px; gap:4px; background:var(--background-secondary,#f3f5f8); }
+.xb-market button { border:0; background:transparent; padding:7px 20px; font-weight:600; font-size:14px; }
+.xb-market button[aria-pressed=true] { background:var(--dsw-alias-label-primary,#21242c); color:var(--dsw-alias-bg-layer-1,#fff); }
+.xb-options button[aria-pressed=true] { color:var(--dsw-alias-brand-primary,#435caa); background:var(--dsw-alias-brand-primary-soft,#435caa10); border-color:currentColor; }
+.xb-options .xb-op-nav button { border-radius:18px; padding:6px 12px; }
+.xb-options .xb-run { color:white; background:var(--dsw-alias-brand-primary,#435caa); }
+.xb-options .xb-warning,.xb-options .xb-assumption-pending { color:var(--dsw-alias-state-warn-primary,#a35312); font-weight:600; }
+.xb-options>.xb-sp,.xb-options .xb-op-main,.xb-options .xb-assumptions+.xb-sub { margin-top:16px; }
+.xb-options .xb-assumptions label { align-content:start; min-width:0; font-weight:600; }
+.xb-options .xb-assumptions :is(select,input) { font-weight:400; width:100%; min-width:0; font-size:13px; }
+.xb-options input[type=range] { margin:3px 0; accent-color:var(--dsw-alias-brand-primary,#435caa); cursor:pointer; }
+.xb-options .xb-op-scroll tr:has(button[aria-pressed=true]) { background:var(--dsw-alias-brand-primary-soft,#435caa09); }
+.xb-options .xb-op-scroll :is(td,th):first-child { text-align:left; }
+.xb-options .xb-sp-metrics b { font-size:clamp(17px,1.8vw,22px); }
+.xb-options .xb-sp .xb-toolbar { margin:4px 0; }
+.xb-options .xb-op-quotes>.xb-op-scroll { max-height:none; }
+.xb-options .xb-op-main label :is(input,select) { height:35px; }
+.xb-options .xb-business-action span { overflow-wrap:anywhere; }
+.xb-options label.xb-all-cols { display:none; }
+.xb-options .xb-op-main select { padding-inline:6px; }
+.xb-options>.xb-sp:not(.xb-business) { margin-top:20px; }
+@media(max-width:650px){
+ .xb-options .xb-op-main,.xb-options .xb-sp-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .xb-options .xb-op-nav { padding-bottom:2px; }
+ .xb-options .xb-op-main select { font-size:12px; }
+ .xb-options .xb-op-main:has(select[aria-label='估值策略']) label:has(select:is([aria-label='估值策略'],[aria-label='期权标的'])) { grid-column:1/-1; }
+ .xb-options .xb-op-nav button { flex:none; }
+ .xb-options .xb-op-scroll :is(td,th):first-child { position:sticky; left:0; background:var(--background-color,Canvas); }
+ .xb-options .xb-op-scroll th:first-child { z-index:1; }
+ .xb-options .xb-business .xb-op-scroll { margin-inline:-6px; }
+ .xb-options .xb-business .xb-op-scroll :is(th,td) { padding:7px 4px; }
+ .xb-options .xb-business>.xb-op-scroll button { padding-inline:4px; }
+ .xb-options .xb-business>.xb-op-scroll .xb-op-unit { display:none; }
+ .xb-options label.xb-all-cols { display:flex; gap:4px; align-items:center; margin-top:10px; }
+ .xb-op-history:not(:has(.xb-all-cols :checked))>.xb-op-scroll :is(td,th):is(:nth-child(3),:nth-child(4),:nth-child(6),:nth-child(7)),
+ .xb-op-quotes:not(:has(.xb-all-cols :checked))>.xb-op-scroll :is(td,th):not(:is(:first-child,:nth-child(2),:nth-child(9),:last-child)) { display:none; }
+ .xb-options .xb-sp figure { overflow:auto; }
+ .xb-options .xb-sp figure svg text { font-size:20px; }
+}
+
+
+.xb-op-inputs { display:grid; grid-template-columns:repeat(auto-fit,minmax(155px,1fr)); gap:10px 16px; }
+.xb-options label { display:grid; gap:4px; font-size:12px; }
+.xb-options .xb-op-inputs input[type=number] { width:100%; min-width:0; box-sizing:border-box; }
+.xb-options pre, .xb-op-scroll { max-height:380px; overflow:auto; margin:12px 0; }
+.xb-op-scroll table { min-width:100%; font-size:12px; font-variant-numeric:tabular-nums; border-spacing:0; }
+.xb-op-scroll th,.xb-op-scroll td { padding:7px 10px; white-space:nowrap; text-align:right; border-bottom:1px solid #8992a333; }
+.xb-op-scroll th { position:sticky; top:0; background:var(--background-color,Canvas); }
 .xb-basket .xb-table-wrap { overflow:auto; max-height:380px; margin:10px 0; }
 .xb-basket input[type=number] { width:100px; }
 .xb-basket input[type=text] { width:122px; }
@@ -6292,6 +6811,8 @@ window.__ModuleLoader__.load({
         ReitPlot, CSS,
         ReitPanel,
         BasketPanel,
+        OptionsPanel,
+        optionResults,
         Page,
         parameterView, toDisplay, fromDisplay, sliderTravel,
         ValuationWorkbench,

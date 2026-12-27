@@ -1,0 +1,259 @@
+"""ETF protection priced against one specified expiry shock, independent of annual hurdles."""
+import gzip
+import json
+from datetime import date
+from itertools import combinations, product
+from math import isfinite
+
+import numpy as np
+
+from .config import PROJECT_ROOT
+from .option_history import drawdown
+from .option_market import require
+from .option_value import DEFAULT, HOLDINGS, UNIT, VERTICALS, value
+
+NAMES = HOLDINGS | VERTICALS
+# User's stress case. Reuse the ordinary per-side cost defaults.
+DEFAULTS = dict(exposure=200000, shock=.10, loss=.05, fee=DEFAULT["fee"], slip=DEFAULT["slip"])
+
+
+def terms(raw):
+    require(isinstance(raw, dict) and raw.keys() <= DEFAULTS.keys(), "未知保护参数")
+    p = DEFAULTS | raw
+    require(all(type(v) in (int, float) and isfinite(v) and v >= 0 for v in p.values())
+            and p["exposure"] > 0 and 0 <= p["loss"] < p["shock"] <= 1, "检查敞口、跌幅、允许亏损或费用")
+    return p
+
+
+def pairs(k, calls, puts):
+    # Short first, long second. Standard non-ITM strikes in the same expiry.
+    if k in VERTICALS:
+        for lo, hi in combinations(sorted(calls, key=lambda x: x["strike"]), 2):
+            yield (lo, hi) if k == "bear_call" else (hi, lo)
+    else:
+        yield from product([None] if k == "protective_put" else calls,
+                           [None] if k == "covered_call" else puts)
+
+
+def assess(k, legs, spot, exposure, n, p, field):
+    short, long = legs
+    put = k in ("protective_put", "collar")
+    bid = short[field or "bid"] if short else 0.
+    ask = long[field or "ask"] if long else 0.
+    if k in VERTICALS:
+        width = abs(short["strike"]-long["strike"])
+        if not 0 < (bid-ask if k == "bear_call" else ask-bid) < width:
+            return None
+    cost = 2*n*sum(bool(x) for x in legs)*(p["fee"]+UNIT*p["slip"])
+    debit = (ask-bid)*UNIT*n
+
+    def intrinsic(change):
+        end = spot*(1+change)
+        sold = max(end-short["strike"], 0.) if short else 0.
+        held = max((long["strike"]-end)*(1 if put else -1), 0.) if long else 0.
+        return (held-sold)*n*UNIT
+
+    shock = p["shock"]
+    payout = intrinsic(-shock)
+    limit = payout-cost-exposure*(shock-p["loss"])
+    return dict(n=n, coverage=n*UNIT*spot/exposure, debit=debit, cost=cost, payout=payout,
+                limit=limit, stress=-shock*exposure+payout-cost-debit,
+                upside_cost=debit+cost-intrinsic(shock), flat=intrinsic(0)-cost-debit,
+                relief=payout-cost-debit, meets=debit <= limit)
+
+
+def choose(k, w, exposure, p, live=False, locked=None):
+    top, pick, tested = None, None, 0
+    spot = w["spot"]
+    maximum = int(exposure/(spot*UNIT))
+    if k in ("covered_call", "collar") and locked is not None:
+        maximum = min(maximum, locked//UNIT)
+    for legs in pairs(k, w["C"], w["P"]):
+        cap = maximum
+        if live:
+            for j, leg in enumerate(legs):
+                if leg:
+                    cap = min(cap, leg["lots"][j])
+        elif any(x and not x.get("signal_close") for x in legs):
+            continue
+        # For fixed strikes both relief and upside cost are linear in lots.
+        # Only endpoints and the two integers around the target can win.
+        if cap < 1:
+            continue
+        base = assess(k, legs, spot, exposure, 1, p, None if live else "signal_close")
+        if base is None:
+            continue
+        tested += cap
+        sizes = {1, cap}
+        if base["relief"] > 0:
+            threshold = exposure*(p["shock"]-p["loss"])/base["relief"]
+            if 0 < threshold <= cap:
+                sizes.update(n for n in (int(threshold), int(threshold)+1) if 1 <= n <= cap)
+        for n in sorted(sizes):
+            row = assess(k, legs, spot, exposure, n, p, None if live else "signal_close")
+            # Meet downside first. Of qualifying offers give up the least on an
+            # equal rally. Otherwise show the smallest shortfall without trading.
+            rank = (not row["meets"], max(0., row["debit"]-row["limit"]), row["upside_cost"], n)
+            if top is None or rank < top:
+                top, pick = rank, (row, legs)
+    if pick is None:
+        return dict(tested=0, meets=False), None
+    row, legs = pick
+    row.update(tested=tested, codes=[x["code"] for x in legs if x],
+               sold=legs[0]["strike"] if legs[0] else None, bought=legs[1]["strike"] if legs[1] else None)
+    return row, legs
+
+
+def replay_one(k, w, p, fixed_shares=None):
+    spot, entry, dates = w["spot"], w["open"], w["dates"]
+    exposure = p["exposure"] if fixed_shares is None else spot*fixed_shares
+    signal, legs = choose(k, w, exposure, p)
+    at_open = p["exposure"] if fixed_shares is None else entry*fixed_shares
+    record = dict(signal=dates[0], date=dates[1], expiry=dates[-1], spot=spot, entry=entry,
+                  exposure=at_open, order=signal, entered=False, reason="收盘未达标")
+    delta = np.zeros(len(dates)-1)
+    if signal["meets"]:
+        n = signal["n"]
+        if any(x and not x.get("entry") for x in legs):
+            return dict(record, reason="缺开盘价或遇调约", gap=True), None
+        fill = assess(k, legs, entry, at_open, n, p, "entry")
+        record.update(fill=fill, reason="开盘未达标或价差异常")
+        if fill and fill["meets"] and n*UNIT <= (fixed_shares if fixed_shares is not None else at_open/entry):
+            record.update(entered=True, reason="已开仓")
+            for j, x in enumerate(legs):
+                if not x:
+                    continue
+                path = x["path"] or x.get("partial")
+                if path is None:
+                    return dict(record, reason="已选合约缺完整盯市路径", gap=True), None
+                direction = -1 if k in VERTICALS and j == 1 else 1
+                delta += n*(direction*np.array(path, dtype=float)-p["fee"]-UNIT*p["slip"])
+                delta[-1] -= n*(p["fee"]+x["units"]*p["slip"])
+    record["missing"] = [d for d, x in zip(dates[1:], delta) if np.isnan(x)]
+    record.update(net=float(delta[-1]))
+    return record, delta
+
+
+def replay(book, p, band=45):
+    daily = book["daily"]
+    ws = sorted((w for w in book["windows"] if w["band"] == band), key=lambda x: x["dates"][0])
+    first, last = ws[0]["dates"][0], ws[-1]["dates"][-1]
+    days = sorted(d for d in daily if first <= d <= last)
+    prices, div = np.array([daily[d] for d in days]).T
+    shares = p["exposure"]/float(prices[0])
+    bare = shares*(prices+np.r_[0., div[1:].cumsum()])
+    results = []
+    for k, label in NAMES.items():
+        trades = []
+        for w in ws:
+            r, delta = replay_one(k, w, p)
+            if delta is not None:
+                # Price changes from the entry open, including subsequent distributions.
+                size = p["exposure"]/w["open"]
+                stock = size*(w["spot"]+np.array(w["stock"])/UNIT)
+                base = np.r_[p["exposure"], stock]
+                nav = base+np.r_[0., delta]
+                r.update(bare_gain=float(base[-1]/base[0]-1), gain=float(nav[-1]/nav[0]-1),
+                         bare_dd=drawdown(base[np.isfinite(nav)]), dd=drawdown(nav[np.isfinite(nav)]))
+            trades.append(r)
+        rows = [x for x in trades if not x.get("gap")]
+        summary = {key: float(np.mean([x[key] for x in rows]))
+                   for key in ("gain","bare_gain","dd","bare_dd")} if rows else {}
+        phases = []
+        for phase in (0, 1):
+            nav, ledger, end = bare.copy(), [], -1
+            for w in ws:
+                if int(w["dates"][-1][5:7]) % 2 != phase:
+                    continue
+                r, delta = replay_one(k, w, p, shares)
+                ledger.append(r)
+                if delta is None:
+                    continue
+                start = days.index(r["date"])
+                require(start >= end, "持仓重叠")
+                end = start+len(delta)
+                nav[start:end] += delta
+                nav[end:] += delta[-1]
+            account = dict(phase=phase, ledger=ledger, entered=sum(r["entered"] for r in ledger))
+            if not any(r.get("gap") for r in ledger):
+                account.update(gain=float(nav[-1]/bare[0]-1), dd=drawdown(nav[np.isfinite(nav)]),
+                               nav=[float(x) if np.isfinite(x) else None for x in nav])
+            phases.append(account)
+        results.append(dict(strategy=k, name=label, trades=trades, phases=phases,
+                            entered=sum(r["entered"] for r in trades), valid=len(rows), **summary))
+    return dict(rows=results, dates=days, bare=bare.tolist(), gain=float(bare[-1]/bare[0]-1),
+                dd=drawdown(bare), start=first, end=last)
+
+
+def quotes(market, p, locked):
+    snap = value(dict(symbol=market.symbol, params={"strategy": "holdings"}), market, chain_only=True)
+    require("spot" in snap and snap.get("next"), "缺少标准合约或标的价格")
+    rows = []
+    chain = [x for x in snap["chain"] if "bid" in x and "ask" in x]
+    spot = snap["spot"]
+    for expiry in sorted({x["expiry"] for x in snap["chain"]}):
+        days = (date.fromisoformat(expiry)-date.fromisoformat(snap["next"])).days
+        if not DEFAULT["first"] <= days <= DEFAULT["last"]:
+            continue
+        group = dict(spot=spot, C=[], P=[])
+        for x in chain:
+            if x["expiry"] == expiry and (x["strike"] >= spot if x["side"] == "C" else x["strike"] <= spot):
+                group[x["side"]].append(x)
+        for k, name in NAMES.items():
+            row, _ = choose(k, group, p["exposure"], p, True, locked)
+            rows.append(dict(row, name=name, strategy=k, expiry=expiry))
+    require(rows, "期限内缺同步盘口")
+    omitted = [x["code"] for x in snap["chain"] if "reason" in x]
+    return dict(end=snap["end"], spot=spot, rows=rows, locked=locked, omitted=omitted)
+
+
+def protect(req, market, source=PROJECT_ROOT / "data/holding_risk.json.gz"):
+    t, mode = req["symbol"], req.get("mode", "history")
+    require(t in ("510300", "588000") and mode in ("history", "quote") and
+            set(req) <= {"action", "operation", "params", "symbol", "mode", "locked"}, "检查保护标的和模式")
+    p = terms(req.get("params", {}))
+    notes = ["每腿一张起，名义覆盖不超过敞口。同到期日标准非实值合约，达标后优先选对称上涨时让利最少者。",
+             "到期压力目标不限制期间回撤或更深跌幅。等效敞口另有跟踪偏差。净付上限为负表示至少要收取相应权利金。",
+             f"每张每边手续费 {p['fee']} 元，滑点每份 {p['slip']} 元，计双边。"]
+    if mode == "quote":
+        locked = req.get("locked", 0)
+        require(type(locked) is int and locked >= 0 and market.symbol == t, "检查标的和可锁定份额")
+        out = quotes(market, p, locked)
+        notes.append(f"可锁定 {locked} 份。30–60 天，卖取买一、买取卖一，逐腿检查深度。仅展示最优或最接近的一档。")
+        if out["omitted"]:
+            notes.append(f"排除 {len(out['omitted'])} 个缺同步双边报价的标准合约，详见 JSON omitted。")
+        gaps = []
+    else:
+        require("locked" not in req, "历史回放按足额持有对应 ETF 建模")
+        book = json.loads(gzip.decompress(source.read_bytes()))[t]
+        out = replay(book, p)
+        notes.extend(["约 45 天。单笔每次按输入敞口，连续组按期初等值 ETF 份额持有。到期月单双分开，无合格单则裸持。",
+                      "以上交所合约表、腾讯 ETF 日线、东方财富分红、新浪期权日线回放。收盘选档，次日开盘原单复核，计分红及调约。",
+                      "假设足额持有 ETF，期权盈亏单列。未验证多张同步成交、授信、追保和调约补券。现金不计息。缺报价日不补价，观察回撤可能低估。"])
+        gaps = sorted({d for row in out["rows"] for r in row["trades"]+[x for a in row["phases"] for x in a["ledger"]]
+                       for d in r.get("missing", [])})
+        if any(r.get("gap") for row in out["rows"] for r in row["trades"]+[x for a in row["phases"] for x in a["ledger"]]):
+            gaps.append("存在缺开盘或结算路径，暂停受影响的连续组")
+    return dict(out, symbol=t, mode=mode, operation="protect", params=p, notes=notes,
+                gaps=gaps, status="incomplete" if gaps else "ok")
+
+
+def render(o):
+    p = o["params"]
+    lines = [f"# {o['symbol']} 保护估值 · {o['end']} · 敞口 {p['exposure']} 元，跌 {p['shock']:.1%} 最多亏 {p['loss']:.1%}",
+             *o["notes"], *(f"资料缺口 {g}" for g in o["gaps"])]
+    for r in o["rows"]:
+        if o["mode"] == "quote":
+            line = f"{r['expiry']} {r['name']} "
+            if r["tested"]:
+                line += (f"{r['n']} 组 {r['codes']} 净付 {r['debit']:.2f}，上限 {r['limit']:.2f}，"
+                         f"压力盈亏 {r['stress']:.2f}，上涨让利 {r['upside_cost']:.2f}，达标 {r['meets']}")
+            lines.append(line if r["tested"] else line+"无可用组合")
+        else:
+            lines.append(f"## {r['name']} · 开仓 {r['entered']}/{len(r['trades'])}")
+            if r["valid"]:
+                lines.append(f"平均收益 {r['bare_gain']:.2%} → {r['gain']:.2%}，平均最大回撤 {r['bare_dd']:.2%} → {r['dd']:.2%}")
+            for a in r["phases"]:
+                if "gain" in a:
+                    lines.append(("单" if a["phase"] else "双")+f"数月累计收益 {o['gain']:.2%} → {a['gain']:.2%}，回撤 {o['dd']:.2%} → {a['dd']:.2%}")
+    return "\n\n".join(lines)

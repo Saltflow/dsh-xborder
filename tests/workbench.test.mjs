@@ -2620,3 +2620,182 @@ test('portfolio keeps positions across research, only accepts the latest weights
   assert.match(text(view()),/资料无效/)
   assert.doesNotMatch(text(view()),/旧请求/)
 })
+
+test('option value keeps explicit 588000 and does not reuse hedge results', async () => {
+  const app=harness(async (url,init)=>{
+    assert.equal(url,'/xborder/options')
+    const q=JSON.parse(init.body)
+    assert.equal(q.operation,'value')
+    assert.equal(q.symbol,'588000')
+    assert.equal(q.params.hurdle,.05)
+    assert.equal('rate' in q.params,false)
+    assert.equal(q.params.method,'three_max')
+    assert.equal(q.params.strategy,'holdings')
+    assert.deepEqual(q.params.moves,[-.2,-.1,-.05,0,.05,.1,.2])
+    assert.equal('markup' in q.params,false)
+    const options={...q,end:'2026-12-25',status:'no_solution',notes:[],gaps:[],chain:[],
+      candidate:null,model:'option-trade/3',methods:{},policy:q.params,priced:[],summary:'未挂牌'}
+    assert.equal(host.engineResponse({options:{...options,status:'ok'}},'x').ok,false)
+    return {ok:true,json:async()=>host.engineResponse({options},'未挂牌')}
+  })
+  const view=()=>app.render('OptionsPanel')
+  const click=label=>find(view(),n=>n.type==='button'&&text(n)===label).props.onClick()
+  click('期权单笔估值')
+  assert.doesNotMatch(text(view()),/短债年化|账户本金/)
+  find(view(),n=>n.type==='select').props.onChange({target:{value:'588000'}})
+  await click('计算组合')
+  assert.match(text(view()),/未挂牌/)
+  click('期权链')
+  assert.doesNotMatch(text(view()),/588000|未挂牌/)
+})
+
+test('ETF options clear stale results, retain visible limitations and reject incomplete envelopes', async () => {
+  let status='ok'
+  const app=harness(async (url,init)=>{
+    assert.equal(url,'/xborder/options')
+    assert.equal(JSON.parse(init.body).symbol,'510300')
+    const options={symbol:'510300',start:'2026-11-18',end:'2026-11-18',operation:'chain',status,
+      notes:['当日 Shibor 缺失，暂停 IV 和希腊值'],gaps:status==='ok'?[]:['缺第 20 页'],
+      chain:status==='ok'?[{code:'10012345',strike:3.9,side:'P',close:.113,unpriced:'暂停 IV'}]:[]}
+    const response=host.engineResponse({options},'按收盘计算')
+    if (status==='error') return {ok:false,json:async()=>({message:'刷新失败'})}
+    return {ok:true,json:async()=>response}
+  })
+  const view=()=>app.render('OptionsPanel')
+  const click=label=>find(view(),n=>n.type==='button'&&text(n)===label).props.onClick()
+  await click('读取期权链')
+  assert.match(text(view()),/10012345/)
+  assert.match(text(view()),/暂停 IV/)
+  status='incomplete'
+  await click('读取期权链')
+  assert.match(text(view()),/缺第 20 页/)
+  assert.doesNotMatch(text(view()),/10012345/)
+  status='error'
+  await click('读取期权链')
+  assert.match(text(view()),/刷新失败/)
+  assert.doesNotMatch(text(view()),/10012345/)
+  click('策略筛选')
+  await click('计算组合')
+  assert.match(text(view()),/请填写单边手续费/)
+  assert.equal(host.engineResponse({options:{status:'ok'}},'错误').ok,false)
+})
+
+test('ETF options offer CSI 500 and identify technical metrics separately from five-year coverage', async () => {
+  const app=harness(async (url,init)=>{
+    assert.equal(url,'/xborder/options')
+    const request=JSON.parse(init.body)
+    assert.equal(request.symbol,'510500')
+    const options={symbol:'510500',operation:'chain',status:'ok',notes:[],gaps:[],chain:[],
+      technical:{day:'2026-12-25',ma20:5,ma60:6,hv20:.25,drawdown60:-.10}}
+    return {ok:true,json:async()=>host.engineResponse({options},'技术指标')}
+  })
+  const view=()=>app.render('OptionsPanel')
+  const click=label=>find(view(),n=>n.type==='button'&&text(n)===label).props.onClick()
+  assert.match(text(view()),/中证 500 ETF/)
+  find(view(),n=>n.type==='select').props.onChange({target:{value:'510500'}})
+  await click('读取期权链')
+  assert.match(text(view()),/HV20 25.00%/)
+  click('历史回测')
+  assert.match(text(view()),/默认近五年/)
+  assert.doesNotMatch(text(view()),/HV20 25.00%/)
+})
+
+
+test('option increment and excluded candidates are visible alongside the flat payoff', async () => {
+  const row={base:0,collar:0,spread:1,excess:1,total:1,change:0}
+  const candidate={label:'下跌保护最佳',flat:row,up:row,down:row,spread_gain:42,legs:[],holdings:{},breakeven:[]}
+  const options={symbol:'510300',operation:'screen',status:'ok',notes:[],gaps:[],chain:[],
+    candidates:[candidate],exclusions:[{day:'2026-11-18',code:'10003838',expiry:'2026-12-23',reason:'无日线'}]}
+  const app=harness(async()=>({ok:true,json:async()=>host.engineResponse({options},'按收盘计算')}))
+  const view=()=>app.render('OptionsPanel')
+  const click=label=>find(view(),n=>n.type==='button'&&text(n)===label).props.onClick()
+  click('策略筛选')
+  for(const v of ['2','0.0001']) find(view(),n=>n.type==='input'&&n.props.placeholder==='必填'&&!n.props.value).props.onChange({target:{value:v}})
+  await click('计算组合')
+  assert.match(text(view()),/价差下跌增量 42/)
+  assert.match(text(view()),/候选缺价排除/)
+  assert.match(text(view()),/10003838/)
+})
+
+
+test('threshold replay preserves the chosen ETF and sends an annual fraction', async () => {
+  const app=harness(async (url,init)=>{
+    const q=JSON.parse(init.body)
+    assert.equal(url,'/xborder/options')
+    assert.equal(q.operation,'roll')
+    assert.equal(q.symbol,'588000')
+    assert.deepEqual(q.params,{method:'three_max',capital:25000,markup:.2,fee:2,slip:.0001,hurdle:.05})
+    const m={gain:.1,dd:.12}
+    const row={name:'备兑',a:.05,b:null,phase:0,entered:2,count:10,mechanical:m,gated:m,screened:m,ledger:[],suspect:0}
+    const options={...q,start:'2023-06-12',end:'2026-12-23',rows:[row],notes:[],gaps:[],status:'ok'}
+    return {ok:true,json:async()=>host.engineResponse({options},'收益')}
+  })
+  const view=()=>app.render('OptionsPanel')
+  const click=label=>find(view(),n=>n.type==='button'&&text(n)===label).props.onClick()
+  click('估值门槛回测')
+  find(view(),n=>n.type==='select').props.onChange({target:{value:'588000'}})
+  await click('对照五种策略')
+  assert.match(text(view()),/机械回撤/)
+  click('期权单笔估值')
+  assert.doesNotMatch(text(view()),/机械回撤/)
+})
+
+test('protection uses exposure and a loss budget without an annual hurdle', async () => {
+  const app=harness(async (url,init)=>{
+    const q=JSON.parse(init.body)
+    assert.equal(url,'/xborder/options')
+    assert.equal(q.operation,'protect')
+    assert.equal(q.mode,'history')
+    assert.deepEqual(q.params,{exposure:200000,shock:.1,loss:.05,fee:2,slip:.0001})
+    const row={name:'领口',entered:0,trades:[],valid:0,phases:[]}
+    const options={...q,end:'2026-12-23',rows:[row],notes:[],gaps:['2024-07-04'],status:'incomplete',gain:0,dd:.1}
+    return {ok:true,json:async()=>host.engineResponse({options},'保护')}
+  })
+  const view=()=>app.render('OptionsPanel')
+  const click=label=>find(view(),n=>n.type==='button'&&text(n)===label).props.onClick()
+  click('敞口保护')
+  await click('计算保护方案')
+  assert.match(text(view()),/回撤改善/)
+  assert.match(text(view()),/2024-07-04/)
+})
+
+test('stock and derivative workspaces stay mounted and keep independent drafts', () => {
+  const app=harness(), page=()=>app.render('Page',{locale:'zh-CN'})
+  const input=()=>find(page(),n=>n.props?.className==='xb-input')
+  input().props.onChange({target:{value:'600938'}})
+  const click=label=>find(page(),n=>n.type==='button'&&text(n)===label).props.onClick()
+  click('期权研究')
+  assert.equal(find(page(),n=>n.props?.className==='xb-stock-area').props.hidden,true)
+  click('股票研究')
+  assert.equal(input().props.value,'600938')
+})
+
+test('ETF assumptions are editable without recomputing and interrupted paths stay split', async () => {
+  let calls=0
+  const app=harness(async (_,init)=>{
+    calls++
+    const q=JSON.parse(init.body)
+    if(calls>1)return {ok:false,json:async()=>({message:'拒绝本次输入'})}
+    const a={phase:0,ledger:[],entered:0,gain:.02,dd:.1,nav:[100,101,null,102,102]}
+    const row={name:'领口',entered:0,trades:[],valid:0,phases:[a]}
+    const options={...q,dates:['a','b','c','d','e'],bare:[100,99,98,99,100],end:'e',rows:[row],
+      notes:[],gaps:['c'],status:'incomplete',gain:0,dd:.02}
+    return {ok:true,json:async()=>host.engineResponse({options},'保护')}
+  })
+  const view=()=>app.render('OptionsPanel',{initialView:'protect'})
+  const click=label=>find(view(),n=>n.type==='button'&&text(n)===label).props.onClick()
+  const range=()=>find(view(),n=>n.props?.type==='range')
+  await click('计算保护方案')
+  assert.equal(nodes(view()).filter(n=>n.type==='path').at(-1).props.d.match(/M/g).length,2)
+  range().props.onChange({target:{value:'250000'}})
+  assert.equal(calls,1)
+  assert.match(text(view()),/尚未计算/)
+  assert.doesNotMatch(text(view()),/导出 JSON/)
+  await click('计算保护方案')
+  assert.match(text(view()),/拒绝本次输入/)
+  assert.match(text(view()),/200,000/)
+  click('撤销待算修改')
+  assert.equal(range().props.value,'200000')
+  assert.match(text(view()),/导出 JSON/)
+  assert.equal(calls,2)
+})
