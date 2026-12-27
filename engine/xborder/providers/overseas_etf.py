@@ -33,15 +33,24 @@ def check(ok, reason):
 
 
 # https://www.sgx.com/securities/trading — half days end at 12:16 SGT.
-# A thin ETF's last trade can precede the close. Only trust the completed
-# same-day session supplied by the feed, with an independently checked daily bar.
+# Historical sessions remain applicable after Yahoo rolls currentTradingPeriod
+# to the next trading day. Calendar records, not a recurring holiday assumption.
+SGX_HOLIDAY_NOTICE = "https://uobkh.com.sg/en/online_stock_market_trading_hours_holiday"
+SGX_HALF_DAYS = {"2026-12-24", "2026-12-31"}
+
+
 def sg_session(meta, stamp):
-    period = meta.get("currentTradingPeriod", {}).get("regular", {})
-    if not period.get("end"):
-        return {}
-    end = datetime.fromtimestamp(period["end"], ZoneInfo("Asia/Singapore"))
-    if end.date() == stamp.date() and end.strftime("%H:%M:%S") == "12:16:00":
-        return {"half_day_end": end.isoformat()}
+    period = (meta.get("currentTradingPeriod") or {}).get("regular") or {}
+    scheduled = stamp.replace(hour=12, minute=16, second=0, microsecond=0)
+    if period.get("end"):
+        end = datetime.fromtimestamp(period["end"], ZoneInfo("Asia/Singapore"))
+        if end.date() == stamp.date():
+            if end == scheduled:
+                return {"half_day_end": end.isoformat(), "session_source": "currentTradingPeriod"}
+            check(str(stamp.date()) not in SGX_HALF_DAYS, "SGX 日历与行情时段冲突")
+            return {}
+    if str(stamp.date()) in SGX_HALF_DAYS:
+        return {"half_day_end": scheduled.isoformat(), "session_source": SGX_HOLIDAY_NOTICE}
     return {}
 
 
@@ -50,7 +59,10 @@ def sg_closed(stamp, retrieved, session):
         return stamp.hour >= FUNDS["G3B.SI"]["close_hour"]
     end = stamp.replace(hour=12, minute=16, second=0, microsecond=0)
     fetched = datetime.fromisoformat(retrieved.replace("Z", "+00:00"))
-    return (session["half_day_end"] == end.isoformat() and fetched.tzinfo is not None
+    source = session.get("session_source")
+    verified = source == "currentTradingPeriod" or (
+        source == SGX_HOLIDAY_NOTICE and str(stamp.date()) in SGX_HALF_DAYS)
+    return (verified and session["half_day_end"] == end.isoformat() and fetched.tzinfo is not None
             and stamp.hour >= 9 and max(stamp, end) <= fetched <= datetime.now(ZoneInfo("Asia/Singapore")))
 
 

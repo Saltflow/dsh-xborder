@@ -238,3 +238,19 @@ def test_sgx_half_day_requires_two_closed_bars(monkeypatch):
     assert _bundle_json(b)["quality"]["grade"] == "C"
     assert foreign.sg_session(period, end.replace(day=10)) == {}
     assert not foreign.sg_closed(end, tick["retrieved"], {})
+
+
+def test_sgx_session_after_feed_rollover():
+    from datetime import datetime
+
+    stamp = datetime.fromisoformat("2026-12-24T11:57:04+08:00")
+    later = stamp.replace(day=28, hour=17, minute=0, second=0)
+    meta = {"currentTradingPeriod": {"regular": {"end": int(later.timestamp())}}}
+    session = foreign.sg_session(meta, stamp)
+    assert session["session_source"] == foreign.SGX_HOLIDAY_NOTICE
+    assert foreign.sg_closed(stamp, "2026-12-28T00:01:00+08:00", session)
+    assert not foreign.sg_session(meta, stamp.replace(day=23))
+    assert not foreign.sg_closed(stamp, "2026-12-24T12:15:00+08:00", session)
+    meta["currentTradingPeriod"]["regular"]["end"] = int(later.replace(day=24).timestamp())
+    with pytest.raises(foreign.DataUnavailable, match="时段冲突"):
+        foreign.sg_session(meta, stamp)

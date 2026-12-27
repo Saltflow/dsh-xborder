@@ -202,6 +202,9 @@ def report(b):
         m, s = e["manager"], e["yield_sheet"]
         if e["quote"].get("half_day_end"):
             lines.append("SGX 半日市，基金与 STI 日线均在新加坡时间 12:16 收市后取得，末笔时间可早于收市。")
+            if any(row.get("session_source") == foreign.SGX_HOLIDAY_NOTICE
+                   for row in (e["quote"], e["index_quote"])):
+                lines.append("按报价日核对半日市日历 " + foreign.SGX_HOLIDAY_NOTICE)
         lines += [f"SGX G3B 派息类，SG1X52941694。基金 {e['quote']['close_time']}，STI {e['index_quote']['close_time']}。",
                   "STI 七个年度的收盘样本数 / 年末点位（仅作历史门槛） " +
                   "、".join(f"{y} 年 {n} / {e['year_ends'][y][1]:.2f}" for y, n in e["close_days"].items()),
