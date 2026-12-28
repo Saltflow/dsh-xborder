@@ -5356,7 +5356,7 @@ window.__ModuleLoader__.load({
           const body=await res.json()
           if (!res.ok || !body.ok || !body.options) throw Error(body.message || '期权研究失败')
           if(query.sampling && (body.options.sampling!==query.sampling || !body.options.quote_time))
-            throw Error('未返回盘中同步报价')
+            throw Error('未返回盘中同批报价')
           if (request.current===controller) {
             const prior=protect&&data?.options.rows[choice]
             const next=prior?body.options.rows.findIndex(r=>r.strategy===prior.strategy&&r.expiry===prior.expiry):-1
@@ -5406,7 +5406,7 @@ window.__ModuleLoader__.load({
         h('nav',{className:'xb-toolbar xb-op-nav','aria-label':'期权研究工具'},Object.keys(actions).map(tab)),
         h('section',{className:'xb-business'},
         h('div',{className:'xb-business-heading'},h('h2',null,actions[view]),h('span',null,protect?
-          (shield.mode==='history'?'约 45 天 · 持有至到期 · 未达标则裸持':'30–60 天 · 同步双边报价'):operation==='value'?
+          (shield.mode==='history'?'约 45 天 · 持有至到期 · 未达标则裸持':'30–60 天 · 同批双边报价'):operation==='value'?
           (held?'已有 10,000 份 · 每腿一张 · 持有至到期':'一组 · 无现货 · 持有至到期'):'')),
         h('div',{className:'xb-assumptions xb-op-main'},
           h('label',{className:'xb-business-field'},'期权标的',
@@ -5418,7 +5418,7 @@ window.__ModuleLoader__.load({
             !valuation && h('option',{value:'159915'},'159915 · 创业板 ETF'))),
           timed && h('label',null,'报价时点',h('select',{'aria-label':'报价时点',value:sampling,
             onChange:e=>{reset();setSampling(e.target.value)}},
-            h('option',{value:'close'},'最近收盘'),h('option',{value:'intraday'},'盘中同步盘口'))),
+            h('option',{value:'close'},'最近收盘'),h('option',{value:'intraday'},'盘中同批盘口'))),
           operation==='value' && h('label',null,'估值策略',h('select',{'aria-label':'估值策略',value:values.strategy,onChange:e=>change('strategy',e.target.value)},
             Object.entries({holdings:'现货 · 三策略比较',covered_call:'备兑',protective_put:'保护性认沽',collar:'领口',bear_call:'认购熊市价差 · 卖低买高',bull_call:'认购牛市价差 · 买低卖高'})
               .map(([key,v])=>h('option',{value:key,key},v)))),
@@ -5458,7 +5458,12 @@ window.__ModuleLoader__.load({
           !form.symbol && h('span',{role:'status'},'原标的不支持此功能，请重新选取。'),
           dirty && h('span',{role:'status',className:'xb-assumption-pending'},'假设已修改，尚未计算。下方仍为上次结果。'),
           o && !pending && !dirty && ['json','md'].map(ext=>h('button',{key:ext,type:'button',onClick:()=>save(ext)},'导出 '+ext.toUpperCase()))),
-        o?.quote_time && h('p',{className:'xb-sp-note'},'ETF 与各腿同批同秒，允许延迟 '+o.max_age_seconds+' 秒。历史截至 '+o.history_end+'，盘中按当日开仓，仅代表取数时点。'),
+        o?.quote_policy && h('details',null,
+          h('summary',null,'ETF '+o.reference_time+' · 查看逐腿报价和排除原因'),
+          h('p',null,o.quote_policy,o.history_end?' 历史截至 '+o.history_end+'，盘中按当日开仓。':''),
+          opTable('合约 时间 相对ETF(秒) 买一/张 卖一/张 状态',o.chain.map(x=>[
+            x.code,x.stamp||'—',x.offset_seconds??'—',
+            x.book?x.book.bid+'/'+x.book.bid_size:'—',x.book?x.book.ask+'/'+x.book.ask_size:'—',x.reason||'有效']))),
         error && h('p',{className:'xb-warning',role:'alert'},error+(o?'。下方仍为上次结果。':''))),
         o && operation==='value' && spreadQuote(o,choice,setChoice,data.report),
         o && protect && protectionResult(o,choice,setChoice,phase,setPhase),

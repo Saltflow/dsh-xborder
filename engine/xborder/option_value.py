@@ -11,7 +11,7 @@ import numpy as np
 
 from .config import PROJECT_ROOT
 from .option_history import attach_history, history_text
-from .option_live import CN, listed, spot_quote
+from .option_live import CN, MAX_AGE, check_book, listed, quote_note, spot_quote
 from .option_market import positive, require, sessions
 from .option_sessions import NOTICE
 
@@ -67,11 +67,15 @@ def inventory(m, ids, day, out):
                   **({"live": True} if live else {}))
         if live:
             m.quote_raw, m.quote_received = raw, datetime.now(CN)
-    stamp = day + " 15:00:00"
+    ref = datetime.fromisoformat(day + " 15:00:00").replace(tzinfo=CN)
     if live:
         out.update(spot_quote(raw, m.symbol, day, m.quote_received))
-        out["notes"].append(f"盘口与ETF同秒，报价最长允许 {out['max_age_seconds']} 秒（TEK 行情规则）。")
-        stamp = out["quote_time"][:19].replace("T", " ")
+        ref = datetime.fromisoformat(out["quote_time"])
+    received = m.quote_received if live else ref
+    out.update(max_age_seconds=MAX_AGE.seconds, reference_time=ref.isoformat())
+    out["quote_policy"] = (f"同批期权逐腿核对，距{'采样' if live else '15:00 收盘'}不超过 "
+                           f"{MAX_AGE.seconds // 60} 分钟，双边至少一张。各腿时间可能不同，成交前须复核。")
+    out.setdefault("notes", []).append(out["quote_policy"])
     rows = re.findall(r'var hq_str_CON_OP_(\d+)="([^"]*)"', raw)
     require(len(rows) == len(dict(rows)) and rows, "盘口缺失或重复")
     by_code = dict(rows)
@@ -101,13 +105,7 @@ def inventory(m, ids, day, out):
         )
         leg.update(expiry=a[46], stamp=a[32])
         try:
-            bid, ask = positive(a[22]), positive(a[20])
-            lots = [int(a[23]), int(a[21])]
-            require(
-                a[32] == stamp and bid <= ask and min(lots) >= 1,
-                "非同步盘口或无一张双边深度",
-            )
-            leg.update(close=positive(a[2]), bid=bid, ask=ask, lots=lots)
+            check_book(leg, a, ref, received)
         except ValueError as exc:
             leg["reason"] = str(exc)
 
@@ -371,7 +369,7 @@ def value(req, m, *, chain_only=False):
     if live_day:
         out.update(sampling="intraday", history_end=str(m.today))
         out["notes"].append(f"盘中估值，合约按 {m.today} 清单及当日调整和新挂，"
-                            f"历史截至 {m.today}。ETF 和期权同批同秒，按当日开仓至到期估算。")
+                            f"历史截至 {m.today}。ETF 和期权同批采样，按当日开仓至到期估算。")
     inventory(m, ids, day, out)
     legs = [leg for leg in out["chain"] if "expiry" in leg]
     if len(legs) != len(out["chain"]) or not legs:
@@ -417,8 +415,8 @@ def value(req, m, *, chain_only=False):
                 out,
                 status="incomplete",
                 reason="quotes",
-                summary="无有效同步报价",
-                gaps=["缺同步报价或净收付异常"],
+                summary="无可比组合",
+                gaps=["缺有效双边报价或净收付异常"],
             )
         return dict(out, reason="dates", summary="拟开仓日无符合期限和行权价的组合")
     if p["strategy"] in VERTICALS:
@@ -433,6 +431,9 @@ def value(req, m, *, chain_only=False):
         return dict(
             out, reason="hurdle", summary="可核对组合均未同时满足资金和收益要求"
         )
+    pick = passing[0]
+    pick["quote_note"] = quote_note(out, [pick["sell"], pick["buy"]])
+    out["notes"].append(pick["quote_note"])
     return dict(
         out,
         status="ok",
@@ -451,7 +452,7 @@ def holding_report(o):
     lines = [f"# {o['symbol']} 已持有 10,000 份 · {o['end']} {quote_label(o)}", o["summary"]]
     if o.get("next"):
         lines.extend([
-            f"ETF {o['spot']} · 拟开仓 {o['next']} · {p['first']}–{p['last']} 天。每腿一张非实值标准合约，同步盘口卖取买一、买取卖一。持有至到期。",
+            f"ETF {o['spot']} · 拟开仓 {o['next']} · {p['first']}–{p['last']} 天。每腿一张非实值标准合约，同批盘口卖取买一、买取卖一。持有至到期。",
             f"目标年化 {p['hurdle']:.2%} · 新增现金上限 {p['capital']} 元。占用 = 现货市值 + 买沽支出 + 开仓摩擦，卖购款不抵预留。每腿每次 {p['fee']} 元及每份滑点 {p['slip']} 元，计双边。",
             f"{o['start']} 起滚动同期限含息涨跌代理到期价格变化。20/60日法按当前与窗口起点波动比缩放对数收益。{o['methods'][p['method']]}按组合净利选择，同一路径比较裸持。",
             "单笔年化 = (裸持盈亏 + 期权净增益) ÷ 占用 × 365 ÷ 天数。门槛按卖购报价变化、买沽报价固定反解，单买沽时联动占用。正数为最低净收，负数为最多净付。达标不代表跑赢裸持。",
@@ -476,9 +477,9 @@ def render(o):
     lines = [f"# {o['symbol']} {VERTICALS[p['strategy']]} · {o['end']} {quote_label(o)}", o["summary"]]
     if o.get("next"):
         lines.extend([
-            f"ETF {o['spot']} · 拟开仓 {o['next']} · 同步有效 {len(o['priced'])}/{o['evaluated']} · 资金可覆盖 {o['funded']} · 达标 {o['passing']}。",
+            f"ETF {o['spot']} · 拟开仓 {o['next']} · 可比 {len(o['priced'])}/{o['evaluated']} · 资金可覆盖 {o['funded']} · 达标 {o['passing']}。",
             f"单笔估值 v3（2026-12-27 研究假设）· 可用上限 {p['capital']} 元，目标年化 {p['hurdle']:.2%}，保证金上浮 {p['markup']:.1%}。",
-            f"拟开仓距到期 {p['first']}–{p['last']} 天，标准非实值认购一组，无现货。卖取买一，买取卖一，双腿同步各有双边深度。其余组合不评价。",
+            f"拟开仓距到期 {p['first']}–{p['last']} 天，标准非实值认购一组，无现货。卖取买一，买取卖一，两腿均须有双边深度。其余组合不评价。",
             f"{o['methods'][p['method']]} · {o['start']} 起含息历史，预留前60日计算波动。按收盘至到期的交易日数滚动，等权平均到期内在价差。保守口径取较低净利。历史频率不保证未来。",
             "20日和60日法按近期波动率与历史窗口起点波动率之比缩放对数收益。两种合并估计复用这些估计，不是独立信号。",
             "买低卖高按预计到期收入扣净付和摩擦，最高可付固定卖腿报价并联动买腿资金反解。" if bull else
@@ -488,7 +489,7 @@ def render(o):
             o.get("risk_note", "无可比组合，未计算回撤。"),
             "到期前第二个交易日日终解除，按卖腿最新成交价代理结算价，预留其保证金超出组合部分。未模拟盘中追保、未来调约及实物交收。开仓须重核价格与资金。",
         ])
-        lines.extend(f"{m['expiry']} 同步有效 {m['synchronized']}/{m['pairs']}" for m in o["months"])
+        lines.extend(f"{m['expiry']} 可比 {m['synchronized']}/{m['pairs']}" for m in o["months"])
         for r in o["priced"]:
             if bull:
                 lines.append(

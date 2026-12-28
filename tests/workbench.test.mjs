@@ -2634,7 +2634,9 @@ test('option value keeps explicit 588000 and does not reuse hedge results', asyn
     assert.deepEqual(q.params.moves,[-.2,-.1,-.05,0,.05,.1,.2])
     assert.equal('markup' in q.params,false)
     const options={...q,end:'2026-12-25',status:'no_solution',notes:[],gaps:[],chain:[],
-      candidate:null,model:'option-trade/3',methods:{},policy:q.params,priced:[],summary:'未挂牌'}
+      candidate:null,model:'option-trade/3',methods:{},policy:q.params,priced:[],summary:'未挂牌',
+      quote_policy:'逐腿窗口',reference_time:'15:00:00'}
+    options.chain.push({code:'10000001',stamp:'14:30:00',reason:'盘口超过有效期'})
     assert.equal(host.engineResponse({options:{...options,status:'ok'}},'x').ok,false)
     return {ok:true,json:async()=>host.engineResponse({options},'未挂牌')}
   })
@@ -2645,10 +2647,11 @@ test('option value keeps explicit 588000 and does not reuse hedge results', asyn
   find(view(),n=>n.type==='select').props.onChange({target:{value:'588000'}})
   await click('计算组合')
   assert.match(text(view()),/未挂牌/)
+  assert.match(text(view()),/逐腿窗口.*10000001.*盘口超过有效期/s)
   find(view(),n=>n.props?.['aria-label']==='报价时点').props.onChange({target:{value:'intraday'}})
   assert.doesNotMatch(text(view()),/未挂牌/)
   await click('计算组合')
-  assert.match(text(view()),/未返回盘中同步报价/)
+  assert.match(text(view()),/未返回盘中同批报价/)
   click('期权链')
   assert.doesNotMatch(text(view()),/588000|未挂牌/)
 })

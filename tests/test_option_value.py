@@ -46,7 +46,7 @@ def test_no_listing():
 def test_stale_and_identity():
     a = [""] * 47
     a[2] = "0.045"
-    a[7], a[20:24], a[32] = "4.0", ["0.05", "1", "0.04", "1"], "2026-12-25 14:59:59"
+    a[7], a[20:24], a[32] = "4.0", ["0.05", "1", "0.04", "1"], "2026-12-25 14:39:59"
     a[36], a[43], a[45], a[46] = "510300", "M", "C", "2027-01-27"
     m = SimpleNamespace(
         symbol=a[36],
@@ -58,7 +58,7 @@ def test_stale_and_identity():
     ids = {"123": "510300C2701M04000"}
     inventory(m, ids, "2026-12-25", out)
     assert "bid" not in out["chain"][0]
-    a[32] = "2026-12-25 15:00:00"
+    a[32] = "2026-12-25 14:40:00"
     inventory(m, ids, "2026-12-25", out)
     assert out["chain"][1]["bid"] == 0.04
     a[2] = ""
@@ -81,6 +81,8 @@ def test_candidates_require_matching_quotes_and_funding(monkeypatch):
         dict(code="one", strike=4.0, close=0.05, lots=[2,1], expiry="2027-01-27", iv=0.15, bid=0.05, ask=0.051),
         dict(code="two", strike=4.1, close=0.01, lots=[1,2], expiry="2027-01-27", iv=0.16, bid=0.01, ask=0.011),
     ]
+    for leg in legs:
+        leg.update(stamp="2026-12-25 14:59:59", offset_seconds=-1)
     monkeypatch.setattr(
         "xborder.option_value.inventory", lambda m, ids, d, out: out.update(chain=legs)
     )

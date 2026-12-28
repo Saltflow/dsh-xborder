@@ -77,15 +77,42 @@ def test_monitor(monkeypatch, symbol):
         assert row["quote_time"] == "2026-12-25T09:50:00+08:00"
         assert "盘中" in options.report(row)
         if row["operation"] == "protect":
-            assert len(row["rows"]) == 5 and row["omitted"] == ["10000003"]
+            assert len(row["rows"]) == 5 and row["omitted"] == []
         else:
             assert row["next"] == str(DAY) and row["priced"][0]["dte"] == 33
-            assert all("10000003" not in (x["sell"], x["buy"]) for x in row["priced"])
+            if row["policy"]["strategy"] == "bear_call":
+                assert len(row["priced"]) == 3
+        if row["chain"][-1]["code"] == "10000003":
+            assert row["chain"][-1]["offset_seconds"] == -1
+            assert row["chain"][-1]["age_seconds"] == 3
+        assert "20 分钟" in options.report(row)
+
+
+@pytest.mark.parametrize("stamp,reason", [
+    ("2026-12-25 09:30:02", ""), ("2026-12-25 09:50:01", ""),
+    ("2026-12-25 09:30:01", "超过"), ("2026-12-25 09:50:03", "晚于"),
+    ("2026-12-24 09:50:00", "非当日"), ("", "格式"),
+])
+def test_leg_window(stamp, reason):
+    at = Clock.now(option_live.CN)
+    a, leg = [""] * 33, {}
+    a[2], a[20:24], a[32] = "1", ["1", "1", "0.9", "2"], stamp
+    if reason:
+        with pytest.raises(ValueError, match=reason):
+            option_live.check_book(leg, a, at.replace(second=0), at)
+        assert "bid" not in leg and leg["book"]["bid"] == "0.9"
+    else:
+        option_live.check_book(leg, a, at.replace(second=0), at)
+        assert leg["lots"] == [2, 1]
+        a[21] = "0"
+        with pytest.raises(ValueError, match="深度"):
+            option_live.check_book({}, a, at, at)
 
 
 def test_stale_and_closed():
     at = Clock.now(option_live.CN)
-    for stamp in ["09:47:59", "09:50:03", "15:00:00"]:
+    option_live.spot_quote(spot("510300", "09:30:02"), "510300", str(DAY), at)
+    for stamp in ["09:30:01", "09:50:03", "15:00:00"]:
         with pytest.raises(ValueError):
             option_live.spot_quote(spot("510300", stamp), "510300", str(DAY), at)
     with pytest.raises(ValueError):

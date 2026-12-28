@@ -9,6 +9,7 @@ import numpy as np
 
 from .config import PROJECT_ROOT
 from .option_history import drawdown
+from .option_live import quote_note
 from .option_market import require
 from .option_value import DEFAULT, HOLDINGS, UNIT, VERTICALS, value
 
@@ -68,7 +69,11 @@ def choose(k, w, exposure, p, live=False, locked=None):
     maximum = int(exposure/(spot*UNIT))
     if k in ("covered_call", "collar") and locked is not None:
         maximum = min(maximum, locked//UNIT)
+    eligible = comparable = 0
     for legs in pairs(k, w["C"], w["P"]):
+        eligible += 1
+        if live and any(x and "lots" not in x for x in legs):
+            continue
         cap = maximum
         if live:
             for j, leg in enumerate(legs):
@@ -83,6 +88,7 @@ def choose(k, w, exposure, p, live=False, locked=None):
         base = assess(k, legs, spot, exposure, 1, p, None if live else "signal_close")
         if base is None:
             continue
+        comparable += 1
         tested += cap
         sizes = {1, cap}
         if base["relief"] > 0:
@@ -96,10 +102,11 @@ def choose(k, w, exposure, p, live=False, locked=None):
             rank = (not row["meets"], max(0., row["debit"]-row["limit"]), row["upside_cost"], n)
             if top is None or rank < top:
                 top, pick = rank, (row, legs)
+    counts = dict(eligible=eligible, comparable=comparable) if live else {}
     if pick is None:
-        return dict(tested=0, meets=False), None
+        return dict(tested=0, meets=False, **counts), None
     row, legs = pick
-    row.update(tested=tested, codes=[x["code"] for x in legs if x],
+    row.update(**counts, tested=tested, codes=[x["code"] for x in legs if x],
                sold=legs[0]["strike"] if legs[0] else None, bought=legs[1]["strike"] if legs[1] else None)
     return row, legs
 
@@ -189,22 +196,25 @@ def quotes(market, p, locked):
     snap = value(dict(symbol=market.symbol, params={"strategy": "holdings"}), market, chain_only=True)
     require("spot" in snap and snap.get("next"), "缺少标准合约或标的价格")
     rows = []
-    chain = [x for x in snap["chain"] if "bid" in x and "ask" in x]
+    omitted = []
     spot = snap["spot"]
     for expiry in sorted({x["expiry"] for x in snap["chain"]}):
         days = (date.fromisoformat(expiry)-date.fromisoformat(snap["next"])).days
         if not DEFAULT["first"] <= days <= DEFAULT["last"]:
             continue
         group = dict(spot=spot, C=[], P=[])
-        for x in chain:
+        for x in snap["chain"]:
             if x["expiry"] == expiry and (x["strike"] >= spot if x["side"] == "C" else x["strike"] <= spot):
                 group[x["side"]].append(x)
+                if "reason" in x:
+                    omitted.append(x["code"])
         for k, name in NAMES.items():
             row, _ = choose(k, group, p["exposure"], p, True, locked)
+            if row["tested"]:
+                row["quote_note"] = quote_note(snap, row["codes"])
             rows.append(dict(row, name=name, strategy=k, expiry=expiry))
-    require(rows, "期限内缺同步盘口")
-    omitted = [x["code"] for x in snap["chain"] if "reason" in x]
-    details = {k: snap[k] for k in ("sampling", "history_end", "quote_time", "observed_at", "source", "max_age_seconds") if k in snap}
+    require(rows, "期限内缺合约")
+    details = {k: snap[k] for k in ("sampling", "history_end", "quote_time", "observed_at", "source", "max_age_seconds", "chain", "reference_time", "quote_policy") if k in snap}
     return dict(end=snap["end"], spot=spot, rows=rows, locked=locked, omitted=omitted, **details)
 
 
@@ -223,9 +233,10 @@ def protect(req, market, source=PROJECT_ROOT / "data/holding_risk.json.gz"):
         if out.get("sampling") == "intraday":
             notes.append(f'盘中 {out["source"]} {out["quote_time"]}，按当天开仓。')
         notes.append(f"可锁定 {locked} 份。30–60 天，卖取买一、买取卖一，逐腿检查深度。仅展示最优或最接近的一档。")
+        notes.append(out["quote_policy"])
         if out["omitted"]:
-            notes.append(f"排除 {len(out['omitted'])} 个缺同步双边报价的标准合约，详见 JSON omitted。")
-        gaps = []
+            notes.append(f"排除 {len(out['omitted'])} 个缺有效双边报价的标准合约，详见 JSON omitted。")
+        gaps = [] if any(r["tested"] for r in out["rows"]) else ["无可比保护组合，请检查盘口、敞口和可锁定份额"]
     else:
         require("locked" not in req, "历史回放按足额持有对应 ETF 建模")
         book = json.loads(gzip.decompress(source.read_bytes()))[t]
@@ -251,7 +262,7 @@ def render(o):
             if r["tested"]:
                 line += (f"{r['n']} 组 {r['codes']} 净付 {r['debit']:.2f}，上限 {r['limit']:.2f}，"
                          f"压力盈亏 {r['stress']:.2f}，上涨让利 {r['upside_cost']:.2f}，达标 {r['meets']}")
-            lines.append(line if r["tested"] else line+"无可用组合")
+            lines.append(line + " " + r.get("quote_note", "") if r["tested"] else line+"无可用组合")
         else:
             lines.append(f"## {r['name']} · 开仓 {r['entered']}/{len(r['trades'])}")
             if r["valid"]:

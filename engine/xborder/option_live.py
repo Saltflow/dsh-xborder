@@ -17,9 +17,36 @@ def session(now):
     raise ValueError("当前不在交易或收盘采样时段")
 
 
-# TEK shared quote policy (MAX_LIVE_QUOTE_AGE_SECONDS). Also enforce at the
-# ingestion boundary for standalone requests; no stale-to-close substitution.
-MAX_AGE = timedelta(seconds=120)
+# TEK scheduled equity sample (2026-12-28): snapshot for screening, not a
+# simultaneous execution. Each source clock must independently fit the window.
+MAX_AGE = timedelta(minutes=20)
+
+
+def check_book(leg, fields, reference, received):
+    # Retain even rejected levels as raw strings. Only validated legs get bid/ask.
+    leg["book"] = dict(last=fields[2], bid=fields[22], ask=fields[20],
+                       bid_size=fields[23], ask_size=fields[21])
+    try:
+        stamp = datetime.strptime(fields[32], "%Y-%m-%d %H:%M:%S").replace(tzinfo=CN)
+    except ValueError as exc:
+        raise ValueError("盘口时间格式无效") from exc
+    age = received - stamp
+    leg.update(age_seconds=age.total_seconds(), offset_seconds=int((stamp-reference).total_seconds()))
+    require(stamp.date() == reference.date(), "非当日盘口")
+    require(stamp <= received, "盘口晚于采样")
+    require(stamp.time() == time(15) or session(stamp) == "intraday", "非交易时段盘口")
+    require(age <= MAX_AGE, "盘口超过有效期")
+    lots = [int(fields[23]), int(fields[21])]
+    require(min(lots) >= 1, "双边深度不足一张")
+    bid, ask = positive(fields[22]), positive(fields[20])
+    require(bid <= ask, "买卖价倒挂")
+    leg.update(close=positive(fields[2]), bid=bid, ask=ask, lots=lots)
+
+
+def quote_note(out, codes):
+    rows = [x for x in out["chain"] if x["code"] in codes and "lots" in x]
+    return "；".join(f"{x['code']} {x['stamp'][11:]}（相对ETF {x['offset_seconds']:+d}秒，"
+                     f"买一/卖一 {x['lots'][0]}/{x['lots'][1]}张）" for x in rows)
 
 
 def prepare(m, sampling):
@@ -67,7 +94,7 @@ def spot_quote(raw, symbol, day, at):
         len(fields) >= 33 and fields[30] == day and fields[32] == "00",
         "ETF 停牌、交易日或状态冲突",
     )
-    stamp = datetime.fromisoformat(day + " " + fields[31]).replace(tzinfo=CN)
+    stamp = datetime.strptime(day + " " + fields[31], "%Y-%m-%d %H:%M:%S").replace(tzinfo=CN)
     require(
         session(stamp) == session(at) == "intraday"
         and stamp <= at
