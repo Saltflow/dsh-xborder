@@ -1,17 +1,40 @@
 """Server-only domestic common shares. No synthetic monthly or adjusted prices."""
 import csv
+import ftplib
+import hashlib
 import json
 import os
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from math import isfinite
 
-from ..cache import DataUnavailable
+from ..cache import CachedResponse, DataUnavailable
 from .hk_close import KLINE
 from .sec import SEC_FACTS
 from .yahoo import Chart
 
 DIRECTORY = "https://www.nasdaqtrader.com/dynamic/symdir/{}listed.txt"
+
+
+def directory_file(cache, nasdaq):
+    # Fixed public files listed at https://www.nasdaqtrader.com/trader.aspx?id=symboldirdefs
+    # Only a transport substitution. Do not retry disputed or expired directory rows.
+    if cache.offline:
+        raise DataUnavailable("离线模式缺有效 Nasdaq 名录")
+    host = "ftp.nasdaqtrader.com"
+    path = "/symboldirectory/" + ("nasdaqlisted.txt" if nasdaq else "otherlisted.txt")
+    raw = bytearray()
+    try:
+        with ftplib.FTP(host, timeout=15) as conn:
+            conn.login()
+            reply = conn.retrbinary("RETR " + path, raw.extend)
+    except ftplib.all_errors as exc:
+        raise DataUnavailable("Nasdaq 官方目录不可用") from exc
+    _require(reply.startswith("226"))
+    response = CachedResponse(url="ftp://" + host + path, payload=raw.decode("utf-8-sig"),
+        retrieved_at=datetime.now(timezone.utc).isoformat(), status=226, from_cache=False,
+        sha256=hashlib.sha256(raw).hexdigest())
+    return cache._text_receipt(response, {}, "HTTPS 目录返回 HTML，使用 Nasdaq 官方 FTP 名录")
 
 
 def requested(ticker):
@@ -44,7 +67,11 @@ def server_fields(cache, identity, submission, day):
         _require(exchange in ("NASDAQ", "NYSE"))
         nasdaq = exchange == "NASDAQ"
         directory = DIRECTORY.format("nasdaq" if nasdaq else "other")
-        lines = read(cache.get_text(directory)).splitlines()
+        text = read(cache.get_text(directory))
+        if text.lstrip().lower().startswith(("<html", "<!doctype html")):
+            response = directory_file(cache, nasdaq)
+            directory, text = response.url, read(response)
+        lines = text.splitlines()
         created = next(s for s in lines if s.startswith("File Creation Time:"))
         stamp = datetime.strptime(created.split("|")[0].split(": ")[1].strip(), "%m%d%Y%H:%M")
         _require(date.fromisoformat(day) <= stamp.date() <= date.today())

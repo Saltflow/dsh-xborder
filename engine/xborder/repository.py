@@ -445,7 +445,9 @@ class ResearchRepository:
             source_notes["price"] = (
                 f"美股行情采用腾讯证券 {us_close['code']} {us_close['day']} 美元收盘。"
                 f"服务器无法稳定访问 StockAnalysis、Yahoo，改用 SEC 与 Nasdaq Trader 核对普通股，"
-                f"按 {us_close['period']} 年报确认美元口径。未取得复权序列与行业名单，"
+                + ("HTTPS 名录返回 HTML，改读 Nasdaq 官方 FTP 文件（明文传输）。"
+                   if us_close["directory"].startswith("ftp://") else "")
+                + f"按 {us_close['period']} 年报确认美元口径。未取得复权序列与行业名单，"
                 "不提供历史全收益、历史估值倍数或自动同业比较。"
             )
         if currency:

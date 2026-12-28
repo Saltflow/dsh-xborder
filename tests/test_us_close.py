@@ -14,7 +14,7 @@ def resolve(tmp_path, monkeypatch):
     monkeypatch.setenv("XBORDER_US_CLOSED_SESSION", "FIX:2025-04-04")
 
     def seed(exchange="Nasdaq", name="Fixture Common Stock", currency="USD",
-             code=None, day="2025-04-04", unit="USD", shares=100, tickers=None):
+             code=None, day="2025-04-04", unit="USD", shares=100, tickers=None, html=False):
         def save(url, payload, params=None, text=False):
             key = cache._key(url, params) + ("-text" if text else "")
             cache._write(key, url, params, {"text": payload} if text else payload)
@@ -31,7 +31,7 @@ def resolve(tmp_path, monkeypatch):
                   sicDescription="Computers", filings=dict(recent=recent)))
         directory = DIRECTORY.format("nasdaq" if nasdaq else "other")
         header = "Symbol" if nasdaq else "ACT Symbol"
-        save(directory, f"{header}|Security Name|Test Issue|ETF|Exchange\nFIX|{name}|N|N|N\nFile Creation Time: 0404202519:00||||", text=True)
+        save(directory, "<html>unavailable</html>" if html else f"{header}|Security Name|Test Issue|ETF|Exchange\nFIX|{name}|N|N|N\nFile Creation Time: 0404202519:00||||", text=True)
         row = dict(accn="acc", form="10-K", end="2024-12-31", filed="2025-02-01", val=100)
         gaap = {k: dict(units={unit: [row]}) for k in ("Assets", "NetIncomeLoss")}
         dei = {"EntityCommonStockSharesOutstanding": dict(units=dict(shares=[
@@ -60,6 +60,27 @@ def test_session_price_has_no_fabricated_return(resolve, exchange):
     notes = company.identity_metadata["source_notes"]
     assert notes["shares_as_of"] == "2025-01-20" and notes["current_shares"] == "100"
     assert "nasdaqtrader" in company.identity_metadata["source_notes"]["identity_sources"]
+
+
+def test_directory_html_preserves_both_sources(resolve, monkeypatch):
+    from xborder.providers import us_close
+    from xborder.cache import CachedResponse
+
+    def alternate(cache, nasdaq):
+        assert nasdaq
+        return cache._text_receipt(CachedResponse("ftp://ftp.nasdaqtrader.com/symboldirectory/nasdaqlisted.txt",
+            "2025-04-04T23:00:00Z", 226, body, False, "a"*64), {})
+
+    with pytest.raises(USResolutionError, match="us_listing"):
+        resolve(html=True)  # never fetch in offline mode
+    monkeypatch.setattr(us_close, "directory_file", alternate)
+    body = "Symbol|Security Name|Test Issue|ETF\nFIX|Fixture Common Stock|N|N\nFile Creation Time: 0404202519:00||||"
+    info = resolve(html=True).identity_metadata["us_close"]
+    assert info["directory"].startswith("ftp://")
+    assert {r["url"] for r in info["receipts"]} >= {DIRECTORY.format("nasdaq"), info["directory"]}
+    body = body.replace("04042025", "04032025")
+    with pytest.raises(USResolutionError, match="us_listing"):
+        resolve(html=True)
 
 
 @pytest.mark.parametrize("fault,reason", [
