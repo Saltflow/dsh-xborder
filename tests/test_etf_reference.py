@@ -268,3 +268,28 @@ def test_sgx_session_after_feed_rollover():
     meta["currentTradingPeriod"]["regular"]["end"] = int(later.replace(day=24).timestamp())
     with pytest.raises(foreign.DataUnavailable, match="时段冲突"):
         foreign.sg_session(meta, stamp)
+
+
+def test_sgx_daily_close_after_normal_session_rollover():
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    stamp = datetime.fromisoformat("2026-12-28T16:57:42+08:00")
+    end = stamp.replace(hour=17, minute=0, second=0)
+    meta = dict(symbol="G3B.SI", currency="SGD", exchangeName="SES", instrumentType="ETF",
+                exchangeTimezoneName="Asia/Singapore",
+                currentTradingPeriod={"regular": {"end": end.replace(day=29).timestamp()}})
+    window = dict(start=end.replace(hour=9).timestamp(), end=end.timestamp())
+    market = dict(meta, tradingPeriods=[[window]])
+    receipt = SimpleNamespace(stale=False, refresh_failed=False, sha256="a"*64,
+                              retrieved_at="2026-12-28T16:07:00Z",
+                              payload={"chart": {"result": [{"meta": market}]}})
+    cache = SimpleNamespace(get_json=lambda *a, **kw: receipt)
+    session = foreign.sg_daily_session(meta, stamp, cache)
+    assert foreign.sg_closed(stamp, receipt.retrieved_at, session)
+    assert not foreign.sg_closed(stamp, stamp.isoformat(), session)
+    assert not foreign.sg_closed(stamp, receipt.retrieved_at, dict(session, session_sha256=""))
+    for bad in [dict(symbol="VOO"), dict(tradingPeriods=[]), dict(tradingPeriods=[[window, window]])]:
+        receipt.payload["chart"]["result"][0]["meta"] = dict(market, **bad)
+        with pytest.raises(foreign.DataUnavailable):
+            foreign.sg_daily_session(meta, stamp, cache)

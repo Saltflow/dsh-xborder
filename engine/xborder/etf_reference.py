@@ -200,6 +200,8 @@ def report(b):
     elif b.target.company.key == SG:
         e = q["evidence"]["series"]
         m, s = e["manager"], e["yield_sheet"]
+        if any(row.get("session_source") == "tradingPeriods" for row in (e["quote"], e["index_quote"])):
+            lines.append("行情源当前时段已换日，按同证券成交日的历史交易时段核对收市。价格仍取原日线。")
         if e["quote"].get("regular_end"):
             lines.append(f"基金日线取于行情源标明的收盘 {e['quote']['regular_end']} 之后，末笔成交可早于收盘。")
         if e["quote"].get("half_day_end"):

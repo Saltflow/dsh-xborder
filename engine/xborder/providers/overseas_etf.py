@@ -56,6 +56,31 @@ def sg_session(meta, stamp):
     return {}
 
 
+def sg_daily_session(meta, stamp, cache):
+    """After midnight the current session can be one day ahead of the last trade."""
+    session = sg_session(meta, stamp)
+    end = (meta.get("currentTradingPeriod") or {}).get("regular", {}).get("end")
+    zone = ZoneInfo("Asia/Singapore")
+    if (session or stamp.hour >= FUNDS["G3B.SI"]["close_hour"] or not end
+            or datetime.fromtimestamp(end, zone).date() <= stamp.date()):
+        return session
+    # Query only the exchange timetable. Keep every price and timestamp on the daily receipt.
+    symbol = meta["symbol"]
+    schedule = cache.get_json(CHART.format(symbol=symbol), params=dict(range="5d", interval="5m"))
+    data, = schedule.payload["chart"]["result"]
+    market = data["meta"]
+    check(not schedule.stale and not schedule.refresh_failed and all(
+        market[key] == meta[key] for key in
+        ("symbol", "exchangeName", "currency", "exchangeTimezoneName", "instrumentType")
+    ), "SGX 历史时段来源与日线不一致")
+    windows = [(datetime.fromtimestamp(w["start"], zone), datetime.fromtimestamp(w["end"], zone))
+               for group in market["tradingPeriods"] for w in group
+               if datetime.fromtimestamp(w["start"], zone).date() == stamp.date()]
+    check(len(windows) == 1 and windows[0][0] <= stamp <= windows[0][1], "SGX 成交日交易时段无法确认")
+    return dict(regular_end=windows[0][1].isoformat(), session_source="tradingPeriods",
+                session_sha256=schedule.sha256, session_retrieved=schedule.retrieved_at)
+
+
 def sg_closed(stamp, retrieved, session):
     if not session.get("half_day_end"):
         # A last trade can precede the source's session end (G3B, 2026-12-28).
@@ -64,7 +89,14 @@ def sg_closed(stamp, retrieved, session):
         end = stamp.replace(hour=hour, minute=0, second=0, microsecond=0)
         if not session.get("regular_end"):
             return stamp >= end
-        if (session.get("session_source") != "currentTradingPeriod"
+        source = session.get("session_source")
+        if source == "tradingPeriods":
+            if not re.fullmatch("[a-f0-9]{64}", session.get("session_sha256", "")):
+                return False
+            observed = datetime.fromisoformat(session.get("session_retrieved", "1970-01-01").replace("Z", "+00:00"))
+            if observed.tzinfo is None or not end <= observed <= datetime.now(ZoneInfo("Asia/Singapore")):
+                return False
+        if (source not in ("currentTradingPeriod", "tradingPeriods")
                 or session["regular_end"] != end.isoformat() or str(stamp.date()) in SGX_HALF_DAYS):
             return False
         fetched = datetime.fromisoformat(retrieved.replace("Z", "+00:00"))
@@ -95,7 +127,7 @@ def quote(symbol, cache):
     dates = [datetime.fromtimestamp(v, zone).date() for v in result["timestamp"]]
     closes = result["indicators"]["quote"][0]["close"]
     singapore = f["exchange"] == "SGX"
-    session = sg_session(meta, stamp) if singapore else {}
+    session = sg_daily_session(meta, stamp, cache) if singapore else {}
     closed = sg_closed(stamp, response.retrieved_at, session) if singapore else stamp.hour >= f["close_hour"]
     check(day == dates[-1] and stamp <= now and day.weekday() < 5 and closed
           and now.date() - day <= timedelta(days=4) and len(dates) == len(closes)
@@ -247,7 +279,7 @@ def inputs(cache, company, e):
                              for y in range(days[-1].year - 7, days[-1].year)})
         check(min(e["close_days"].values()) >= 60 and dates == sorted(set(dates)), "STI 缺七年合格收盘历史")
         stamp = datetime.fromtimestamp(meta["regularMarketTime"], ZoneInfo(f["zone"]))
-        session = sg_session(meta, stamp)
+        session = sg_daily_session(meta, stamp, cache)
         check(stamp.date() == dates[-1] and sg_closed(stamp, r.retrieved_at, session)
               and session.get("half_day_end") == tick.get("half_day_end")
               and stamp <= datetime.now(ZoneInfo(f["zone"]))
