@@ -2806,3 +2806,20 @@ test('ETF assumptions are editable without recomputing and interrupted paths sta
   assert.match(text(view()),/导出 JSON/)
   assert.equal(calls,2)
 })
+
+test('collar quote tiers label waiting orders separately from available size', async () => {
+  const app=harness(async (_,init)=>{
+    const q=JSON.parse(init.body)
+    assert.equal(q.mode,'quote')
+    const leg={side:'C',n:4,depth:2,price:.0064,code:'c',strike:4.4}
+    const row={name:'领口',strategy:'collar',expiry:'2027-02-24',tested:1,codes:['c','p'],
+      plans:{book:{label:'当前盘口',legs:[]},mixed:{label:'混合行权价',legs:[],buffer:2},
+        target:{label:'目标挂单',meets:true,waiting:true,legs:[leg],upside:17224}}}
+    const options={...q,end:'2026-12-28',rows:[row],gaps:[],notes:[],status:'ok'}
+    return {ok:true,json:async()=>host.engineResponse({options},'保护')}
+  })
+  const view=()=>app.render('OptionsPanel',{initialView:'protect'})
+  find(view(),n=>n.type==='select'&&text(n).includes('保护报价')).props.onChange({target:{value:'quote'}})
+  await find(view(),n=>n.type==='button'&&text(n)==='计算保护方案').props.onClick()
+  assert.match(text(view()),/领口三档.*当前盘口.*混合行权价.*目标挂单.*4.4 × 4\/2.*17,224.*仅理论达标.*等待成交/s)
+})

@@ -55,15 +55,20 @@ def assess(k, legs, spot, exposure, n, p, field):
         return (held-sold)*n*UNIT
 
     shock = p["shock"]
-    payout = intrinsic(-shock)
+    return settlement(n, spot, exposure, p, debit, cost, intrinsic(-shock),
+                      debit+cost-intrinsic(shock), intrinsic(0)-cost-debit)
+
+
+def settlement(n, spot, exposure, p, debit, cost, payout, upside_cost, flat):
+    shock = p["shock"]
     limit = payout-cost-exposure*(shock-p["loss"])
     return dict(n=n, coverage=n*UNIT*spot/exposure, debit=debit, cost=cost, payout=payout,
                 limit=limit, stress=-shock*exposure+payout-cost-debit,
-                upside_cost=debit+cost-intrinsic(shock), flat=intrinsic(0)-cost-debit,
+                upside_cost=upside_cost, flat=flat,
                 relief=payout-cost-debit, meets=debit <= limit)
 
 
-def choose(k, w, exposure, p, live=False, locked=None):
+def choose(k, w, exposure, p, live=False, locked=None, *, respect_depth=True):
     top, pick, tested = None, None, 0
     spot = w["spot"]
     maximum = int(exposure/(spot*UNIT))
@@ -75,11 +80,11 @@ def choose(k, w, exposure, p, live=False, locked=None):
         if live and any(x and "lots" not in x for x in legs):
             continue
         cap = maximum
-        if live:
+        if live and respect_depth:
             for j, leg in enumerate(legs):
                 if leg:
                     cap = min(cap, leg["lots"][j])
-        elif any(x and not x.get("signal_close") for x in legs):
+        elif not live and any(x and not x.get("signal_close") for x in legs):
             continue
         # For fixed strikes both relief and upside cost are linear in lots.
         # Only endpoints and the two integers around the target can win.
@@ -192,6 +197,82 @@ def replay(book, p, band=45):
                 dd=drawdown(bare), start=first, end=last)
 
 
+TIERS = {"book": "当前盘口", "target": "目标挂单", "mixed": "混合行权价"}
+
+
+def mixed_collar(w, p, locked):
+    """One integer per contract. Legs share the same depth across all allocations."""
+    from scipy.optimize import Bounds, LinearConstraint, milp
+
+    spot, exposure = w["spot"], p["exposure"]
+    cap = min(locked // UNIT, int(exposure / (spot * UNIT)))
+    legs = [x for side in "CP" for x in w[side] if "lots" in x]
+    calls = np.array([x["side"] == "C" for x in legs], dtype=float)
+    depth = [x["lots"][0 if x["side"] == "C" else 1] for x in legs]
+    # Each single leg contributes its own premium, round-trip friction and payoff.
+    parts = [assess("collar", (x, None) if call else (None, x), spot, exposure, 1, p, None)
+             for call, x in zip(calls, legs)]
+    relief = np.array([a["relief"] for a in parts])
+    cost = np.array([a["upside_cost"] for a in parts])
+    need = exposure * (p["shock"] - p["loss"])
+    constraints = [LinearConstraint(2*calls-1, 0, 0), LinearConstraint(calls, 1, cap)]
+
+    def solve(objective, extra):
+        return milp(objective, integrality=1, bounds=Bounds(0, depth),
+                    constraints=constraints + extra, options={"mip_rel_gap": 0.0})
+
+    result = solve(cost, [LinearConstraint(relief, need)])
+    if result.status == 2:  # infeasible: label the smallest shortfall, never signal a hit
+        result = solve(-relief, [])
+    require(result.success, "混合领口求解未完成")
+    qty = np.rint(result.x).astype(int)
+    n = int(calls @ qty)
+    require(1 <= n <= cap and sum(qty) == 2*n and np.all((qty >= 0) & (qty <= depth)),
+            "混合领口张数或深度不符")
+    used = [(leg, int(count)) for leg, count in zip(legs, qty) if count]
+    def total(key):
+        return sum(int(count) * part[key] for part, count in zip(parts, qty))
+    row = settlement(n, spot, exposure, p, total("debit"), total("cost"), total("payout"),
+                     total("upside_cost"), total("flat"))
+    return row, used
+
+
+def collar_plans(w, p, locked, book, pick):
+    if not pick:
+        return {}
+    target, pair = choose("collar", w, p["exposure"], p, True, locked, respect_depth=False)
+    mixed, used = mixed_collar(w, p, locked)
+    plans = {}
+    for tier, row, allocation in (
+        ("book", book, [(leg, book["n"]) for leg in pick]),
+        ("target", target, [(leg, target["n"]) for leg in pair]),
+        ("mixed", mixed, used),
+    ):
+        legs = []
+        for x, qty in allocation:
+            short = x["side"] == "C"
+            legs.append(dict(code=x["code"], side=x["side"], strike=x["strike"], n=qty,
+                             price=x["bid" if short else "ask"], depth=x["lots"][0 if short else 1],
+                             stamp=x["stamp"]))
+        waiting = any(x["n"] > x["depth"] for x in legs)
+        plans[tier] = dict(row, tier=tier, label=TIERS[tier], legs=legs, waiting=waiting,
+                           upside=p["exposure"]*p["shock"]-row["upside_cost"],
+                           buffer=row["limit"]-row["debit"])
+    return plans
+
+
+def plan_text(plan):
+    legs = "，".join(f"{'卖购' if x['side']=='C' else '买沽'} {x['strike']} ×{x['n']}张"
+                    f"（{x['code']}，{x['price']:.4f}，一档 {x['depth']} 张，{x['stamp'][11:]}）"
+                    for x in plan["legs"])
+    result = "达标" if plan["meets"] else "未达标"
+    if plan["waiting"]:
+        result += "，深度不足，须等待成交"
+    return (f"**{plan['label']}** · {result} · {legs}。净付 {plan['debit']:.2f}，上限 {plan['limit']:.2f}，"
+            f"摩擦 {plan['cost']:.2f}，余量 {plan['buffer']:.2f}，"
+            f"下跌盈亏 {plan['stress']:.2f}，上涨盈亏 {plan['upside']:.2f} 元。")
+
+
 def quotes(market, p, locked):
     snap = value(dict(symbol=market.symbol, params={"strategy": "holdings"}), market, chain_only=True)
     require("spot" in snap and snap.get("next"), "缺少标准合约或标的价格")
@@ -209,7 +290,9 @@ def quotes(market, p, locked):
                 if "reason" in x:
                     omitted.append(x["code"])
         for k, name in NAMES.items():
-            row, _ = choose(k, group, p["exposure"], p, True, locked)
+            row, pick = choose(k, group, p["exposure"], p, True, locked)
+            if k == "collar":
+                row["plans"] = collar_plans(group, p, locked, row, pick)
             if row["tested"]:
                 row["quote_note"] = quote_note(snap, row["codes"])
             rows.append(dict(row, name=name, strategy=k, expiry=expiry))
@@ -232,7 +315,9 @@ def protect(req, market, source=PROJECT_ROOT / "data/holding_risk.json.gz"):
         out = quotes(market, p, locked)
         if out.get("sampling") == "intraday":
             notes.append(f'盘中 {out["source"]} {out["quote_time"]}，按当天开仓。')
-        notes.append(f"可锁定 {locked} 份。30–60 天，卖取买一、买取卖一，逐腿检查深度。仅展示最优或最接近的一档。")
+        notes.append(f"可锁定 {locked} 份。30–60 天，卖取买一、买取卖一，逐腿检查深度。主表按当前盘口。")
+        notes.append("领口三档均受敞口及可锁份额约束。目标挂单按一档价估算，可超过挂单量；"
+                     "混合档可拆分行权价，同一合约只计一次深度。余量为净付上限减报价，未保证成交。")
         notes.append(out["quote_policy"])
         if out["omitted"]:
             notes.append(f"排除 {len(out['omitted'])} 个缺有效双边报价的标准合约，详见 JSON omitted。")
@@ -263,6 +348,7 @@ def render(o):
                 line += (f"{r['n']} 组 {r['codes']} 净付 {r['debit']:.2f}，上限 {r['limit']:.2f}，"
                          f"压力盈亏 {r['stress']:.2f}，上涨让利 {r['upside_cost']:.2f}，达标 {r['meets']}")
             lines.append(line + " " + r.get("quote_note", "") if r["tested"] else line+"无可用组合")
+            lines.extend(plan_text(plan) for plan in r.get("plans", {}).values())
         else:
             lines.append(f"## {r['name']} · 开仓 {r['entered']}/{len(r['trades'])}")
             if r["valid"]:

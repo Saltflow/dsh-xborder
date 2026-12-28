@@ -5251,6 +5251,17 @@ window.__ModuleLoader__.load({
             ['—','—','—','—','—','—','—','—','无可用组合'])])):
           opTable('策略 开仓/机会 裸持收益 组合收益 收益差 裸持回撤 组合回撤 回撤改善',o.rows.map((r,i)=>
             [pick(r,i),r.entered+'/'+r.trades.length,...(r.valid?[opPct(r.bare_gain),opPct(r.gain),change(r.gain-r.bare_gain),opPct(r.bare_dd),opPct(r.dd),change(r.bare_dd-r.dd)]:Array(6).fill('—'))])),
+        quote && o.rows.filter(r=>r.strategy==='collar' && r.plans).map(r=>
+          h('div',{className:'xb-sp-card',key:r.expiry},
+            h('strong',null,'领口三档 · '+r.expiry),
+            h('p',{className:'xb-sub'},'主表按当前盘口。目标挂单允许超过一档数量，混合档可拆分行权价。上限已预留摩擦，盈亏含摩擦。一档数量不保证成交。'),
+            r.tested?opTable('方案 每腿张数/可见量 净付 上限 摩擦 余量 跌'+opPct(o.params.shock)+'盈亏 涨'+opPct(o.params.shock)+'盈亏 结果',
+              Object.values(r.plans).map(t=>[t.label,
+                h('div',null,t.legs.map(l=>h('div',{key:l.code,title:l.code+' · '+l.stamp},
+                  (l.side==='C'?'卖购 ':'买沽 ')+l.strike+' × '+l.n+'/'+l.depth+' @ '+l.price.toFixed(4)))),
+                amount(t.debit),amount(t.limit),amount(t.cost),amount(t.buffer),amount(t.stress),amount(t.upside),
+                (t.meets?(t.waiting?'仅理论达标':'达标'):'未达标')+(t.waiting?' · 深度不足，等待成交':'')])):
+              h('p',null,'无可比领口，请检查有效双边报价、敞口和可锁份额。'))),
         quote?h('div',{className:'xb-sp-card'},
           h('strong',null,row.name+'　'+row.expiry+'　'+(row.tested?legs(row):'无可用组合')),
           row.tested>0 && h('div',{className:'xb-sp-metrics'},

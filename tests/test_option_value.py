@@ -338,3 +338,39 @@ def test_protection_replay(symbol, count):
                 assert x["gain"] == x["bare_gain"]
         if r["strategy"] == "bull_call":
             assert not r["entered"]
+
+
+def test_collar_tiers_share_depth_and_expiry_payoffs():
+    from xborder.option_protection import choose, collar_plans, plan_text, terms
+
+    p = terms({})
+
+    def leg(side, k, premium, depth):
+        return dict(side=side, code=f"{side}{k}", stamp="2026-12-28 14:56:00", strike=k,
+                    bid=premium/10000, ask=premium/10000, lots=[depth, depth])
+
+    w = dict(spot=3.971,
+             C=[leg("C", *x) for x in [(4,698,1),(4.1,386,5),(4.2,206,1),(4.3,112,1),(4.4,64,2)]],
+             P=[leg("P", *x) for x in [(3.6,121,1),(3.7,222,1),(3.8,415,6),(3.9,746,1)]])
+    w["P"].append(dict(strike=3.95, reason="stale"))
+
+    def plans(locked):
+        return collar_plans(w, p, locked, *choose("collar", w, p["exposure"], p, True, locked))
+
+    assert not plans(0)
+    a = plans(50000)
+    for key, stress, up, headroom in [("book",-8900,6390,1100), ("target",-9732,17224,268),
+                                      ("mixed",-9998,13654,2)]:
+        row = a[key]
+        assert row["meets"] and row["waiting"] == (key == "target")
+        assert (row["stress"],row["upside"],row["buffer"]) == pytest.approx((stress,up,headroom))
+        assert ("等待成交" in plan_text(row)) == row["waiting"]
+        assert row["cost"] == 12*row["n"]
+        assert row["flat"] == pytest.approx(-row["debit"]-row["cost"])
+        for side in "CP":
+            assert sum(x["n"] for x in row["legs"] if x["side"] == side) == row["n"]
+    assert {x["code"]:x["n"] for x in a["mixed"]["legs"]} == {
+        "C4.1":1, "C4.2":1, "C4.3":1, "C4.4":2, "P3.8":5}
+    assert all(r["n"] == 1 and not r["meets"] for r in plans(10000).values())
+    w["P"] = w["P"][-1:]
+    assert not plans(50000)
