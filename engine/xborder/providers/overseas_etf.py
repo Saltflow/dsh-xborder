@@ -249,6 +249,34 @@ def amova(cache):
                 nav_return_1y=float(nav.split()[3])/100, benchmark_return_1y=float(benchmark.split()[3])/100)
 
 
+def sti_close(cache, meta, day, daily):
+    if daily is not None:
+        return daily, {}
+    # After rollover the daily slot may exist with null OHLC. Only a bar at
+    # the exchange's exact close, matching the final index tick, can confirm it.
+    r = cache.get_json(CHART.format(symbol="^STI"), params=dict(range="5d", interval="5m"))
+    data, = r.payload["chart"]["result"]
+    m = data["meta"]
+    check(not r.stale and not r.refresh_failed and m["dataGranularity"] == "5m"
+          and all(m[key] == meta[key] for key in ("symbol", "exchangeName", "currency",
+                  "exchangeTimezoneName", "instrumentType", "regularMarketTime")),
+          "STI 收市柱与日线身份或末笔时刻不符")
+    zone = ZoneInfo("Asia/Singapore")
+    tick = datetime.fromtimestamp(meta["regularMarketTime"], zone)
+    ends = [datetime.fromtimestamp(w["end"], zone) for group in m["tradingPeriods"] for w in group
+            if datetime.fromtimestamp(w["end"], zone).date() == day]
+    times, values = data["timestamp"], data["indicators"]["quote"][0]["close"]
+    check(len(ends) == 1 and len(times) == len(values) and times and times[-1] == ends[0].timestamp()
+          and tick.date() == day and tick >= ends[0] and str(day) not in SGX_HALF_DAYS
+          and ends[0] == tick.replace(hour=FUNDS["G3B.SI"]["close_hour"], minute=0, second=0, microsecond=0)
+          and tick <= datetime.fromisoformat(r.retrieved_at.replace("Z", "+00:00"))
+          and values[-1] and values[-1] > 0 and meta["regularMarketPrice"] == m["regularMarketPrice"]
+          and isclose(meta["regularMarketPrice"], values[-1], rel_tol=1e-6),
+          "STI 收市柱缺失或与收盘终值冲突")
+    return values[-1], dict(closing_bar=dict(source=r.url, sha256=r.sha256, retrieved=r.retrieved_at,
+                            end=ends[0].isoformat(), close=values[-1], final=meta["regularMarketPrice"]))
+
+
 def inputs(cache, company, e):
     f = FUNDS[company.key]
     data, days, tick = quote(company.key, cache)
@@ -273,8 +301,10 @@ def inputs(cache, company, e):
         dates = [datetime.fromtimestamp(d, ZoneInfo(f["zone"])).date() for d in idx["timestamp"]]
         check(meta["exchangeName"] == f["venue"] and dates[-1] == days[-1], "STI 与 G3B 收盘日不一致")
         closes = idx["indicators"]["quote"][0]["close"]
-        check(len(dates) == len(closes) and closes[-1] and closes[-1] > 0, "STI 缺有效当日收盘")
-        e.update(observed=dates[-1].isoformat(), close=closes[-1], history_sha256=r.sha256, retrieved=r.retrieved_at,
+        check(len(dates) == len(closes), "STI 日线长度不符")
+        close, proof = sti_close(cache, meta, dates[-1], closes[-1])
+        check(close > 0, "STI 缺有效当日收盘")
+        e.update(observed=dates[-1].isoformat(), close=close, history_sha256=r.sha256, retrieved=r.retrieved_at,
                  close_days={str(y): len({d for d, c in zip(dates, closes, strict=True) if d.year == y and c and c > 0})
                              for y in range(days[-1].year - 7, days[-1].year)})
         check(min(e["close_days"].values()) >= 60 and dates == sorted(set(dates)), "STI 缺七年合格收盘历史")
@@ -283,10 +313,10 @@ def inputs(cache, company, e):
         check(stamp.date() == dates[-1] and sg_closed(stamp, r.retrieved_at, session)
               and session.get("half_day_end") == tick.get("half_day_end")
               and stamp <= datetime.now(ZoneInfo(f["zone"]))
-              and isclose(meta["regularMarketPrice"], closes[-1], rel_tol=1e-6), "STI 收盘时点或价格无效")
+              and isclose(meta["regularMarketPrice"], close, rel_tol=1e-6), "STI 收盘时点或价格无效")
         e.update(manager=amova(cache), yield_sheet=STI_YIELD.copy(), payments={d: v.copy() for d, v in PAYMENTS.items()},
                  index_quote=dict(source=r.url, retrieved=r.retrieved_at, sha256=r.sha256, close_time=stamp.isoformat(),
-                                  symbol=meta["symbol"], zone=meta["exchangeTimezoneName"], currency=meta["currency"], **session),
+                                  symbol=meta["symbol"], zone=meta["exchangeTimezoneName"], currency=meta["currency"], **session, **proof),
                  year_ends={}, yield_url=STI_YIELD["source"])
         for d, value in zip(dates, closes, strict=True):
             if value and value > 0:

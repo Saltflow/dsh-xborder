@@ -293,3 +293,26 @@ def test_sgx_daily_close_after_normal_session_rollover():
         receipt.payload["chart"]["result"][0]["meta"] = dict(market, **bad)
         with pytest.raises(foreign.DataUnavailable):
             foreign.sg_daily_session(meta, stamp, cache)
+
+
+def test_sti_null_daily_requires_matching_actual_close():
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    end = datetime.fromisoformat("2026-12-28T17:00:00+08:00")
+    tick = end.replace(minute=20)
+    meta = dict(symbol="^STI", exchangeName="SES", currency="SGD", instrumentType="INDEX",
+                exchangeTimezoneName="Asia/Singapore", regularMarketTime=tick.timestamp(),
+                regularMarketPrice=4827.81)
+    m = dict(meta, tradingPeriods=[[dict(end=end.timestamp())]], dataGranularity="5m")
+    data = dict(meta=m, timestamp=[end.timestamp()], indicators={"quote":[{"close":[4827.8100586]}]})
+    response = SimpleNamespace(payload={"chart":{"result":[data]}}, url="test", retrieved_at=tick.isoformat(),
+                               sha256="a"*64, stale=False, refresh_failed=False)
+    cache = SimpleNamespace(get_json=lambda *a, **kw: response)
+    assert foreign.sti_close(None, meta, end.date(), 123) == (123, {})
+    assert foreign.sti_close(cache, meta, end.date(), None)[1]["closing_bar"]["close"] == 4827.8100586
+    for bad in [dict(timestamp=[end.timestamp()-300]), dict(meta=dict(m, symbol="other")),
+                dict(indicators={"quote":[{"close":[4822.73]}]})]:
+        response.payload["chart"]["result"][0] = dict(data, **bad)
+        with pytest.raises(foreign.DataUnavailable):
+            foreign.sti_close(cache, meta, end.date(), None)

@@ -1,6 +1,7 @@
 """Explicit, revocable references for 518660 and the SGD distributing G3B class."""
 from copy import deepcopy
 from datetime import date, datetime
+from math import isclose
 import re
 from zoneinfo import ZoneInfo
 
@@ -82,6 +83,16 @@ def sg_values(t, e, result, rates):
                 and foreign.sg_closed(stamp, row["retrieved"], row)
                 and stamp.utcoffset() == stamp.astimezone(ZoneInfo(idx["zone"])).utcoffset()
                 and stamp <= datetime.now(ZoneInfo(idx["zone"])), "收市时点或时区冲突")
+    if "closing_bar" in idx:
+        bar = idx["closing_bar"]
+        source(bar, idx["source"], day)
+        end = datetime.fromisoformat(bar["end"])
+        require(end.date() == day and end == end.replace(hour=f["close_hour"], minute=0, second=0, microsecond=0)
+                and end.utcoffset() == end.astimezone(ZoneInfo(idx["zone"])).utcoffset()
+                and end <= datetime.fromisoformat(idx["close_time"])
+                and end <= datetime.fromisoformat(bar["retrieved"])
+                and bar["close"] == e["close"] and isclose(bar["final"], e["close"], rel_tol=1e-6),
+                "STI 收市柱与指数终值不一致")
     require(tick["observed"] == e["observed"] == str(day) and tick["price"] == t.current_price
             and idx["sha256"] == e["history_sha256"] and positive(e["close"]), "基金与指数报价错期")
     years = {str(y) for y in range(day.year-7, day.year)}
@@ -200,8 +211,11 @@ def report(b):
     elif b.target.company.key == SG:
         e = q["evidence"]["series"]
         m, s = e["manager"], e["yield_sheet"]
+        if "closing_bar" in e["index_quote"]:
+            bar = e["index_quote"]["closing_bar"]
+            lines.append(f"STI 当日日线收盘字段缺失，采用 {bar['end']} 五分钟收市柱 {bar['close']:.2f}，与指数末笔核对一致。")
         if any(row.get("session_source") == "tradingPeriods" for row in (e["quote"], e["index_quote"])):
-            lines.append("行情源当前时段已换日，按同证券成交日的历史交易时段核对收市。价格仍取原日线。")
+            lines.append("行情源当前时段已换日，按同证券成交日的历史交易时段核对收市。基金价格仍取原日线。")
         if e["quote"].get("regular_end"):
             lines.append(f"基金日线取于行情源标明的收盘 {e['quote']['regular_end']} 之后，末笔成交可早于收盘。")
         if e["quote"].get("half_day_end"):
