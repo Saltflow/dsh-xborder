@@ -240,6 +240,20 @@ def test_sgx_half_day_requires_two_closed_bars(monkeypatch):
     assert not foreign.sg_closed(end, tick["retrieved"], {})
 
 
+def test_sgx_completed_daily_bar_before_last_trade_cutoff():
+    from datetime import datetime
+
+    trade = datetime.fromisoformat("2026-12-28T16:57:42+08:00")
+    end = trade.replace(hour=17, minute=0, second=0)
+    meta = {"currentTradingPeriod": {"regular": {"end": int(end.timestamp())}}}
+    session = foreign.sg_session(meta, trade)
+    assert foreign.sg_closed(trade, "2026-12-28T13:09:03+00:00", session)
+    assert not foreign.sg_closed(trade, "2026-12-28T08:59:59+00:00", session)
+    assert not foreign.sg_closed(trade, end.isoformat(), {})
+    assert not foreign.sg_closed(trade, end.isoformat(), dict(session, regular_end=trade.isoformat()))
+    assert not foreign.sg_closed(trade, end.isoformat(), dict(session, session_source="unknown"))
+
+
 def test_sgx_session_after_feed_rollover():
     from datetime import datetime
 

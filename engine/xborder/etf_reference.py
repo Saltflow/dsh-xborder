@@ -200,6 +200,8 @@ def report(b):
     elif b.target.company.key == SG:
         e = q["evidence"]["series"]
         m, s = e["manager"], e["yield_sheet"]
+        if e["quote"].get("regular_end"):
+            lines.append(f"基金日线取于行情源标明的收盘 {e['quote']['regular_end']} 之后，末笔成交可早于收盘。")
         if e["quote"].get("half_day_end"):
             lines.append("SGX 半日市，基金与 STI 日线均在新加坡时间 12:16 收市后取得，末笔时间可早于收市。")
             if any(row.get("session_source") == foreign.SGX_HOLIDAY_NOTICE

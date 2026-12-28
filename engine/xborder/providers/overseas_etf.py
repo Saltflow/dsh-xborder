@@ -48,6 +48,8 @@ def sg_session(meta, stamp):
             if end == scheduled:
                 return {"half_day_end": end.isoformat(), "session_source": "currentTradingPeriod"}
             check(str(stamp.date()) not in SGX_HALF_DAYS, "SGX 日历与行情时段冲突")
+            if end == stamp.replace(hour=FUNDS["G3B.SI"]["close_hour"], minute=0, second=0, microsecond=0):
+                return {"regular_end": end.isoformat(), "session_source": "currentTradingPeriod"}
             return {}
     if str(stamp.date()) in SGX_HALF_DAYS:
         return {"half_day_end": scheduled.isoformat(), "session_source": SGX_HOLIDAY_NOTICE}
@@ -56,7 +58,18 @@ def sg_session(meta, stamp):
 
 def sg_closed(stamp, retrieved, session):
     if not session.get("half_day_end"):
-        return stamp.hour >= FUNDS["G3B.SI"]["close_hour"]
+        # A last trade can precede the source's session end (G3B, 2026-12-28).
+        # Require post-session retrieval and a matching daily close in both callers.
+        hour = FUNDS["G3B.SI"]["close_hour"]
+        end = stamp.replace(hour=hour, minute=0, second=0, microsecond=0)
+        if not session.get("regular_end"):
+            return stamp >= end
+        if (session.get("session_source") != "currentTradingPeriod"
+                or session["regular_end"] != end.isoformat() or str(stamp.date()) in SGX_HALF_DAYS):
+            return False
+        fetched = datetime.fromisoformat(retrieved.replace("Z", "+00:00"))
+        return (stamp.hour >= 9 and fetched.tzinfo is not None
+                and max(stamp, end) <= fetched <= datetime.now(ZoneInfo("Asia/Singapore")))
     end = stamp.replace(hour=12, minute=16, second=0, microsecond=0)
     fetched = datetime.fromisoformat(retrieved.replace("Z", "+00:00"))
     source = session.get("session_source")
