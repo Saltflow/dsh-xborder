@@ -279,6 +279,8 @@ def test_segmented_spot_and_500_routing():
         return {"data": {"sh510500": {"day": [[url.split(",")[2], 1, 2, 3, 1, 5]]}}}
     m.fetch = fetch
     assert list(m.spot("2021-12-25", "2026-12-25")) == ["2021-12-25", "2023-12-25"]
+    from xborder.ah_quotes import KLINE
+    assert all(u.startswith(KLINE + "?param=sh510500,day,") for u in urls)
     assert "2023-12-24,900," in urls[0] and "2023-12-25,2026-12-25,900," in urls[1]
 
 

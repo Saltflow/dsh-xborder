@@ -10,14 +10,13 @@ from datetime import date, datetime, timedelta, timezone
 import requests
 from bs4 import BeautifulSoup
 
-from .ah_quotes import session_cutoff
+from .ah_quotes import KLINE, session_cutoff
 from .cache import Cache
 from .config import CACHE_DIR
 
 SSE = "https://query.sse.com.cn/commonQuery.do?sqlId=SSE_ZQPZ_YSP_"
 SINA = "https://stock.finance.sina.com.cn/futures/api/jsonp_v2.php//StockOptionDaylineService.getSymbolInfo?symbol=CON_OP_"
 SHIBOR = "https://www.chinamoney.com.cn/ags/ms/cm-u-bk-shibor/ShiborHis"
-KLINE = "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param="
 DIV = "https://fundf10.eastmoney.com/fhsp_{}.html"
 SYMBOLS = {"588000": "sh588000", "510300": "sh510300", "510500": "sh510500", "159915": "sz159915"}
 LISTINGS = {
@@ -115,7 +114,8 @@ class Market:
             require(not early.keys() & late.keys(), "ETF 分段行情重复")
             return {**early, **late}
         ticker = SYMBOLS[self.symbol]
-        data = self.fetch(f"{KLINE}{ticker},day,{start},{end},900,", "https://gu.qq.com/")
+        # Shared raw daily endpoint. Dividends are already added once in history().
+        data = self.fetch(f"{KLINE}?param={ticker},day,{start},{end},900,", "https://gu.qq.com/")
         bars = data["data"][ticker]["day"]
         values = {r[0]: positive(r[2]) for r in bars if positive(r[5])}
         require(bars and len(bars) == len(values) and start <= min(values) <= max(values) <= end,
