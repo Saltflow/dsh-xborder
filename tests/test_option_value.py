@@ -374,3 +374,23 @@ def test_collar_tiers_share_depth_and_expiry_payoffs():
     assert all(r["n"] == 1 and not r["meets"] for r in plans(10000).values())
     w["P"] = w["P"][-1:]
     assert not plans(50000)
+
+
+@pytest.mark.parametrize("bull", [False, True])
+def test_one_spread_net_percentiles_and_margin(bull):
+    p = policy(dict(strategy="bull_call" if bull else "bear_call"))
+    lo = dict(code="L", strike=4., ask=.03, bid=.029, close=.03, lots=[2, 3])
+    hi = dict(code="H", strike=4.2, ask=.011, bid=.01, close=.012, lots=[4, 1])
+    paths = dict(history=np.array([.9, 1.1]*5), rv60=np.full(10, 1.01), rv20=np.full(10, 1.04))
+    sell, buy = (hi, lo) if bull else (lo, hi)
+    r = price(p, 4., sell, buy, paths, 45)
+    assert r["sell_premium"] == (100 if bull else 290)
+    assert r["buy_premium"] == (300 if bull else 110)
+    assert r["short_margin_estimate"] == pytest.approx(3504 if bull else 6120)
+    assert r["locked"] == pytest.approx(0 if bull else 2400)
+    assert r["chosen"] == ("rv60" if bull else "rv20")
+    expected = 400-200-12 if bull else 180-1600-12
+    assert [r["p10"], r["net"], r["p90"]] == pytest.approx([expected]*3)
+    p["method"] = "history"
+    r = price(p, 4., sell, buy, paths, 45)
+    assert [r["p10"], r["p90"]] == pytest.approx([-212, 1788] if bull else [-1832, 168])

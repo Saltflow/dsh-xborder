@@ -181,7 +181,13 @@ def price(p, spot, sell, buy, paths_by_method, dte):
         # the debit increases both entry cost and the capital earning the hurdle.
         required = {key: -credit + edge/(1+p["hurdle"]*dte/365)
                     for key, edge in alternatives.items()}
+    # Quantiles of net P&L, not of the underlying or of pooled methods.
+    # Keep the very same distribution that produced the selected mean.
+    outcomes = credit - cost + (paid[chosen] if bull else -paid[chosen])
+    p10, p90 = np.quantile(outcomes, [.1, .9])
     return dict(sell=sell["code"], buy=buy["code"], low=k, high=high, credit=credit,
+                sell_premium=round(sell["bid"] * UNIT, 6), buy_premium=round(buy["ask"] * UNIT, 6),
+                short_margin_estimate=solo, p10=float(p10), p90=float(p90),
                 bid=sell["bid"], ask=buy["ask"],
                 depth=min(sell["lots"][0], buy["lots"][1]) if sell["lots"] and buy["lots"] else None,
                 method_edges=alternatives, passing_methods=sum(x >= 0 for x in alternatives.values()),
@@ -192,7 +198,7 @@ def price(p, spot, sell, buy, paths_by_method, dte):
                 method_net=profits, method_annual=annual, method_required=required,
                 holding_return=profits[method] / peak, annual_return=annual[method],
                 option_limit=(0 if bull else width)-credit+cost, net=profits[method],
-                loss=float(((paid[chosen] if bull else -paid[chosen])+credit-cost < 0).mean()))
+                loss=float((outcomes < 0).mean()))
 
 
 def holding_price(p, spot, call, put, samples, dte):
@@ -491,17 +497,20 @@ def render(o):
         ])
         lines.extend(f"{m['expiry']} 可比 {m['synchronized']}/{m['pairs']}" for m in o["months"])
         for r in o["priced"]:
+            detail = (f"卖收 {r['sell_premium']:.2f}，买付 {r['buy_premium']:.2f}，"
+                      f"卖腿保证金估计 {r['short_margin_estimate']:.2f}，"
+                      f"到期净利 P10 / P90 为 {r['p10']:.2f} / {r['p90']:.2f}。")
             if bull:
                 lines.append(
                     f"- {r['expiry']} 买 {r['low']}（{r['buy']}）卖 {r['high']}（{r['sell']}）"
-                    f"净付 {-r['credit']:.2f}，最高可付 {r['required']:.2f}（非正则无可接受正价），"
+                    f"{detail}净付 {-r['credit']:.2f}，最高可付 {r['required']:.2f}（非正则无可接受正价），"
                     f"预计到期收入 {r['payout']:.2f}，摩擦 {r['cost']:.2f}，净利 {r['net']:.2f}，"
                     f"年化 {r['annual_return']:.2%}，占用 {r['peak']:.2f}，组合保证金 {r['locked']:.2f}，"
                     f"解除预留 {r['reserve']:.2f}，最大亏损 {r['option_limit']:.2f}。{risk_text(r)}。")
                 continue
             lines.append(
                 f"- {r['expiry']} 卖 {r['low']}（{r['sell']}）买 {r['high']}（{r['buy']}）· 收 {r['credit']:.2f}，最低 {r['required']:.2f}，差 {r['edge']:+.2f} 元。"
-                f"五种口径中有 {r['passing_methods']} 种过收益线。允许赔付 {r['allowed']:.2f}，估计 {r['payout']:.2f}，摩擦 {r['cost']:.2f}，目标 {r['target']:.2f}。"
+                f"{detail}五种口径中有 {r['passing_methods']} 种过收益线。允许赔付 {r['allowed']:.2f}，估计 {r['payout']:.2f}，摩擦 {r['cost']:.2f}，目标 {r['target']:.2f}。"
                 f"持有 {r['dte']} 天，预计净利 {r['net']:.2f}，持有收益 {r['holding_return']:.2%}，单笔期望年化 {r['annual_return']:.2%}。"
                 f"长期年化 {r['method_annual']['history']:.2%}，保守年化 {r['method_annual']['three_max']:.2%}，保守最低应收 {r['method_required']['three_max']:.2f}。"
                 f"{risk_text(r)}。开仓需 {r['opening']:.2f}，单笔占用 {r['peak']:.2f}，"
