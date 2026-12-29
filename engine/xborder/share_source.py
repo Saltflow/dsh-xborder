@@ -191,6 +191,12 @@ def acquire(cache, identity, cutoff, *, single=False):
         raw, listing_origin = fetch.get(HKEX + "/search/titlesearch.xhtml", dict(category=0, lang="EN", market="SEHK", stockId=issuers[0]["stockId"]))
         fetch.check_budget()
         rows = listing_rows(fetch, raw, code, cutoff, result)
+        # Preserve annual report metadata from the same verified HKEX list.
+        # No PDF download and no inference from the fiscal year-end.
+        result["annual_reports"] = [
+            dict(r, code=code, listing_sha256=listing_origin["sha256"])
+            for r in rows if "[Annual Report]" in r["category"]
+        ]
         monthly = sorted([r for r in rows if "Monthly Return" in r["category"] or re.search(r"Monthly (Return|Confirmation)", r["title"], re.I)], key=lambda r: r["published_at"], reverse=True)
         require(monthly, "未取得应披露月报；不得沿用旧回执", "due_missing")
         # A correction to an older month must not displace a newer observed month.

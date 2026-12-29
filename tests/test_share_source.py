@@ -249,3 +249,40 @@ def test_official_share_request_keeps_one_deadline_across_reads(tmp_path, monkey
     with pytest.raises(ShareEvidenceError, match="180秒预算"):
         first.get("https://www1.hkexnews.hk/test.pdf")
     assert cache.session.get.call_count == 2
+
+
+@pytest.mark.parametrize("single", [True, False])
+def test_annual_report_uses_verified_issuer_listing_only(single):
+    from types import SimpleNamespace
+
+    from xborder.models import FiscalYear
+    from xborder.providers.hk_statements import attach_filing_date
+
+    annual = dict(code="01234", title="Annual Report 2025",
+                  category="Financial Statements/ESG Information - [Annual Report]",
+                  url="https://www1.hkexnews.hk/listedco/listconews/sehk/2026/0428/1.pdf",
+                  published_at="2026-04-28T16:34:00+08:00", listing_sha256="a" * 64)
+    history = SimpleNamespace(company=SimpleNamespace(key="1234.HK"), years=[1],
+                              current_price_date=date(2026, 4, 28),
+                              latest=FiscalYear(2025, date(2025, 12, 31), "CNY"))
+
+    def apply(rows):
+        source = {"annual_reports": rows}
+        history.source_notes = {"provider": "eastmoney_hk_statements"}
+        if single:
+            history.source_notes["current_shares_evidence"] = json.dumps(source)
+        else:
+            history.source_notes["share_bridge_evidence"] = json.dumps({"automatic": source})
+        attach_filing_date(history)
+        return history.latest.filing_date
+
+    for rows in ([], [annual, annual], [dict(annual, code="01235")],
+                 [dict(annual, category="Interim Report")],
+                 [dict(annual, title="Annual Report 2024")],
+                 [dict(annual, url="https://invalid.example/test")],
+                 [dict(annual, published_at="2026-04-29T00:00:00+08:00")]):
+        assert apply(rows) is None
+    assert apply([annual]) == date(2026, 4, 28)
+    assert json.loads(history.latest.sources["hkex_annual_report"]) == annual
+    history.latest.filing_date = date(2026, 3, 20)
+    assert apply([annual]) == date(2026, 3, 20)

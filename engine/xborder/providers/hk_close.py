@@ -63,6 +63,7 @@ def verified_shares(cache, evidence, day, listing):
     if result["status"] != "single_verified" or month["net"] != evidence["value"]:
         raise DataUnavailable("[hk_shares] " + result.get("reason", "股本不一致"))
     stamp = month["observed_at"]
+    evidence["annual_reports"] = result.get("annual_reports", [])
     evidence.update(source=month["source_url"], record_period=stamp, as_of=stamp,
                     monthly=month, reason="港交所月末普通股净额与公司概况一致",
                     disclosure=f"采用港交所 {stamp} 月报普通股净额，与东方财富 HK_SHARES 一致。"

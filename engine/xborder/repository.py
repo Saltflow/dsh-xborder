@@ -487,6 +487,8 @@ class ResearchRepository:
             from .share_live import apply as apply_share_source
             apply_share_source(history, self.eastmoney)
         if company.market == "HK" and not shared:
+            from .providers.hk_statements import attach_filing_date
+            attach_filing_date(history)
             from .payout_bridge import apply as apply_payout_bridge
             apply_payout_bridge(history, self.eastmoney)
         from .providers.hk_basis import apply_ordinary_history

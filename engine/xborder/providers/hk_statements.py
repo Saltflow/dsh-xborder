@@ -54,6 +54,41 @@ def notes(years):
     return json.dumps(receipts, ensure_ascii=False)
 
 
+def attach_filing_date(history):
+    """HK statement rows lack NOTICE_DATE. Match only an unambiguous annual report."""
+    import re
+    from datetime import date, datetime
+    from urllib.parse import urlsplit
+
+    notes = history.source_notes
+    if notes.get("provider") != "eastmoney_hk_statements" or not history.years:
+        return
+    year = history.latest
+    if year.filing_date or not history.current_price_date:
+        return
+    code = history.company.key.split(".")[0].zfill(5)
+    evidence = json.loads(notes.get("share_bridge_evidence") or "{}").get("automatic")
+    if not evidence:
+        evidence = json.loads(notes.get("current_shares_evidence") or "{}")
+    rows = evidence.get("annual_reports", [])
+    matches = [r for r in rows if r["code"] == code and "[Annual Report]" in r["category"]
+               and re.fullmatch(rf"(?:Annual Report {year.year}|{year.year} Annual Report)",
+                                " ".join(r["title"].split()), re.I)]
+    if len(matches) != 1:
+        return
+    notice = matches[0]
+    url = urlsplit(notice["url"])
+    stamp = datetime.fromisoformat(notice["published_at"])
+    if (url.scheme != "https" or url.netloc not in {"www1.hkexnews.hk", "www.hkexnews.hk"}
+            or not url.path.startswith("/listedco/listconews/sehk/")
+            or not re.fullmatch("[0-9a-f]{64}", notice["listing_sha256"])
+            or year.period_end != date(year.year, 12, 31)
+            or not year.period_end < stamp.date() <= history.current_price_date):
+        return
+    year.filing_date = stamp.date()
+    year.sources["hkex_annual_report"] = json.dumps(notice, ensure_ascii=False)
+
+
 def caveat(history):
     raw = history.source_notes.get("hk_statement_evidence")
     if not raw:
@@ -62,8 +97,11 @@ def caveat(history):
     latest = periods[-1]
     text = (f"港股三表采用东方财富原币字段（{history.company.financial_currency}），未使用PC换算金额；"
             f"截至{latest['period_end']}，模板{latest['template']}。"
-            "财务明细缺项保留不可得；报表期末不是公告日期，接口未提供的公告日期标未知。"
+            "财务明细缺项保留不可得。披露日期以已核验记录为准，缺失时不以报告期末代替。"
             "历史股数由归母利润/基本EPS推算，仅作核查；当前分母另取直接披露股数。")
+    if history.latest.sources.get("hkex_annual_report"):
+        notice = json.loads(history.latest.sources["hkex_annual_report"])
+        text += f" 港交所公告目录确认《{notice['title']}》发布于 {notice['published_at']}，采用年报发布日。"
     tracked = set(latest.get("missing", [])) | {"net_income", "equity", "cfo", "capex", "dividends_paid"}
     final_values = {k:getattr(history.latest,k,None) for k in sorted(tracked)}
     missing = [k for k,v in final_values.items() if v is None]
