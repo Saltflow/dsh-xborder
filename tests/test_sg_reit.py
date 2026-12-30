@@ -118,3 +118,16 @@ def test_no_domestic_residual(pages, tmp_path):
     assert main(["reit", feed.KEY, "--offline", "--json-out", str(out), "--residual-per-unit", "1"]) == 0
     raw = json.loads(out.read_bytes())
     assert raw["quality"]["grade"] == "C" and not raw["model"]
+
+
+def test_manager_holder_disclosure_keeps_capital_notice_anchor(pages):
+    notice = pages["notices"]
+    title = ("Disclosure Of Interest/ Changes In Interest Of Substantial Shareholder(s)/ Unitholder(s)"
+             " - Change In Interest Of Substantial Unitholder - Example Ltd")
+    first = '<tr><td><a href="?id=123">' + title + '</a></td></tr>'
+    notice.payload = first + notice.payload
+    observed = feed.observe(Cache(offline=True))
+    assert observed["holder_notices"][0]["title"] == title
+    assert observed["notice_ids"][-1] == "2635852"
+    notice.payload = notice.payload.replace(title, "Issue of New Units")
+    assert "公告列表变动" in feed.observe(Cache(offline=True))["failure"]

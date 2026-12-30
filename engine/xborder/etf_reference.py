@@ -77,7 +77,19 @@ def sg_values(t, e, result, rates):
             "G3B 派息柜台、分派单位、币种或 STI 身份冲突")
     require(idx.get("half_day_end") == tick.get("half_day_end"), "基金与指数收市时段不一致")
     for row in (idx, tick):
-        source(row, foreign.CHART.format(symbol=row["symbol"]), day)
+        if row is tick and "sgx_close" in tick:
+            from .providers.sg_close import verified
+            receipt = verified(SG, tick["sgx_close"])
+            source(tick, receipt["url"], day)
+            require(receipt["row"]["close"] == tick["price"] and receipt["cutoff"] == tick["close_time"]
+                    and all(tick[k] == receipt[k] for k in ("retrieved", "sha256")), "交易所收盘证据不一致")
+        else:
+            source(row, foreign.CHART.format(symbol=row["symbol"]), day)
+        if "next_session_tick" in row:
+            later = datetime.fromisoformat(row["next_session_tick"])
+            require(row is idx and "sgx_close" in tick and idx["close_time"] == tick["close_time"]
+                    and day < later.date() and later <= datetime.fromisoformat(idx["retrieved"]),
+                    "STI 上一完整日线缺下一交易日证据")
         stamp = datetime.fromisoformat(row["close_time"])
         require(idx["zone"] == "Asia/Singapore" and stamp.date() == day
                 and foreign.sg_closed(stamp, row["retrieved"], row)
@@ -211,6 +223,10 @@ def report(b):
     elif b.target.company.key == SG:
         e = q["evidence"]["series"]
         m, s = e["manager"], e["yield_sheet"]
+        if "sgx_close" in e["quote"]:
+            lines.append("基金用 SGX 官方已收盘日线，按 TEK 交易日历核对。Yahoo 仅提供分派和历史资料。")
+        if "next_session_tick" in e["index_quote"]:
+            lines.append("STI 使用同日已完成的历史日线，时间为市场收市时刻，已剔除后续盘中数据。")
         if "closing_bar" in e["index_quote"]:
             bar = e["index_quote"]["closing_bar"]
             lines.append(f"STI 当日日线收盘字段缺失，采用 {bar['end']} 五分钟收市柱 {bar['close']:.2f}，与指数末笔核对一致。")

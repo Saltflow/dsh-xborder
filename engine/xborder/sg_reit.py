@@ -20,7 +20,14 @@ def validate(e, now):
     require(e.get("identity") == company().identity_metadata, "信托、柜台、币种或单位冲突")
     checked = datetime.fromisoformat(e["checked_at"])
     require(checked.utcoffset() == timedelta(hours=8) and checked <= now, "核验日期或时区冲突")
-    for key, url in URLS.items():
+    urls = URLS.copy()
+    if "sgx_close" in e:
+        from .providers.sg_close import verified
+        proof = verified(KEY, e["sgx_close"])
+        urls["quote"] = proof["url"]
+        require(e["quote"]["price"] == proof["row"]["close"] and e["quote"]["observed"] == proof["cutoff"]
+                and all(e["sources"]["quote"][k] == proof[k] for k in ("sha256", "retrieved")), "SGX 收盘凭据冲突")
+    for key, url in urls.items():
         src = e["sources"][key]
         retrieved = datetime.fromisoformat(src["retrieved"])
         require(src["url"] == url and re.fullmatch("[a-f0-9]{64}", src["sha256"])
@@ -33,7 +40,7 @@ def validate(e, now):
             ("C38U", "SGD", "trust_unit", "Asia/Singapore"), "报价身份、币种、单位或时区冲突")
     t = datetime.fromisoformat(q["observed"])
     received = datetime.fromisoformat(e["sources"]["quote"]["retrieved"])
-    require(t.utcoffset() == timedelta(hours=8) and t.weekday() < 5 and t.hour == 17
+    require(t.utcoffset() == timedelta(hours=8) and t.weekday() < 5 and (t.hour == 17 or "sgx_close" in e)
             and t <= received and t <= checked and 0 <= (now.date() - t.date()).days <= 4,
             "报价非收盘时段、过期或日期冲突")
     b = e["book"]
@@ -98,12 +105,15 @@ def evaluate(inputs, rates=(.09, .07, .05), *, now=None):
     quote = e.get("quote") or {}
     summary = "CICT，SGX C38U，SGD/信托单位"
     if model:
-        summary += (f"，{quote['observed']} 管理人延迟报价 {quote['price']:.3f}，"
+        source = "SGX 官方日线收盘" if "sgx_close" in e else "管理人延迟报价"
+        summary += (f"，{quote['observed']} {source} {quote['price']:.3f}，"
                     "采用截至 2026-06 的连续两半年、9 月业务更新和 11 月 23 日单位数")
+        if e.get("holder_notices"):
+            summary += f"。另有 {len(e['holder_notices'])} 份大额持有人变动公告，不作为信托发行单位变动"
     evidence = dict(inputs=e, summary=summary, policy=POLICY, reject_if=REJECT, unit="SGD/trust_unit",
                     assumptions="较低半年经常性分派乘二，单位管理费按现金扣除，持有三年，年末等额分派，"
                                 "按六月除分派净资产和最新单位数估计退出，不清算信托，不重估 Paragon 和 AST2",
-                    limitations="浮息压力不含合营借款，退出折让含交易摩擦。管理人最新公告列表变动即暂停重核")
+                    limitations="浮息压力不含合营借款，退出折让含交易摩擦。除单纯大额持有人持仓变动外，公告列表变动即暂停重核")
     q = coverage(ROUTE if model else None, errors, evidence, True)
     if model:
         q["reason"] = "单位分派、再融资压力及除分派资产可复核，已形成三档单位价值"

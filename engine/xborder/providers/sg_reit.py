@@ -9,6 +9,7 @@ from bs4 import BeautifulSoup
 
 from ..cache import DataUnavailable
 from ..models import Company
+from .sg_close import supplied
 
 KEY = "C38U.SI"
 NAME = "CapitaLand Integrated Commercial Trust"
@@ -100,9 +101,28 @@ def observe(cache):
         sgx = " ".join(page(cache, e, "exchange").stripped_strings)
         require("CAPITALAND INTEGRATED COMM TR - SG1M51904654 - C38U" in sgx
                 and NAME.upper()+" MANAGEMENT LIMITED" in sgx and "SG261029OTHROTHU" in sgx, "SGX 信托柜台冲突")
-        e["quote"] = quote(page(cache, e, "quote"))
+        receipt = supplied(KEY)
+        if receipt:
+            e["sgx_close"] = receipt
+            e["quote"] = dict(counter="C38U", currency="SGD", unit="trust_unit", timezone="Asia/Singapore",
+                              price=receipt["row"]["close"], observed=receipt["cutoff"])
+            e["sources"]["quote"] = dict(stale=False, refresh_failed=False,
+                                         **{k: receipt[k] for k in ("url", "retrieved", "sha256")})
+        else:
+            e["quote"] = quote(page(cache, e, "quote"))
         notice = page(cache, e, "notices")
-        links = [a["href"].split("id=")[-1] for a in notice.select("tr a[href]")][:3]
+        links, holdings = [], []
+        for a in notice.select("tr a[href]"):
+            title = " ".join(a.stripped_strings)
+            key = a["href"].split("id=")[-1]
+            if title.startswith("Disclosure Of Interest/ Changes In Interest Of Substantial Shareholder(s)/ Unitholder(s) - Change In Interest Of Substantial Unitholder - "):
+                holdings.append(dict(id=key, title=title))
+                continue
+            links.append(key)
+            if len(links) == 3:
+                break
+        if holdings:
+            e["holder_notices"] = holdings
         require(links == ["2635853", "2635849", "2635852"], "公告列表变动，须重核单位、资产与分派")
         e["notice_ids"] = links
         rows = [" ".join(row.stripped_strings) for row in page(cache, e, "distributions").select("tr")]

@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 from ..cache import DataUnavailable
 from ..fx import cny_per_unit
 from ..models import Company
+from .sg_close import supplied
 from .yahoo import CHART, Bar, Chart
 
 VOO = "https://advisors.vanguard.com/investments/products/voo/vanguard-s-and-p-500-etf"
@@ -127,6 +128,19 @@ def quote(symbol, cache):
     dates = [datetime.fromtimestamp(v, zone).date() for v in result["timestamp"]]
     closes = result["indicators"]["quote"][0]["close"]
     singapore = f["exchange"] == "SGX"
+    official = supplied(symbol) if singapore else None
+    if official:
+        target = date.fromisoformat(official["row"]["date"])
+        check(target <= day == dates[-1] and stamp <= now and now.date() - target <= timedelta(days=4)
+              and len(dates) == len(closes) and dates == sorted(set(dates)) and target in dates,
+              "SGX 收盘日未在基金日线覆盖范围")
+        last = dates.index(target)
+        price = official["row"]["close"]
+        check(closes[last] is None or isclose(closes[last], price, rel_tol=1e-6), "SGX 与基金日线价格冲突")
+        session = sg_session({}, datetime.fromisoformat(official["cutoff"]))
+        return result, dates[:last+1], dict(symbol=symbol, price=price, observed=str(target), **session,
+            close_time=official["cutoff"], source=official["url"], retrieved=official["retrieved"],
+            sha256=official["sha256"], sgx_close=official, distribution_history_sha256=response.sha256)
     session = sg_daily_session(meta, stamp, cache) if singapore else {}
     closed = sg_closed(stamp, response.retrieved_at, session) if singapore else stamp.hour >= f["close_hour"]
     check(day == dates[-1] and stamp <= now and day.weekday() < 5 and closed
@@ -156,7 +170,9 @@ def resolve(raw, cache):
 def chart(company, cache):
     data, days, tick = quote(company.key, cache)
     adj = data["indicators"]["adjclose"][0]["adjclose"]
-    bars = [Bar(d, c, a) for d, c, a in zip(days, data["indicators"]["quote"][0]["close"], adj, strict=True) if c]
+    closes = data["indicators"]["quote"][0]["close"]
+    check(len(closes) == len(adj), "基金日线长度不符")
+    bars = [Bar(d, c, a) for d, c, a in zip(days, closes[:len(days)], adj[:len(days)], strict=True) if c]
     return Chart(company.key, FUNDS[company.key]["currency"], tick["price"], days[-1], bars)
 
 
@@ -299,21 +315,31 @@ def inputs(cache, company, e):
         check(not r.stale and not r.refresh_failed and meta["symbol"] == "^STI" and meta["instrumentType"] == "INDEX"
               and meta["currency"] == "SGD" and meta["exchangeTimezoneName"] == f["zone"], "STI 日线身份或时区冲突")
         dates = [datetime.fromtimestamp(d, ZoneInfo(f["zone"])).date() for d in idx["timestamp"]]
-        check(meta["exchangeName"] == f["venue"] and dates[-1] == days[-1], "STI 与 G3B 收盘日不一致")
+        last_tick = datetime.fromtimestamp(meta["regularMarketTime"], ZoneInfo(f["zone"]))
+        prior = "sgx_close" in tick and days[-1] < last_tick.date()
+        check(meta["exchangeName"] == f["venue"] and dates[-1] == last_tick.date()
+              and dates == sorted(set(dates)) and days[-1] in dates, "STI 与 G3B 收盘日不一致")
         closes = idx["indicators"]["quote"][0]["close"]
         check(len(dates) == len(closes), "STI 日线长度不符")
-        close, proof = sti_close(cache, meta, dates[-1], closes[-1])
-        check(close > 0, "STI 缺有效当日收盘")
+        if prior:
+            end = dates.index(days[-1]) + 1
+            dates, closes = dates[:end], closes[:end]
+            close, proof = closes[-1], {"next_session_tick": last_tick.isoformat()}
+        else:
+            check(dates[-1] == days[-1], "STI 与 G3B 收盘日不一致")
+            close, proof = sti_close(cache, meta, dates[-1], closes[-1])
+        check(close is not None and close > 0, "STI 缺有效当日收盘")
         e.update(observed=dates[-1].isoformat(), close=close, history_sha256=r.sha256, retrieved=r.retrieved_at,
                  close_days={str(y): len({d for d, c in zip(dates, closes, strict=True) if d.year == y and c and c > 0})
                              for y in range(days[-1].year - 7, days[-1].year)})
         check(min(e["close_days"].values()) >= 60 and dates == sorted(set(dates)), "STI 缺七年合格收盘历史")
-        stamp = datetime.fromtimestamp(meta["regularMarketTime"], ZoneInfo(f["zone"]))
-        session = sg_daily_session(meta, stamp, cache)
+        stamp = datetime.fromisoformat(tick["close_time"]) if prior else last_tick
+        session = sg_session({}, stamp) if prior else sg_daily_session(meta, stamp, cache)
         check(stamp.date() == dates[-1] and sg_closed(stamp, r.retrieved_at, session)
               and session.get("half_day_end") == tick.get("half_day_end")
               and stamp <= datetime.now(ZoneInfo(f["zone"]))
-              and isclose(meta["regularMarketPrice"], close, rel_tol=1e-6), "STI 收盘时点或价格无效")
+              and (last_tick <= datetime.fromisoformat(r.retrieved_at.replace("Z", "+00:00")) if prior
+                   else isclose(meta["regularMarketPrice"], close, rel_tol=1e-6)), "STI 收盘时点或价格无效")
         e.update(manager=amova(cache), yield_sheet=STI_YIELD.copy(), payments={d: v.copy() for d, v in PAYMENTS.items()},
                  index_quote=dict(source=r.url, retrieved=r.retrieved_at, sha256=r.sha256, close_time=stamp.isoformat(),
                                   symbol=meta["symbol"], zone=meta["exchangeTimezoneName"], currency=meta["currency"], **session, **proof),

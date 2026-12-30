@@ -5,7 +5,7 @@ import io
 import json
 import re
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin
 
 import requests
@@ -126,7 +126,10 @@ class Acquisition:
             raise ShareEvidenceError(f"PDF损坏或不可解析：{error}", "ambiguous") from error
         self.check_budget()
         parser = {'completion': completion, 'conversion': conversion}.get(event)
-        if event == "single":
+        if event == "ordinary_movement":
+            from .providers.hk_close import ordinary_confirmation
+            parsed = ordinary_confirmation(pages, identity["STR_CODEH"].split(".")[0], True)
+        elif event == "single":
             from .providers.hk_close import monthly_ordinary
             parsed = monthly_ordinary(pages, identity)
         else:
@@ -220,7 +223,16 @@ def acquire(cache, identity, cutoff, *, single=False):
                       re.search(r"Next Day Disclosure|Share Capital Movement", r["category"] + " " + r["title"], re.I)]
         require(len({r["url"] for r in candidates}) == len(candidates), "翌日披露链接重复，须去除歧义")
         if single:
-            require(not candidates and not any(
+            if candidates:
+                require(len(candidates) == 1 and "opening" in month, "月报后有待核实股份变动")
+                movement = fetch.pdf(candidates[0], identity, "ordinary_movement")
+                require(movement["start"] == (observed.replace(day=1) - timedelta(days=1)).isoformat()
+                        and movement["observed_at"] <= month["observed_at"]
+                        and all(movement[k] == month[k] for k in ("code", "issuer", "opening", "issued", "treasury", "net")),
+                        "翌日披露未完整包含于当月股本，须重核")
+                movement.pop("original_path", None)
+                month["included_movement"] = movement
+            require(not any(
                 r["published_at"][:10] > month["observed_at"] and
                 re.search(r"repurchase|placing|conversion|issue of shares|share split|consolidation of shares", r["title"], re.I)
                 for r in rows), "月报后有待核实股份变动")
