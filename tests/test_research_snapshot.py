@@ -69,3 +69,28 @@ def test_failed_refresh_is_not_pinned(tmp_path, requests_seen, monkeypatch):
                 cache.get_text(URL)
         assert cache.get_text(URL).payload == "2"
         assert len(requests_seen) == 2
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("seconds", [("00", "00"), ("00", "01")])
+def test_pagination_keeps_original_request(tmp_path, requests_seen, monkeypatch, force, seconds):
+    stamps = iter(f"2026-12-30T12:42:{s}+00:00" for s in seconds for _ in range(2))
+    monkeypatch.setattr("xborder.cache._utc_now", lambda: next(stamps))
+    with research_snapshot():
+        cache = Cache(tmp_path, force=force)
+        params = {"pageNumber": 1, "filter": ["issuer"]}
+        first = cache.get_json(URL, params=params)
+        params["pageNumber"] += 1
+        second = cache.get_json(URL, params=params)
+        params["filter"].clear()
+        manifest = cache.manifest()
+        assert [r["params"] for r in manifest] == [
+            {"pageNumber": n, "filter": ["issuer"]} for n in (1, 2)
+        ]
+        assert [r["sha256"] for r in manifest] == [first.sha256, second.sha256]
+        assert first.sha256 != second.sha256
+        for row in manifest:
+            cached = cache._read(cache._key(URL, row["params"]))
+            assert cached[1]["sha256"] == row["sha256"]
+            assert cache.get_json(URL, params=row["params"]).sha256 == row["sha256"]
+        assert len(requests_seen) == 2

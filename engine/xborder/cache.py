@@ -136,6 +136,10 @@ def research_snapshot():
 def _once(read):
     @wraps(read)
     def get(self, url, **kwargs):
+        # Pagers mutate their request dict in place. Keep the key, receipt
+        # and pending writes bound to the page that was actually fetched.
+        if "params" in kwargs:
+            kwargs["params"] = deepcopy(kwargs["params"])
         observations = _snapshot.get()
         if observations is None:
             return read(self, url, **kwargs)
