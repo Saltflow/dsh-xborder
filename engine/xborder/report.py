@@ -2078,7 +2078,7 @@ def _render_etf_report(bundle: ReportBundle) -> str:
                             company.price_currency,
                         ),
                         ("= 每份折算指数敞口 / 指数 PE；基金报价只作比较" if metrics.get("series", {}).get("anchor")
-                         else "= ETF 当前价 / 指数 PE；不是基金已宣告分配"),
+                         else "= 指数观察日 ETF 收盘价 / 同日指数 PE；不是基金已宣告分配"),
                     ],
                     [
                         "派息率（估算）",

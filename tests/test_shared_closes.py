@@ -115,3 +115,41 @@ def test_cni_verification_retries_only_interrupted_reads(monkeypatch):
     rows.update(基金代码="159021", 最新公告日期="9999-12-31")
     assert "error" in read()
     assert session.post.call_count == 5 and session.get.call_count == 2
+
+
+def test_qdii_each_market_must_have_closed():
+    from datetime import date
+    from xborder.providers.etf_series import match_closes
+
+    day = date(2026, 12, 30)
+    e = dict(symbol="159655.SZ", observed="2026-12-29", captured_at="2026-12-30T15:05:00+08:00")
+    assert match_closes(e, day)
+    assert not match_closes(dict(e, observed="2026-12-28"), day)
+    assert not match_closes(dict(e, captured_at="2026-12-30T13:00:00+08:00"), day)
+    assert not match_closes(dict(e, symbol="510300.SS"), day)
+
+
+def test_pair_etf_as_of_close_only():
+    from datetime import date
+    from types import SimpleNamespace
+    from xborder.providers.etf import paired_close
+
+    m = dict(as_of="2026-12-29", yield_date="2026-12-29")
+    rows = [["2026-12-29", "", "2"], ["2026-12-30", "", "3"]]
+    r = SimpleNamespace(refresh_failed=False, stale=False, sha256="a"*64,
+                        payload={"code": 0, "data": {"sz159021": {"day": rows}}})
+    t = SimpleNamespace(current_price_date=date(2026, 12, 30), current_price=3,
+                        company=SimpleNamespace(key="159021.SZ"))
+    cache = SimpleNamespace(get_json=lambda *args, **kwargs: r)
+    assert paired_close(cache, t, m) == 2
+    assert m["paired_close"]["day"] == m["as_of"] and t.current_price == 3
+    for invalid in (dict(m, yield_date="2026-12-30"), dict(as_of="2026-12-28", yield_date="2026-12-28")):
+        with pytest.raises(DataUnavailable):
+            paired_close(cache, t, invalid)
+    r.stale = True
+    with pytest.raises(DataUnavailable):
+        paired_close(cache, t, m)
+    r.stale = False
+    t.current_price = 4
+    with pytest.raises(DataUnavailable):
+        paired_close(cache, t, m)

@@ -97,6 +97,20 @@ def etf_coverage(bundle):
         expected = f"应为 {reference[0]} {reference[1]}" if reference else "未核实跟踪关系"
         issues.append(f"指数映射未通过（{name or '未知'} / {code or '未知'}，{expected}），不得采用该指数价格评价本基金")
     observed = m.get("as_of")
+    pair = m.get("paired_close")
+    aligned = observed == str(t.current_price_date)
+    if pair:
+        from .ah_quotes import exchange_calendar, tencent_symbol, KLINE
+        cal, _ = exchange_calendar("XSHG", t.current_price_date.year)
+        aligned = (symbol not in SERIES and pair["day"] == observed == m["yield_date"]
+                   == str(cal.previous_session(str(t.current_price_date)).date())
+                   and pair["quote_day"] == str(t.current_price_date)
+                   and pair["symbol"] == tencent_symbol(symbol) and positive(pair["price"])
+                   and any(r["url"] == KLINE == pair["url"] and r["sha256"] == pair["sha256"]
+                           for r in bundle.cache_manifest))
+        anchor = pair["price"]
+    elif symbol == "159655.SZ":
+        aligned = verified
     relevant = [r for r in bundle.cache_manifest if (r.get("params") or {}).get("FCODE") == m.get("fund_code")
                 or r.get("url", "").split("?")[0].endswith("/" + symbol)]
     if symbol.endswith((".SS", ".SZ")) and t.source_notes.get("price_provider"):
@@ -106,7 +120,7 @@ def etf_coverage(bundle):
                         if (r.get("params") or {}).get("param", "").startswith(listing + ","))
     currency = ref["index_currency"] if symbol in SERIES and "listing" in ref else "CNY"
     if (not positive(t.current_price) or t.company.price_currency != currency or t.company.financial_currency != currency
-            or t.fx_current != 1 or not isinstance(t.current_price_date, date) or observed != str(t.current_price_date)
+            or t.fx_current != 1 or not isinstance(t.current_price_date, date) or not aligned
             or t.current_price_date > bundle.generated_at
             or any(r.get("stale") or r.get("refresh_failed") for r in relevant)):
         issues.append("每份人民币报价、来源时效或指数观察日未核" if currency == "CNY" else "每份本币报价、来源时效或指数观察日未核")
@@ -156,6 +170,10 @@ def etf_coverage(bundle):
                     as_of=observed, quote_date=str(t.current_price_date), yield_retrieved=m.get("yield_retrieved"),
                     history_source=INDEX_DATA_URL, yield_source=GROUP_LIST_URL, dividend_yield=dy, payout=payout,
                     unit=currency + "/份" if t.company.price_currency == currency else None)
+    if pair:
+        evidence["paired_close"] = pair
+        evidence["summary"] += (f"；当日指数尚未同步，三档按腾讯 {observed} 同日收盘 {anchor} 元、"
+                                f"指数 PE 和股息率配对，{t.current_price_date} 行情仅作比较")
     if tracking:
         evidence["tracking"] = tracking
         evidence["summary"] += "；" + (tracking.get("error") or
@@ -171,6 +189,6 @@ def etf_coverage(bundle):
     if symbol in SERIES and "listing" in ref and not verified:
         evidence.update(summary=series_summary(ref), mapping_verified=False)
     if series and verified:
-        evidence.update(series=series, summary=series_summary(series) + ("" if "listing" in series else f"；境内报价 {t.current_price_date}"))
+        evidence.update(series=series, summary=series_summary(series) + ("" if "listing" in series else f"；境内报价 {t.current_price_date} 仅作比较，指数按当地已收盘日 {observed} 折算三档"))
     return coverage("etf_index" if values and bundle.valuation_basis == "etf_index" and (symbol not in SERIES or not issues) else None,
                     issues, evidence, bool(values) or bundle.valuation_basis != "unavailable")

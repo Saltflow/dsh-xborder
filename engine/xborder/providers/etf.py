@@ -70,6 +70,28 @@ def _to_float(value: Any) -> float | None:
     return number
 
 
+def paired_close(cache, target, metrics):
+    """Keep index inputs synchronized over the close-to-publication interval."""
+    from ..ah_quotes import KLINE, daily_close, exchange_calendar, kline_params, tencent_rows, tencent_symbol
+    current = target.current_price_date
+    observed = date.fromisoformat(metrics["as_of"])
+    cal, _ = exchange_calendar("XSHG", current.year)
+    # Only the immediately preceding session can still be awaiting today's update.
+    if (cal.previous_session(str(current)).date() != observed or metrics.get("yield_date") != str(observed)):
+        raise DataUnavailable("基金收盘与指数数据未能按相邻交易日核对，暂停估值")
+    symbol = tencent_symbol(target.company.key)
+    r = cache.get_json(KLINE, params=kline_params(symbol, "day", 10))
+    if r.stale or r.refresh_failed or not r.sha256:
+        raise DataUnavailable("缺可核对的 ETF 同日收盘回执")
+    rows = [(row[0], row[2]) for row in tencent_rows(r.payload, symbol, "day")]
+    if daily_close(rows, current) != target.current_price:
+        raise DataUnavailable("最新收盘与同源行情不符")
+    price = daily_close(rows, observed)
+    metrics["paired_close"] = dict(day=str(observed), price=price, quote_day=str(current),
+                                   symbol=symbol, url=KLINE, sha256=r.sha256)
+    return price
+
+
 def _read_document(request, url, **kwargs):
     """One retry for transport interruption on read-only fund documents only."""
     try:
@@ -325,6 +347,7 @@ class EtfProvider:
                 for row in rows:
                     if str(row.get("gu_code") or "").strip().upper() != target_code:
                         continue
+                    self.yield_date = data.get("update_time")
                     raw = str(row.get("gu_xilv") or "").strip().rstrip("%")
                     try:
                         value = float(raw) / 100.0
@@ -584,7 +607,9 @@ class EtfProvider:
             raise DataUnavailable(f"{code} 未披露跟踪指数，无法做成分股聚合")
 
         rows = self._index_history(index_code)
+        self.yield_date = None
         metrics = self._metrics(company, profile, index_code, index_name, rows, None)
+        metrics["yield_date"] = self.yield_date
         if tracking:
             metrics["tracking"] = tracking
         return metrics

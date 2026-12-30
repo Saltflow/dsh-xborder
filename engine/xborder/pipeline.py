@@ -47,6 +47,10 @@ def _build_etf_bundle(
     anchor = target.current_price
     try:
         metrics = provider.fetch_index_metrics(company)
+        if (company.key not in SERIES and company.market == "A" and metrics.get("as_of")
+                and metrics["as_of"] != str(target.current_price_date)):
+            from .providers.etf import paired_close
+            anchor = paired_close(repo.cache, target, metrics)
         if company.key in SERIES:
             anchor = validate(target, metrics)
             target.source_notes.pop("index_rejection", None)
@@ -372,7 +376,7 @@ def _build_etf_bundle(
         ("美元实派与扣除跟踪损耗的指数分派估算取低，仅扣一次。" if company.key == "VOO" else
          "每份现金起点为折算指数敞口 ÷ 指数 PE × 派息率，基金报价只作比较。"
          if metrics.get("series", {}).get("anchor") else
-         "每份 ETF 的现金起点等于指数利润代理（ETF 报价 ÷ 指数 PE）乘以估算派息率。"),
+         "每份 ETF 的现金起点等于指数利润代理（指数观察日的 ETF 收盘价 ÷ 同日指数 PE）乘以估算派息率。"),
         "历史价格变化拆分为 PE 变化（估值扩张/收缩）与 EPS 变化（利润改善）；"
         "PE 抬升不等于盈利改善。",
         "ETF 不是企业内在价值或基金净值；指数股息率与历史估值来自第三方数据，"

@@ -159,7 +159,8 @@ def fetch(provider, company, profile, e):
     e.update(years=years, sample_days=[len(groups[y]) for y in years], dividend_yield=dy)
     require(rows, f"{e['request_code']} 缺合格 PE/PB 历史，指数股息率{'不可用' if not dy else '仅单点'}，拒绝替换指数")
     current = rows[-1]
-    e.update(observed=current["date"].isoformat(), close=current["close"])
+    e.update(observed=current["date"].isoformat(), close=current["close"],
+             captured_at=datetime.now(ZoneInfo("Asia/Shanghai")).isoformat())
     require(e["last_date"] == e["observed"] == e["yield_date"], "指数最新 PE、收盘与股息率日期不一致")
     require(dy and 0 < dy < .30 and dy * current["pe"] <= 1, "股息率或派息率无效")
     year = current["date"].year
@@ -190,6 +191,21 @@ def fetch(provider, company, profile, e):
     return m
 
 
+def match_closes(e, quote_day):
+    if e["observed"] == str(quote_day):
+        return True
+    if e["symbol"] != "159655.SZ" or not e.get("captured_at"):
+        return False
+    from ..ah_quotes import session_cutoff, closed_session, exchange_calendar
+    import pandas as pd
+    instant = datetime.fromisoformat(e["captured_at"])
+    local, _ = session_cutoff("A", instant)
+    us, _ = exchange_calendar("XNYS", instant.astimezone(ZoneInfo("America/New_York")).year)
+    label, _ = closed_session(us.schedule, pd.Timestamp(instant.astimezone(ZoneInfo("America/New_York")).date()),
+                              pd.Timestamp(instant).tz_convert("UTC"))
+    return local == quote_day and e["observed"] == str(label.date())
+
+
 def validate(t, m):
     """Stop before DCF, including when a caller supplies old or inconsistent metrics."""
     e = m.get("series") or {}
@@ -208,8 +224,8 @@ def validate(t, m):
         require(t.company.price_currency == t.company.financial_currency == "CNY" and t.fx_current == 1
             and t.current_price and t.current_price > 0, "基金报价或人民币每份单位冲突")
     day = m.get("as_of")
-    require(day and day == e.get("observed") == e.get("last_date") == e.get("yield_date") == str(t.current_price_date)
-            and day <= e["attempted_on"], "基金报价、指数或股息率时点冲突")
+    require(day and day == e.get("observed") == e.get("last_date") == e.get("yield_date")
+            and day <= e["attempted_on"] and match_closes(e, t.current_price_date), "基金报价、指数或股息率时点冲突")
     from ..fund_coverage import annual_ok
     annual = m.get("annual") or []
     require(len(annual) == MIN_HISTORY_YEARS and all(annual_ok(r) for r in annual)
