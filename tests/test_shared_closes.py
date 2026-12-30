@@ -153,3 +153,14 @@ def test_pair_etf_as_of_close_only():
     t.current_price = 4
     with pytest.raises(DataUnavailable):
         paired_close(cache, t, m)
+
+
+def test_list_timestamp_does_not_redate_a_constituent():
+    from xborder.providers.etf import yield_matches
+
+    day, updated = "2026-12-29", "2026-12-30"
+    row = dict(yield_date=updated, history_pe=13.1812, history_pb=1.3558, list_pe="13.18", list_pb="1.35")
+    assert yield_matches(row, day, updated)
+    for bad in (dict(list_pe="13.19"), dict(list_pb="1.36"), dict(list_pb=None),
+                dict(yield_date="2026-12-31"), dict(history_pe=float("nan"))):
+        assert not yield_matches(dict(row, **bad), day, updated)

@@ -2,7 +2,7 @@
 from datetime import date
 from math import isclose, isfinite
 
-from .providers.etf import EtfProvider, MIN_HISTORY_YEARS, MIN_TRADING_DAYS, INDEX_DATA_URL, GROUP_LIST_URL
+from .providers.etf import yield_matches, yield_note, EtfProvider, MIN_HISTORY_YEARS, MIN_TRADING_DAYS, INDEX_DATA_URL, GROUP_LIST_URL
 
 # Observations from exchange notices and index publishers, not model/grade assignments.
 REVIEWED = "2026-12-13"
@@ -102,9 +102,9 @@ def etf_coverage(bundle):
     if pair:
         from .ah_quotes import exchange_calendar, tencent_symbol, KLINE
         cal, _ = exchange_calendar("XSHG", t.current_price_date.year)
-        aligned = (symbol not in SERIES and pair["day"] == observed == m["yield_date"]
+        aligned = (symbol not in SERIES and pair["day"] == observed
                    == str(cal.previous_session(str(t.current_price_date)).date())
-                   and pair["quote_day"] == str(t.current_price_date)
+                   and pair["quote_day"] == str(t.current_price_date) and yield_matches(m, observed, pair["quote_day"])
                    and pair["symbol"] == tencent_symbol(symbol) and positive(pair["price"])
                    and any(r["url"] == KLINE == pair["url"] and r["sha256"] == pair["sha256"]
                            for r in bundle.cache_manifest))
@@ -173,7 +173,7 @@ def etf_coverage(bundle):
     if pair:
         evidence["paired_close"] = pair
         evidence["summary"] += (f"；当日指数尚未同步，三档按腾讯 {observed} 同日收盘 {anchor} 元、"
-                                f"指数 PE 和股息率配对，{t.current_price_date} 行情仅作比较")
+                                f"指数 PE 配对，{t.current_price_date} 行情仅作比较" + yield_note(m, observed))
     if tracking:
         evidence["tracking"] = tracking
         evidence["summary"] += "；" + (tracking.get("error") or

@@ -70,6 +70,33 @@ def _to_float(value: Any) -> float | None:
     return number
 
 
+def yield_matches(record, observed, current):
+    """Group update_time is for the whole list. Preserve it separately from the index day."""
+    updated = record.get("yield_date")
+    if updated == observed:
+        return True
+    if not observed or updated != current or observed >= current:
+        return False
+    # Group rows display truncated hundredths (e.g. 1.3558 -> 1.35).
+    # Only use the new list as a proxy if both displayed multiples reconcile.
+    from decimal import Decimal, InvalidOperation, ROUND_DOWN
+    try:
+        for field in ("pe", "pb"):
+            v = Decimal(str(record["history_" + field]))
+            if not v.is_finite() or v <= 0 or v.quantize(Decimal(".01"), rounding=ROUND_DOWN) != Decimal(str(record["list_" + field])):
+                return False
+    except (KeyError, InvalidOperation):
+        return False
+    return True
+
+
+def yield_note(record, observed):
+    if record.get("yield_date") == observed:
+        return ""
+    return (f"；列表更新 {record['yield_date']}，未逐只标日。列表 PE {record['list_pe']}、"
+            f"PB {record['list_pb']} 与 {observed} 指数日线按列表精度核对，股息率作分派估算")
+
+
 def paired_close(cache, target, metrics):
     """Keep index inputs synchronized over the close-to-publication interval."""
     from ..ah_quotes import KLINE, daily_close, exchange_calendar, kline_params, tencent_rows, tencent_symbol
@@ -77,7 +104,7 @@ def paired_close(cache, target, metrics):
     observed = date.fromisoformat(metrics["as_of"])
     cal, _ = exchange_calendar("XSHG", current.year)
     # Only the immediately preceding session can still be awaiting today's update.
-    if (cal.previous_session(str(current)).date() != observed or metrics.get("yield_date") != str(observed)):
+    if (cal.previous_session(str(current)).date() != observed or not yield_matches(metrics, str(observed), str(current))):
         raise DataUnavailable("基金收盘与指数数据未能按相邻交易日核对，暂停估值")
     symbol = tencent_symbol(target.company.key)
     r = cache.get_json(KLINE, params=kline_params(symbol, "day", 10))
@@ -347,13 +374,13 @@ class EtfProvider:
                 for row in rows:
                     if str(row.get("gu_code") or "").strip().upper() != target_code:
                         continue
-                    self.yield_date = data.get("update_time")
                     raw = str(row.get("gu_xilv") or "").strip().rstrip("%")
                     try:
                         value = float(raw) / 100.0
                     except ValueError:
                         continue
                     if 0.0 < value < 0.30:
+                        self.yield_listing = dict(yield_date=data.get("update_time"), list_pe=row.get("gu_pe"), list_pb=row.get("gu_pb"))
                         return value
         return None
 
@@ -607,9 +634,9 @@ class EtfProvider:
             raise DataUnavailable(f"{code} 未披露跟踪指数，无法做成分股聚合")
 
         rows = self._index_history(index_code)
-        self.yield_date = None
+        self.yield_listing = {}
         metrics = self._metrics(company, profile, index_code, index_name, rows, None)
-        metrics["yield_date"] = self.yield_date
+        metrics.update(self.yield_listing, history_pe=rows[-1]["pe"], history_pb=rows[-1]["pb"])
         if tracking:
             metrics["tracking"] = tracking
         return metrics

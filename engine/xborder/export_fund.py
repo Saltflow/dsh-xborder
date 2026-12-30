@@ -18,6 +18,7 @@ def _evidence(row, origin, observed=None):
 
 
 def _index(raw, spec, q, text):
+    from .providers.etf import yield_matches
     symbol = spec["symbol"]
     m, e, t = raw["etf_metrics"], q["evidence"], raw["target"]
     s = e["series"]
@@ -25,10 +26,10 @@ def _index(raw, spec, q, text):
              and s["index_code"] == e["index_code"] == m["index_code"] == "SPX" and s["request_code"] == "SPX.GI"
              and s["status"] == "verified" and s["profile_verified"] is True and e["mapping_verified"] is True
              and s["index_currency"] == "USD" and s["unit"] == e["unit"] == spec["unit"]
-             and e["as_of"] == s["observed"] == s["last_date"] == s["yield_date"]
+             and e["as_of"] == s["observed"] == s["last_date"] and yield_matches(s, e["as_of"], e["quote_date"])
              and e["quote_date"] == t["current_price_date"] and len(s["years"]) == 7
              and e["summary"] in text and "SPX.GI" in text, "SPX 身份、期间或披露冲突")
-    sources = [dict(origin=k, url=s[k+"_url"], observed=e["as_of"], source_date=s["attempted_on"],
+    sources = [dict(origin=k, url=s[k+"_url"], observed=s["yield_date"] if k == "yield" else e["as_of"], source_date=s["attempted_on"],
                     date_basis="抓取", sha256=s[k+"_sha256"]) for k in ("history", "yield")]
     if symbol == "VOO":
         quote = s["quote"]

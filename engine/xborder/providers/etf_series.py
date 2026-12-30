@@ -10,7 +10,7 @@ from bs4 import BeautifulSoup
 
 from ..cache import DataUnavailable
 from . import overseas_etf as foreign
-from .etf import GROUP_LIST_URL, INDEX_DATA_URL, MIN_HISTORY_YEARS, MIN_TRADING_DAYS
+from .etf import GROUP_LIST_URL, INDEX_DATA_URL, MIN_HISTORY_YEARS, MIN_TRADING_DAYS, yield_matches, yield_note
 
 SAFE = "https://www.safe.gov.cn/AppStructured/hlw/RMBQuery.do"
 SERIES = {
@@ -74,7 +74,8 @@ def _yield_group(e, category):
     if not matches:
         return None
     require(len(matches) == 1 and matches[0]["gu_name"] == e["vendor_name"], "股息率序列身份缺失或冲突")
-    return dict(category=category, yield_date=data["update_time"], raw_yield=matches[0]["gu_xilv"],
+    return dict(category=category, list_pe=matches[0].get("gu_pe"), list_pb=matches[0].get("gu_pb"),
+                yield_date=data["update_time"], raw_yield=matches[0]["gu_xilv"],
                 yield_sha256=hashlib.sha256(response.content).hexdigest())
 
 
@@ -83,7 +84,7 @@ def yield_observation(e):
     if not hit and e["request_code"] == "SPX.GI":
         # The publisher also lists the same price index in its cross-market groups.
         hits = [row for group in (6, 8) if (row := _yield_group(e, group))]
-        require(len({(h["yield_date"], h["raw_yield"]) for h in hits}) == 1,
+        require(len({(h["yield_date"], h["raw_yield"], h["list_pe"], h["list_pb"]) for h in hits}) == 1,
                 "标普500股息率缺失、日期或数值冲突")
         hit = hits[0]
         e.update(yield_groups=hits, original_category=e["category"])
@@ -161,7 +162,8 @@ def fetch(provider, company, profile, e):
     current = rows[-1]
     e.update(observed=current["date"].isoformat(), close=current["close"],
              captured_at=datetime.now(ZoneInfo("Asia/Shanghai")).isoformat())
-    require(e["last_date"] == e["observed"] == e["yield_date"], "指数最新 PE、收盘与股息率日期不一致")
+    e.update(history_pe=current["pe"], history_pb=current["pb"])
+    require(e["last_date"] == e["observed"] and yield_matches(e, e["observed"], e["attempted_on"]), "指数最新 PE、收盘与股息率日期不一致")
     require(dy and 0 < dy < .30 and dy * current["pe"] <= 1, "股息率或派息率无效")
     year = current["date"].year
     require(years == list(range(year - MIN_HISTORY_YEARS, year)) and min(e["sample_days"]) >= MIN_TRADING_DAYS
@@ -224,7 +226,7 @@ def validate(t, m):
         require(t.company.price_currency == t.company.financial_currency == "CNY" and t.fx_current == 1
             and t.current_price and t.current_price > 0, "基金报价或人民币每份单位冲突")
     day = m.get("as_of")
-    require(day and day == e.get("observed") == e.get("last_date") == e.get("yield_date")
+    require(day and day == e.get("observed") == e.get("last_date") and yield_matches(e, day, str(t.current_price_date))
             and day <= e["attempted_on"] and match_closes(e, t.current_price_date), "基金报价、指数或股息率时点冲突")
     from ..fund_coverage import annual_ok
     annual = m.get("annual") or []
@@ -259,6 +261,8 @@ def series_summary(e):
             f"韭圈儿 {e['request_code']}，取证 {e['attempted_on']}，指数观察 {e.get('observed') or '缺失'}，"
             f"股息率 {label}（列表 {e.get('yield_date') or '未知'}），"
             f"年度 {e['years']}，有效日 {e['sample_days']}")
+    if e.get("status") == "verified" and e.get("yield_date") != e.get("observed"):
+        text += yield_note(e, e["observed"])
     if e.get("yield_groups"):
         text += (f"；原列表 {e['original_category']} 未列该指数，按相同代码和名称在列表 {e['category']} "
                  f"核对 {e['yield_date']} 股息率，影响分派和三档估值")
