@@ -105,7 +105,8 @@ def evaluate(inputs, rates=(.09, .07, .05), *, now=None):
     quote = e.get("quote") or {}
     summary = "CICT，SGX C38U，SGD/信托单位"
     if model:
-        source = "SGX 官方日线收盘" if "sgx_close" in e else "管理人延迟报价"
+        from .providers.sg_close import close_label
+        source = close_label(e["sgx_close"]) if "sgx_close" in e else "管理人延迟报价"
         summary += (f"，{quote['observed']} {source} {quote['price']:.3f}，"
                     "采用截至 2026-06 的连续两半年、9 月业务更新和 11 月 23 日单位数")
         if e.get("holder_notices"):

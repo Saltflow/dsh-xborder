@@ -23,3 +23,9 @@ def supplied(symbol):
     raw = os.getenv("XBORDER_SGX_CLOSE")
     if raw is not None:
         return verified(symbol, json.loads(raw))
+
+
+def close_label(receipt):
+    return ("SGX 官方收市快照（历史日线尚未更新，已核昨收）"
+            if receipt["row"].get("timestamp_kind") == "delayed_market_snapshot"
+            else "SGX 官方日线收盘")

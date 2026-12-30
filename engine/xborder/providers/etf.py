@@ -192,7 +192,9 @@ class EtfProvider:
             data = None
             reason = "基金接口不可用"
         if isinstance(data, dict) and data.get("FCODE"):
-            return data
+            if data["FCODE"] == code:
+                return data
+            reason = "基金接口返回其他基金代码，已丢弃整条资料"
         profile = self._fund_profile_html(code)
         return {**profile, "profile_fallback": dict(reason=reason, original=FUND_BASIC_URL,
                 source=FUND_F10_URL.format(code=code), retrieved=date.today().isoformat(),
@@ -221,10 +223,8 @@ class EtfProvider:
             cell = node.find_next_sibling("td")
             return cell.get_text(strip=True) if cell is not None else ""
 
-        from .etf_series import SERIES
-        if any(key[:6] == code for key in SERIES):
-            if not value("基金代码").startswith(code + "（主代码）") or not soup.title or f"({code})" not in soup.title.get_text():
-                raise DataUnavailable(f"东方财富 F10 主代码与 {code} 无法核对")
+        if not value("基金代码").startswith(code + "（主代码）") or not soup.title or f"({code})" not in soup.title.get_text():
+            raise DataUnavailable(f"东方财富 F10 主代码与 {code} 无法核对")
         name = value("基金简称")
         fund_type = value("基金类型")
         tracking = value("跟踪标的")

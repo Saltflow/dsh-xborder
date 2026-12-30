@@ -146,3 +146,14 @@ def test_export_fields_unchanged(product, etf, reit):
     actual = project_edited(case)
     assert set(actual) == set(expected) and "quality" not in actual
     assert actual[product] == expected[product]
+
+
+@pytest.mark.parametrize("code", ["159655", "159021", "510300"])
+def test_foreign_fund_payload_discarded(code, monkeypatch):
+    from types import SimpleNamespace
+    wrong = dict(FCODE="008702", INDEXCODE="AU9999")
+    provider = EtfProvider(SimpleNamespace(get_json=lambda *a, **kw: SimpleNamespace(payload={"Datas": wrong})))
+    monkeypatch.setattr(provider, "_fund_profile_html", lambda k: {"FCODE": k})
+    result = original_profile(provider, code)
+    assert result["FCODE"] == code and "INDEXCODE" not in result
+    assert "其他基金代码" in result["profile_fallback"]["reason"]

@@ -275,7 +275,8 @@ class ResearchRepository:
                     "PE/PB/EPS 使用价格指数；缺少复权序列，历史全收益留空，不以价格涨跌替代。")
         if company.key == "G3B.SI":
             quote = company.identity_metadata.get("quote", {})
-            source = "SGX 官方日线" if "sgx_close" in quote else "Yahoo"
+            from .providers.sg_close import close_label
+            source = close_label(quote["sgx_close"]) if "sgx_close" in quote else "Yahoo"
             history.source_notes.update(price=source + " G3B.SI 收盘，仅用于估算分派上限",
                                         valuation="STI 七年收盘只核验价格历史，缺 PE/PB、EPS，走派息参考估值")
             history.flags = ["G3B.SI 仅用 SGD 派息类，分派不保证持续"]

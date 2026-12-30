@@ -224,7 +224,8 @@ def report(b):
         e = q["evidence"]["series"]
         m, s = e["manager"], e["yield_sheet"]
         if "sgx_close" in e["quote"]:
-            lines.append("基金用 SGX 官方已收盘日线，按 TEK 交易日历核对。Yahoo 仅提供分派和历史资料。")
+            from .providers.sg_close import close_label
+            lines.append(f"基金用 {close_label(e['quote']['sgx_close'])}，按 TEK 交易日历核对。Yahoo 仅提供分派和历史资料。")
         if "next_session_tick" in e["index_quote"]:
             lines.append("STI 使用同日已完成的历史日线，时间为市场收市时刻，已剔除后续盘中数据。")
         if "closing_bar" in e["index_quote"]:
