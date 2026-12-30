@@ -64,16 +64,32 @@ def check_profile(profile, e):
     e["profile_verified"] = True
 
 
-def yield_observation(e):
+def _yield_group(e, category):
     response = requests.post(GROUP_LIST_URL, headers=HEADERS, timeout=20, json=dict(
-        category=e["category"], p=e["page"], types=2, field="", order_by="", type="h5", version="2.5.9",
+        category=category, p=e["page"], types=2, field="", order_by="", type="h5", version="2.5.9",
         authtoken="", ss="", act_time=int(datetime.now().timestamp() * 1000)))
     response.raise_for_status()
     data = response.json()["data"]
     matches = [row for row in data["list"] if row.get("gu_code") == e["request_code"]]
-    e.update(yield_date=data["update_time"], yield_sha256=hashlib.sha256(response.content).hexdigest())
+    if not matches:
+        return None
     require(len(matches) == 1 and matches[0]["gu_name"] == e["vendor_name"], "股息率序列身份缺失或冲突")
-    raw = matches[0]["gu_xilv"]
+    return dict(category=category, yield_date=data["update_time"], raw_yield=matches[0]["gu_xilv"],
+                yield_sha256=hashlib.sha256(response.content).hexdigest())
+
+
+def yield_observation(e):
+    hit = _yield_group(e, e["category"])
+    if not hit and e["request_code"] == "SPX.GI":
+        # The publisher also lists the same price index in its cross-market groups.
+        hits = [row for group in (6, 8) if (row := _yield_group(e, group))]
+        require(len({(h["yield_date"], h["raw_yield"]) for h in hits}) == 1,
+                "标普500股息率缺失、日期或数值冲突")
+        hit = hits[0]
+        e.update(yield_groups=hits, original_category=e["category"])
+    require(hit, "股息率序列身份缺失或冲突")
+    e.update(hit)
+    raw = hit["raw_yield"]
     e["raw_yield"] = raw
     if not re.fullmatch(r"\d+(?:\.\d+)?%", str(raw)):
         return None
@@ -227,6 +243,9 @@ def series_summary(e):
             f"韭圈儿 {e['request_code']}，取证 {e['attempted_on']}，指数观察 {e.get('observed') or '缺失'}，"
             f"股息率 {label}（列表 {e.get('yield_date') or '未知'}），"
             f"年度 {e['years']}，有效日 {e['sample_days']}")
+    if e.get("yield_groups"):
+        text += (f"；原列表 {e['original_category']} 未列该指数，按相同代码和名称在列表 {e['category']} "
+                 f"核对 {e['yield_date']} 股息率，影响分派和三档估值")
     if e.get("splits") == []:
         text += "；东方财富 F10 未列拆分"
     if e.get("profile_fallback"):

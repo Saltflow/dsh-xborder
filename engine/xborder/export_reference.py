@@ -108,6 +108,10 @@ def _fund(raw, symbol, route, q, text):
         from .etf_lookthrough import reference_fields
 
         fields = reference_fields(evidence["inputs"], calc)
+        if raw["target"]["current_price"] is None:
+            notes = raw["target"]["source_notes"]
+            _require(notes.get("quote_unavailable") and "暂停现价比较" in notes["price"], "缺报价证据")
+            fields["limitations"] = [notes["price"], *fields["limitations"]]
         _require(all(_same_json(q[k], v) for k, v in fields.items()), "持仓参考披露与原始记录不符")
         _require({"fees", "reports", "portfolio", "components"} <= sources.keys()
                  and sources["components"] and metrics["fund_code"] == symbol[:6]

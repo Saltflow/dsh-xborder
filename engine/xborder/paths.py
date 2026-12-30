@@ -130,7 +130,7 @@ def statement_path(history, drivers, assumptions, years, shares, balance):
     ]
     warnings.append(
         f"融资假设：可用现金={opening_cash:g}；"
-        f"发行价={issue_price:g}财报币/股，默认调用时现价，可按情景覆盖；"
+        + (f"发行价={issue_price:g}财报币/股，默认调用时现价，可按情景覆盖；" if issue_price is not None else "无需增发，未使用发行价；") +
         "上述可用现金是模型输入/研究假设，非受限资金核实；零表示不动用现有现金，并非公司现金为零。缺口当年增发、年末分配按期末股数，"
         "原股东不追加出资；不模拟额外贷款或资产出售。"
     )

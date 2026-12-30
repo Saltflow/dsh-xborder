@@ -24,6 +24,13 @@ class QuoteUnavailable(DataUnavailable):
             attempts=[], retry_count=0, cooldown_until=None, selected_provider=None, recovered=False)
         super().__init__(f"[ah_close] {symbol} {self.day} 行情不可用，{reason}")
 
+    def conditional(self):
+        """Only a failed transport can suppress a comparison. Conflicts still stop."""
+        attempts = self.trace["attempts"]
+        return bool(attempts) and self.day != "未知" and all(
+            a.get("failure_kind") in {"connection", "timeout", "http_transient", "http_refused", "transport"}
+            for a in attempts)
+
     def failure(self, key=None):
         text = f"{self.symbol} 请求收盘日 {self.day} 行情不可用，{self.reason}。已暂停估价，未沿用旧价格。"
         notice = dict(code="AH_UNAVAILABLE", severity="error", action="pause_valuation",

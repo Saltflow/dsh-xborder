@@ -197,6 +197,9 @@ def select(history, evidence):
                 + carried[-1]['treasury_carried_from'] + '，后续变动已衔接；未冒充事件日重新披露库存')
         if any(c['status'] == 'tolerated' for c in checks):
             result['change_check'] += '；跨来源残差按3%政策披露并继续，未声称逐股一致'
+        if any(r["published_at"][:10] > observed.isoformat() for r in zh.get("reminders", [])):
+            result["conditional_shares"] = True
+            result["change_check"] += f"；停转提示不含最终股数，每股估值假设沿用 {observed} 股本，未核实最终稀释"
     return result
 
 

@@ -83,7 +83,10 @@ def fund_schema():
     artifacts = closed(raw=closed(path=dict(const="bundle.json"), sha256=digest),
                        markdown=closed(path=dict(const="report.md"), sha256=digest, sections=sections))
     root = closed(**{k: {} for k in spec}, schema=dict(const=SCHEMA), producer_version=text,
-                  name=text, price=positive, quote_as_of=stamp, as_of=day, meaning=dict(const=NOTICE),
+                  name=text, price=dict(type=["number", "null"], exclusiveMinimum=0), quote_as_of=dict(anyOf=[*stamp["anyOf"],dict(type="null")]), as_of=day, meaning=dict(const=NOTICE),
                   quality=quality, scenarios=ref("scenarios"), hurdles=ref("thresholds"), inputs={}, artifacts=artifacts)
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", "$defs": definitions,
-            **root, "oneOf": branches}
+            **root, "oneOf": branches,
+            "if": {"properties": {"price": {"type": "null"}}},
+            "then": {"properties": {"quote_as_of": {"type":"null"}, "valuation_basis": {"enum":["partial_holdings","lifecycle_distributions"]}}},
+            "else": {"properties": {"quote_as_of": stamp}}}

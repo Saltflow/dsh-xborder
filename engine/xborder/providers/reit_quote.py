@@ -225,8 +225,42 @@ class QuoteLookup:
                 self.reads[-1]["rejection"] = "stale_disallowed"
         return live, reason, None
 
+    def shared_close(self, requested):
+        from ..ah_quotes import (KLINE, daily_close, kline_params, session_cutoff,
+                                  tencent_rows, tencent_symbol, usable_receipt)
+        from ..cache import DataUnavailable
+        symbol = tencent_symbol(self.company.key)
+        params = kline_params(symbol, "day", 10)
+        url = requests.Request("GET", KLINE, params=params).prepare().url
+        try:
+            day, close = session_cutoff("A", now())
+            if day > self.as_of or requested != f"{symbol}:{day}":
+                raise ReitError("identity_error", "共享收盘请求与上市地或已完成交易日不符")
+            response = self.cache.get_json(KLINE, params=params)
+            if (response.stale or response.refresh_failed or response.url != KLINE
+                    or not usable_receipt(response.retrieved_at, close, now())):
+                raise ValueError("腾讯收盘回执时点无效")
+            rows = tencent_rows(response.payload, symbol, "day")
+            price = daily_close([(r[0], r[2]) for r in rows], day)
+            source = dict(provider="tencent", url=url, retrieved_at=response.retrieved_at,
+                          http_status=response.status, from_cache=response.from_cache,
+                          stale=False, refresh_failed=False, sha256=response.sha256)
+            return dict(price=decimal_text(price), timestamp=close.astimezone(BEIJING).isoformat(),
+                        currency="CNY", source=source)
+        except (DataUnavailable, ValueError, TypeError, LookupError, OSError) as exc:
+            self.attempts.append(dict(provider="tencent", url=url, result="failed", reason=type(exc).__name__))
+            return None
+
     def run(self):
+        import os
         code = listing(self.company)
+        requested = os.getenv("XBORDER_REIT_SESSION")
+        if requested:
+            selected = self.shared_close(requested)
+            if selected:
+                return {**selected, **self.evidence, "status": "observed_quote_not_trade_validation", "gap": None}
+            return {**self.evidence, "price": None, "timestamp": None, "currency": "CNY",
+                    "status": "unavailable", "missing_close": requested, "gap": "腾讯完整交易日收盘不可用，未采用盘中价"}
         params = {"secid": ("1." if self.company.exchange == "SSE" else "0.") + code,
                   "fields": "f43,f57,f58,f86", "fltt": 2}
         primary, failure, old_primary = self.fetch("eastmoney", PUSH, params)

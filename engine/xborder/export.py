@@ -606,7 +606,11 @@ def _identity(company):
         exchange = {"SS": "SSE", "SZ": "SZSE"}.get(suffix)
         if company.market != "A" or not exchange or company.exchange != exchange:
             raise ExportError("error", "identity_error", "基金市场、代码与交易所不一致")
-        return ("reit", code) if company.is_reit else ("etf", company.key)
+        from .ah_quotes import fund_listing
+        listing, venue = fund_listing(company.key)
+        if venue != exchange or company.is_reit != (listing == code):
+            raise ExportError("error", "identity_error", "基金类别与交易所不一致")
+        return ("reit" if company.is_reit else "etf"), listing
     if company.instrument_type != "equity":
         raise ExportError("unsupported", "product_unsupported", "不支持该证券类型")
     return "stock", company.key

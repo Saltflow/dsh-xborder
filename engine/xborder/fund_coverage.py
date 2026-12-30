@@ -62,6 +62,15 @@ def etf_coverage(bundle):
     from .providers.etf_series import SERIES, receipt, series_summary, validate
     from .cache import DataUnavailable
     reference = TRACKING.get(symbol)
+    reviewed = REVIEWED
+    tracking = m.get("tracking") or {}
+    if (not reference and tracking.get("fund") == symbol.split(".")[0]
+            and (tracking.get("name"), tracking.get("index")) == (name, code)
+            and tracking.get("fields", {}).get("目标指数代码") == code
+            and m.get("as_of") and tracking.get("published") and tracking.get("reviewed")
+            and m["as_of"] <= tracking["published"] <= tracking["reviewed"] == str(bundle.generated_at)):
+        reference = (name, code, tracking["fund_url"], tracking["index_url"])
+        reviewed = tracking["reviewed"]
     series, anchor = None, t.current_price
     if symbol in SERIES:
         import json
@@ -139,14 +148,19 @@ def etf_coverage(bundle):
                 issues.append(f"{key} 增长依据、分派或门槛价不完整")
     days = [r.get("sample_days") for r in annual]
     yield_label = f"{dy:.2%}" if positive(dy) else "未知"
-    summary = (f"{name or '未知'} {code or '未知'}，上交所与指数公司核对日 {REVIEWED if reference else '未核'}，"
+    summary = (f"{name or '未知'} {code or '未知'}，基金与指数核对日 {reviewed if reference else '未核'}，"
                f"韭圈儿指数 {observed or '未知'}，年度 {years}，样本天数 {days}，"
                f"股息率 {yield_label}（抓取 {m.get('yield_retrieved') or '未知'}，指数分配代理），报价 {t.current_price_date}")
     evidence = dict(summary=summary, index_code=code, index_name=name, mapping_verified=bool(verified),
-                    reference=list(reference) if reference else None, reviewed=REVIEWED if reference else None, years=years, sample_days=days,
+                    reference=list(reference) if reference else None, reviewed=reviewed if reference else None, years=years, sample_days=days,
                     as_of=observed, quote_date=str(t.current_price_date), yield_retrieved=m.get("yield_retrieved"),
                     history_source=INDEX_DATA_URL, yield_source=GROUP_LIST_URL, dividend_yield=dy, payout=payout,
                     unit=currency + "/份" if t.company.price_currency == currency else None)
+    if tracking:
+        evidence["tracking"] = tracking
+        evidence["summary"] += "；" + (tracking.get("error") or
+            (f"华夏申赎清单 {tracking['published']} 与国证编制方案，{tracking['fund_url']}，{tracking['index_url']}"
+             if verified else "申赎清单与指数数据的日期或身份未能核对"))
     fallback = m.get("profile_fallback")
     if fallback:
         evidence["profile_fallback"] = fallback

@@ -21,8 +21,7 @@ CONTRACT = "RPT_REITS_BS_BASICINFONCLOB"
 ANNOUNCEMENTS = "https://api.fund.eastmoney.com/f10/JJGG"
 
 
-def reit_candidate(raw):
-    return bool(re.fullmatch(r"(?:508|180)\d{3}(?:\.(?:SH|SS|SZ))?", raw.strip().upper()))
+from ..ah_quotes import reit_candidate as reit_candidate
 
 
 def provenance(response, params=None):
@@ -131,7 +130,7 @@ class ReitProvider:
             self.sources.append(quote["source"])
         if quote["gap"]:
             self.gaps.append(quote["gap"])
-        if quote["status"] == "unavailable":
+        if quote["status"] == "unavailable" and not quote.get("missing_close"):
             self.errors.append(ReitError("source_unavailable", quote["gap"]).to_dict())
         return quote
 

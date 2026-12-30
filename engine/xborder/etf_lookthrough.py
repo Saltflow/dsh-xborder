@@ -100,7 +100,9 @@ def evaluate(t, e, rates, result, *, reference=False):
         require(key in REFERENCE_FUNDS and t.company.yahoo == key and t.company.market == "A"
                 and t.company.eastmoney == key[:6]+".SH", "参考路径或基金身份冲突")
     require(b == register(key), "持仓、份额、权重、汇率或来源与已核报告冲突")
-    require(positive(t.current_price) and t.current_price_fin == t.current_price
+    unpriced = (reference and t.current_price is t.current_price_fin is None
+                and t.source_notes.get("quote_unavailable") == str(t.current_price_date))
+    require((positive(t.current_price) or unpriced) and t.current_price_fin == t.current_price
             and PUBLISHED <= str(t.current_price_date) <= e["checked"] <= datetime.now(ZONE).date().isoformat()
             and 0 <= (datetime.now(ZONE).date()-t.current_price_date).days <= 4
             and 0 <= (date.fromisoformat(e["checked"])-date.fromisoformat(AS_OF)).days <= 120,
@@ -184,6 +186,8 @@ def checked(bundle):
         missing = evaluate(t, e, (h["sensitivity"], h["buy"], h["sell"]), result, reference=reference)
         if reference:
             fields = reference_fields(e, result)
+            if t.current_price is None:
+                fields["limitations"] = [t.source_notes["price"], *fields["limitations"]]
             if "grade" in bundle.quality and not missing:
                 metrics = bundle.etf_metrics
                 if metrics.get("index_code") or bundle.valuation_basis == "etf_index":
@@ -265,7 +269,7 @@ def report(bundle):
     book = register(t.company.key)
     lines = [f"# {t.company.name}（{t.company.key[:6]}）｜持仓穿透", "", coverage_text(q), "",
              f"报告于 {PUBLISHED} 披露，按 {AS_OF} 的持仓和价格事后复核，不代表今日组合。"
-             f"上交所 {t.current_price_date} 收盘 {t.current_price} 元/份仅作交易参考。",
+             + (t.source_notes["price"] if t.current_price is None else f"上交所 {t.current_price_date} 收盘 {t.current_price} 元/份仅作交易参考。"),
              f"按基金净资产 {book['assets']:,.2f} 元和 {book['shares']:,} 份换算。"
              "成分价值按披露股数汇总，表内百分比有舍入。未覆盖部分不计盈利，可能漏计收益或亏损。"]
     if q.get("reference"):

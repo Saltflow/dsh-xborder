@@ -153,6 +153,10 @@ def _discount(raw, spec, q, markdown):
                  and all(isclose(npv(i["cash_flows"], q["as_of"], v["rate"]), v["price"]) for v in rows.values()),
                  "生命周期混入退出款或分派不符")
         backups = [c for c in raw["caveats"] if c["code"] == "A08"]
+        if i["quote"] is None:
+            _require(len(backups) == 1 and backups[0]["action"] == "omit_comparison"
+                     and i["quote_status"] == "unavailable", "缺少未报价依据")
+            backups = []
         _require(len(backups) == int(i["quote_status"].startswith("fallback")) and all(
             c["source"] == i["quote_source"]["url"] and c["as_of"] == i["quote_date"]
             and float(c["replacement_input"]["price"]) == i["quote"] for c in backups), "A08 报价证据冲突")
@@ -221,7 +225,9 @@ def project_fund(raw_bytes, markdown):
             else:
                 _require(raw["valuations"] == {}, "混入旧价格")
                 scenarios, hurdles, inputs = _discount(raw, spec, q, markdown)
-        if spec["product"] == "etf":
+        if price is None:
+            _require("暂停现价比较" in text and any("暂停现价比较" in s for s in q["limitations"]), "缺收盘价说明")
+        if spec["product"] == "etf" and price is not None:
             for n, item in enumerate(raw["cache_manifest"]):
                 if item["url"].endswith(("/"+symbol, "/"+symbol[:6])):
                     q["sources"].append(_evidence(item, f"cache_manifest/{n}", stamp))

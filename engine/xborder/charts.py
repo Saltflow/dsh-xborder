@@ -258,7 +258,7 @@ def _valuation(bundle: ReportBundle) -> dict[str, Any]:
         "currency": company.price_currency,
         "financial_currency": company.financial_currency,
         "current_price": _finite(bundle.target.current_price),
-        "price_date": bundle.target.current_price_date.isoformat(),
+        "price_date": bundle.target.current_price_date.isoformat() if bundle.target.current_price is not None else None,
         "rates": grid,
         "default_rate": default_rate,
         "default_available": default_available,

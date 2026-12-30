@@ -26,7 +26,9 @@ def hard_reasons(history):
     from .fx import cny_per_unit
     from .shares import share_basis
     reasons = []
-    if not finite(history.current_price) or history.current_price <= 0:
+    unpriced = (history.current_price is history.current_price_fin is None
+                and history.source_notes.get("quote_unavailable") == str(history.current_price_date))
+    if not unpriced and (not finite(history.current_price) or history.current_price <= 0):
         reasons.append(dict(category='price', reason='没有有效现价', value=history.current_price))
     shares = share_basis(history) if history.years else {}
     if not finite(shares.get('selected_value')) or shares['selected_value'] <= 0:
@@ -37,7 +39,7 @@ def hard_reasons(history):
         reasons.append(dict(category='currency_period', reason='没有报价日前可得、币种一致的核心财务期间'))
     if (history.company.financial_currency not in cny_per_unit() or history.company.price_currency not in cny_per_unit()
             or not finite(history.fx_current) or history.fx_current <= 0
-            or not finite(history.current_price_fin) or not isinstance(history.current_price_date, date)):
+            or (not unpriced and not finite(history.current_price_fin)) or not isinstance(history.current_price_date, date)):
         reasons.append(dict(category='currency_period', reason='报价日、财报币种或换算口径无法成立'))
     return reasons
 
@@ -154,7 +156,7 @@ def attach(bundle):
             trigger=[r['category'] for r in hard],user_text=text,reason=text,original_input=hard,replacement_input=None,
             source=POLICY,as_of=str(history.current_price_date),affected=['全部估值']))
     elif len(bundle.valuations) != 3 or (prior is None and any(c.get('action')=='pause_valuation' for c in bundle.caveats)):
-        if original.get("requires_specialized_model") or bundle.industry.get("profile") == "holding":
+        if history.current_price is None or original.get("requires_specialized_model") or bundle.industry.get("profile") == "holding":
             # Keep the computed drivers for audit. A financial proxy cannot carry a physical price.
             reason = original.get("valuation_error") or original.get("reason") or next(
                 (c["user_text"] for c in bundle.caveats if c.get("action") == "pause_valuation"),

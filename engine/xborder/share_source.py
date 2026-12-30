@@ -171,6 +171,11 @@ def listing_rows(fetch, raw, code, cutoff, result):
     return rows
 
 
+def conversion_reminder(title):
+    return bool(re.search(r"即[将將]停止[轉转]股.*提示性公告$", title)
+                and not re.search(r"股本|新增|[變变][動动]|[結结]果|[進进]展|累[計计]", title))
+
+
 def month_label(title):
     label=re.search(r"\b(January|February|March|April|May|June|July|August|September|October|November|December|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+(\d{4})\b",title,re.I)
     require(label,"月报列表标题缺月份，不能确定最新一期")
@@ -223,7 +228,20 @@ def acquire(cache, identity, cutoff, *, single=False):
                       re.search(r"Next Day Disclosure|Share Capital Movement", r["category"] + " " + r["title"], re.I)]
         require(len({r["url"] for r in candidates}) == len(candidates), "翌日披露链接重复，须去除歧义")
         if single:
-            if candidates:
+            if candidates and all("Share Buyback" in r["category"] for r in candidates):
+                # Latest complete balance, not a sum of overlapping daily returns.
+                latest = max(candidates, key=lambda r: r["published_at"])
+                movement = fetch.pdf(latest, identity, "ordinary_movement")
+                issuer = movement["issuer"]
+                require(movement.get("repurchase") and movement["issued"] == month["issued"]
+                        and (issuer == month["issuer"] or (issuer.startswith(month["issuer"] + " ")
+                             and re.fullmatch(r"[\u3400-\u9fff]+", issuer[len(month["issuer"])+1:])))
+                        and month["observed_at"] <= movement["start"] and movement["observed_at"] <= cutoff.isoformat()
+                        and all(r is latest or r["published_at"][:10] <= movement["observed_at"] for r in candidates),
+                        "最新回购余额、日期或发行人冲突")
+                movement.pop("original_path", None)
+                result["latest_balance"] = movement
+            elif candidates:
                 require(len(candidates) == 1 and "opening" in month, "月报后有待核实股份变动")
                 movement = fetch.pdf(candidates[0], identity, "ordinary_movement")
                 require(movement["start"] == (observed.replace(day=1) - timedelta(days=1)).isoformat()
@@ -260,6 +278,9 @@ def acquire(cache, identity, cutoff, *, single=False):
             result['chinese_listing'] = dict(status='ok', origin=zh_origin)
             recent = [r for r in zh_rows if r['published_at'][:10] > month['observed_at']]
             chinese = [r for r in recent if re.search(r'轉股|转股', r['title'])]
+            reminders = [r for r in chinese if conversion_reminder(r['title'])]
+            result['chinese_listing']['reminders'] = reminders
+            chinese = [r for r in chinese if r not in reminders]
             require(not chinese or not any(re.search(r'回購|回购|庫存|库存', r['title']) for r in recent),
                     '转股期间存在库存/回购公告，不能沿用库存状态', 'conflict')
         except ShareEvidenceError as error:

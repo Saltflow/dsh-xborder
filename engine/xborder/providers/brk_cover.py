@@ -157,17 +157,17 @@ def _receipt(response):
                 cache_sha256=response.sha256, stale=response.stale, refresh_failed=response.refresh_failed)
 
 
-def _check_dates(evidence, quote):
+def _check_dates(evidence, quote, fixed=False):
     observed = date.fromisoformat(evidence["record_period"])
     require(date.fromisoformat(evidence["period"]) <= observed <= date.fromisoformat(evidence["filed"]) <= quote,
             "SEC 报告期、观察日、申报日或报价日顺序不符")
     evidence.update(age_days=(quote - observed).days, max_age_days=MAX_AGE_DAYS)
-    require(evidence["age_days"] <= MAX_AGE_DAYS, f"封面股数距报价日超过 {MAX_AGE_DAYS} 天，已过期")
+    require(fixed or evidence["age_days"] <= MAX_AGE_DAYS, f"封面股数距报价日超过 {MAX_AGE_DAYS} 天，已过期")
 
 
-def equivalent_shares(evidence, quote):
+def equivalent_shares(evidence, quote, *, fixed=False):
     """Validate the frozen inputs too. No provider reads on replay."""
-    _check_dates(evidence, quote)
+    _check_dates(evidence, quote, fixed)
     accession = evidence["accession"]
     prefix = f"https://www.sec.gov/Archives/edgar/data/{int(CIK)}/{accession.replace('-', '')}/"
     require(re.fullmatch(r"\d{10}-\d{2}-\d{6}", accession) and evidence["url"].startswith(prefix)
@@ -239,7 +239,13 @@ def apply(history, cache, chart):
         evidence["sha256"] = hashlib.sha256(body).hexdigest()
         evidence.update(parse_cover(body, evidence["form"], evidence["period"], with_rights=True))
         evidence["ratio"].update(source=evidence["url"], effective_from=SPLIT["effective_from"])
-        evidence.update(value=equivalent_shares(evidence, history.current_price_date), status="ok")
+        total = equivalent_shares(evidence, history.current_price_date, fixed=True)
+        if evidence["age_days"] > MAX_AGE_DAYS:
+            # The current-share gate remains closed. Retain the SEC observation
+            # for the separately labelled fixed-denominator reference only.
+            evidence.update(fixed_observation=total)
+        _check_dates(evidence, history.current_price_date)
+        evidence.update(value=total, status="ok")
         total = evidence["value"]
         evidence.update(per_share_factor=evidence["classes"]["B"] / total, equivalent_b=total)
         evidence["disclosure"] = _disclosure(evidence)

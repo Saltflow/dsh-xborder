@@ -18,7 +18,7 @@ from .models import (
     FiscalYear,
     MarketYear,
 )
-from .providers.ah_market import ListingQuotes
+from .providers.ah_market import ListingQuotes, QuoteUnavailable
 from .providers.eastmoney import EastmoneyProvider
 from .providers.manual import load_manual_csv
 from .providers.sec import SecProvider
@@ -333,7 +333,21 @@ class ResearchRepository:
             self.cache.include_receipts(receipts)
             chart = chart_for(company)
         else:
-            chart, price_notes = self._listing_quote(company)
+            try:
+                chart, price_notes = self._listing_quote(company)
+            except QuoteUnavailable as exc:
+                if not exc.conditional() or company.key != getattr(self, "_research_target", None):
+                    raise
+                from datetime import date
+                from .providers.yahoo import Chart
+                cutoff = date.fromisoformat(exc.day)
+                chart = Chart(company.yahoo, company.price_currency, None, cutoff, [])
+                note = f"截至 {cutoff} 未取得收盘价（{exc.reason}），仅作条件估值，暂停现价比较和回报率反解。"
+                price_notes = dict(price=note, quote_unavailable=exc.day)
+                self.quotes.notices.append(dict(code="AH_UNPRICED", action="omit_comparison", status="missing",
+                    severity="warning", reason=exc.reason, original_input=company.key, replacement_input=None,
+                    as_of=exc.day, source="腾讯、Yahoo、东方财富", affected=["现价比较", "隐含折现率"],
+                    user_text=note, **exc.trace))
         market: dict[int, MarketYear] = {}
         fx_current = None
         current_price_fin = None
@@ -345,7 +359,7 @@ class ResearchRepository:
             fx_current, fx_note = self._current_fx(
                 company.price_currency, currency
             )
-            if fx_current:
+            if fx_current and chart.current_price is not None:
                 current_price_fin = chart.current_price * fx_current
         current_shares = None
         raw_current_shares = fundamentals_notes.get("current_shares")
@@ -738,7 +752,11 @@ class ResearchRepository:
         target_company = (
             target_key if isinstance(target_key, Company) else get_company(target_key)
         )
-        target = self.load_company(target_company)
+        self._research_target = target_company.key
+        try:
+            target = self.load_company(target_company)
+        finally:
+            self._research_target = None
         self.quotes.disclose(target.company.yahoo, target.current_price_date, "目标", target.source_notes,
                              has_tsr=target.tsr is not None)
         peer_companies, selection_notes = self.select_peers(

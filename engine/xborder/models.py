@@ -386,7 +386,7 @@ class CompanyHistory:
             **status,
             "name": self.company.name,
             "current_price": self.current_price,
-            "current_price_date": self.current_price_date.isoformat(),
+            "current_price_date": self.current_price_date.isoformat() if self.current_price is not None else None,
             "current_price_fin": self.current_price_fin,
             "current_shares": self.current_shares,
             "valuation_shares": self.valuation_shares,

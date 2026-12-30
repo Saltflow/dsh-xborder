@@ -50,3 +50,68 @@ def test_shared_sgx_rejects_other_listing_and_changed_price(monkeypatch):
     monkeypatch.setenv("XBORDER_SGX_CLOSE", json.dumps(proof))
     with pytest.raises(DataUnavailable):
         supplied("G3B.SI")
+
+
+def test_single_class_treasury_and_buyback_totals():
+    s = form(True).replace("as of today 0 ", "as of today 1 ").replace(
+        "Total number of issued shares as of today 99", "Total number of issued shares as of today 100")
+    s = s.replace("Closing balance 97 0 97 30 November 2026 Opening balance Closing balance as at 06 November 2026 97 0 97 Closing balance 99 0 99",
+                  "Repurchase of shares (shares held as treasury shares) -1 +1 0 New Closing balance 99 1 100")
+    assert ordinary_confirmation([s], "00123", True)["net"] == 99
+    for fault in ("-1 +1", "99 1 100", "as of today 99"):
+        with pytest.raises(ShareEvidenceError):
+            ordinary_confirmation([s.replace(fault, "999")], "00123", True)
+
+
+def test_reminders_are_not_share_changes():
+    from xborder.share_source import conversion_reminder
+    assert conversion_reminder("關於即將停止轉股暨贖回前最後一個交易日的重要提示性公告")
+    assert conversion_reminder("关于即将停止转股的提示性公告")
+    assert not conversion_reminder("关于转股导致股本变动的公告")
+    assert not conversion_reminder("转股结果暨即将停止转股的提示性公告")
+
+
+def test_transport_only_disables_comparison():
+    from xborder.providers.ah_market import QuoteUnavailable
+    from xborder.funding import fund_cash
+    e = QuoteUnavailable("0123.HK", "2026-12-23", "fixture")
+    assert not e.conditional()
+    e.trace["attempts"] = [dict(failure_kind="http_refused")]
+    assert e.conditional()
+    e.trace["attempts"].append(dict(failure_kind="data_quality"))
+    assert not e.conditional()
+    assert fund_cash(-1, 2, None)["new_shares"] == 0
+    with pytest.raises(ValueError, match="发行价格"):
+        fund_cash(-3, 2, None)
+
+
+
+def test_cni_verification_retries_only_interrupted_reads(monkeypatch):
+    from datetime import date
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    import pypdf
+    import requests
+    from xborder.providers.etf import verify_cni
+    stamp = date.today().isoformat()
+    rows = {"基金代码": "159021", "目标指数代码": "399373",
+            "最新公告日期": stamp, "基金管理公司名称": "华夏基金管理有限公司"}
+    pcf = Mock(content=b"pcf", url="https://fund.chinaamc.com/front/front/out/etf/tradeList")
+    pcf.json.side_effect = lambda: dict(status=1, data=dict(baseInfoContent=[
+        dict(label=k, value=v) for k, v in rows.items()]))
+    page = Mock()
+    page.extract_text.return_value = "指数名称：国证大盘价值指数 指数简称：大盘价值 指数代码：399373"
+    monkeypatch.setattr(pypdf, "PdfReader", lambda _: SimpleNamespace(pages=[page]))
+    session = Mock()
+    session.post.side_effect = [requests.Timeout(), pcf, pcf, pcf, pcf]
+    session.get.return_value = Mock(content=b"pdf", url="https://www.cnindex.com.cn/docs/gz_399373.pdf")
+    def read():
+        return verify_cni("159021", "", "国证大盘价值指数", session)
+    assert read()["published"] == stamp and session.post.call_count == 2
+    page.extract_text.return_value = "指数名称：另一指数 指数简称：不同 指数代码：399373"
+    assert "error" in read()
+    rows["基金代码"] = "159022"
+    assert "error" in read()
+    rows.update(基金代码="159021", 最新公告日期="9999-12-31")
+    assert "error" in read()
+    assert session.post.call_count == 5 and session.get.call_count == 2

@@ -135,13 +135,22 @@ def source(cache, evidence, tag, url, params=None, ref="https://fundf10.eastmone
 
 
 def history(c, cache):
-    q = source(cache, {}, "quote", SSE+c.key[:6], dict(select="date,close", begin=-2, end=-1),
-               "https://www.sse.com.cn/")
-    (stamp, price), = q["kline"]
-    day = datetime.strptime(str(stamp), "%Y%m%d").date()
-    now = datetime.now(ZONE)
-    require(q["code"] == c.key[:6] and price > 0 and day.weekday() < 5 and 0 <= (now.date()-day).days <= 4
-            and (day < now.date() or now.hour >= 15), "基金收盘日期或价格不符")
+    from ..ah_quotes import daily_close, session_cutoff
+    from ..etf_lookthrough import REFERENCE_FUNDS
+    day, close = session_cutoff("A", datetime.now(ZONE))
+    evidence = {}
+    try:
+        q = source(cache, evidence, "quote", SSE+c.key[:6], dict(select="date,close", begin=-4, end=-1),
+                   "https://www.sse.com.cn/")
+    except DataUnavailable:
+        if c.key not in REFERENCE_FUNDS:
+            raise
+        return CompanyHistory(company=c, years=[], market={}, current_price=None, current_price_date=day,
+                              current_price_fin=None, fx_current=1, source_notes={
+                                  "quote_unavailable": str(day), "price": f"上交所 {day} 收盘不可用，仅看持仓参考，暂停现价比较。"})
+    require(q["code"] == c.key[:6] and datetime.fromisoformat(evidence["quote"]["retrieved"]) >= close,
+            "基金报价代码不符或取数早于收盘")
+    price = daily_close(q["kline"], day)
     return CompanyHistory(company=c, years=[], market={}, current_price=price, current_price_date=day,
                           current_price_fin=price, fx_current=1, source_notes={
                               "price": f"上交所 {day} 收盘，仅作交易参考，{SSE+c.key[:6]}",

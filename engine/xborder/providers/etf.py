@@ -70,6 +70,53 @@ def _to_float(value: Any) -> float | None:
     return number
 
 
+def _read_document(request, url, **kwargs):
+    """One retry for transport interruption on read-only fund documents only."""
+    try:
+        return request(url, **kwargs)
+    except (requests.Timeout, requests.ConnectionError):
+        return request(url, **kwargs)
+
+
+def verify_cni(code, index, name, session):
+    """Match a current manager PCF to the CNI methodology, not a ticker allowlist."""
+    import hashlib
+    import io
+    import re
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    manager = "https://fund.chinaamc.com/front/front/out/etf/tradeList"
+    stage = "华夏申赎清单"
+    try:
+        response = _read_document(session.post, manager, data={"fundCode": code}, timeout=12)
+        response.raise_for_status()
+        doc = response.json()
+        rows = doc["data"]["baseInfoContent"]
+        values = {r["label"]: r["value"] for r in rows}
+        stamp = date.fromisoformat(values["最新公告日期"])
+        index = index or values["目标指数代码"]
+        if not re.fullmatch(r"[0-9]{6}", index):
+            raise ValueError("申赎清单指数代码无效")
+        if (response.url != manager or doc["status"] != 1 or len(values) != len(rows)
+                or values["基金代码"] != code or values["目标指数代码"] != index
+                or values["基金管理公司名称"] != "华夏基金管理有限公司" or stamp > date.today()):
+            raise ValueError("管理人申赎清单不符")
+        stage = "国证编制方案"
+        method = f"https://www.cnindex.com.cn/docs/gz_{index}.pdf"
+        pdf = _read_document(session.get, method, timeout=45)
+        pdf.raise_for_status()
+        first = re.sub(r"\s+", "", PdfReader(io.BytesIO(pdf.content)).pages[0].extract_text())
+        if (pdf.url != method or f"指数名称：{name}指数简称：" not in first
+                or not re.search("指数代码：" + index + r"(?!\d)", first)):
+            raise ValueError("指数编制方案不符")
+        return dict(fund=code, index=index, name=name, published=stamp.isoformat(), reviewed=date.today().isoformat(),
+                    fund_url=manager, index_url=method, fields=values,
+                    hashes=[hashlib.sha256(r.content).hexdigest() for r in (response, pdf)])
+    except (requests.RequestException, KeyError, TypeError, ValueError, IndexError, PyPdfError) as exc:
+        return dict(error=f"{stage}核验失败（{type(exc).__name__}）")
+
+
 class EtfProvider:
     """Resolve an ETF's tracked index and read its valuation history."""
 
@@ -105,8 +152,8 @@ class EtfProvider:
     def _fund_profile_html(self, code: str) -> dict[str, Any]:
         if self.cache.offline:
             raise DataUnavailable(f"基金资料未缓存：{code}（离线模式）")
-        response = requests.get(
-            FUND_F10_URL.format(code=code),
+        response = _read_document(
+            requests.get, FUND_F10_URL.format(code=code),
             headers={
                 "User-Agent": "Mozilla/5.0",
                 "Referer": "https://fund.eastmoney.com/",
@@ -258,25 +305,16 @@ class EtfProvider:
                 "AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1"
             ),
         }
-        for category in (2, 1, 3, 9, 5, 7):
+        # Query the publisher's style group first for Shenzhen/CNI. Only an exact code can match.
+        groups = (9, 2, 1, 3, 5, 7) if target_code.endswith(".SZ") else (2, 1, 3, 9, 5, 7)
+        for category in groups:
             for page in range(1, 11):
                 try:
                     response = requests.post(
                         GROUP_LIST_URL,
-                        json={
-                            "category": category,
-                            "types": 2,
-                            "p": page,
-                            "field": "",
-                            "order_by": "",
-                            "type": "h5",
-                            "version": "2.5.9",
-                            "authtoken": "",
-                            "ss": "",
-                            "act_time": int(time.time() * 1000),
-                        },
-                        headers=headers,
-                        timeout=20,
+                        json=dict(category=category, types=2, p=page, field="", order_by="", type="h5",
+                                  version="2.5.9", authtoken="", ss="", act_time=int(time.time() * 1000)),
+                        headers=headers, timeout=20,
                     )
                     data = response.json().get("data") or {}
                 except Exception:  # noqa: BLE001 - best-effort public source
@@ -528,6 +566,13 @@ class EtfProvider:
             or profile.get("BENCH")
             or ""
         ).strip()
+        tracking = None
+        if (index_name.startswith("国证") and "华夏" in str(profile.get("SHORTNAME") or company.name)
+                and not self.cache.offline):
+            tracking = verify_cni(code, raw_index, index_name, self.cache.session)
+            if tracking.get("error"):
+                raise DataUnavailable(tracking["error"])
+            raw_index = tracking["index"]
         if raw_index:
             index_code = raw_index.zfill(6)
             if not index_code.isdigit():
@@ -539,7 +584,10 @@ class EtfProvider:
             raise DataUnavailable(f"{code} 未披露跟踪指数，无法做成分股聚合")
 
         rows = self._index_history(index_code)
-        return self._metrics(company, profile, index_code, index_name, rows, None)
+        metrics = self._metrics(company, profile, index_code, index_name, rows, None)
+        if tracking:
+            metrics["tracking"] = tracking
+        return metrics
 
     def _metrics(self, company, profile, index_code, index_name, rows, dividend_yield, *, splits=None):
         code = company.key.split(".")[0]

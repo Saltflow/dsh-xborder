@@ -1584,7 +1584,8 @@ def _project(
             closing_shares=rows[-1].shares,
             end_year=rows[-1].year,
         )
-        warnings.append(f"融资假设发行价={bridge['funding_summary']['issue_price_fin']:g}财报币/股（默认调用时所选证券现价，可覆盖；非估值反推价）。不同A/H报价作融资价时可能产生不同摊薄，应使用相同发行价比较业务价值。")
+        if bridge["funding_summary"]["issue_price_fin"] is not None:
+            warnings.append(f"融资假设发行价={bridge['funding_summary']['issue_price_fin']:g}财报币/股（默认调用时所选证券现价，可覆盖；非估值反推价）。不同A/H报价作融资价时可能产生不同摊薄，应使用相同发行价比较业务价值。")
     from .cashflow import balance_net_debt
     if nuclear_cash is not None:
         bridge.pop("perpetual_growth", None)

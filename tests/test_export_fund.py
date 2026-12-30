@@ -146,3 +146,38 @@ def test_no_trading_labels_wrong_fund_or_tampered_snapshot(tmp_path, request, mo
         change(original)
         with pytest.raises(ExportError):
             project_fund(json.dumps(original).encode(), md)
+
+
+def test_no_quote_reference_keeps_lifecycle_grid(offline, tmp_path):
+    _, data = offline
+    first = tmp_path / "quoted"
+    assert export(request_for(first, "508091", offline=True)).receipt["status"] == "ok"
+    data["price"] = None
+    data["quote"].clear()
+    data["quote"].update(status="unavailable", price=None, timestamp=None, missing_close="sh508091:2026-12-11")
+    data["caveats"] = [dict(code="A08", action="omit_comparison", user_text="暂停现价比较",
+                            source="腾讯", reason="行情缺失", as_of=data["as_of"])]
+    for key in ("historical_paid", "annual_available", "forward_12m"):
+        data["income"][key]["rate"] = None
+    second = tmp_path / "unpriced"
+    receipt = export(request_for(second, "508091", offline=True)).receipt
+    assert receipt["status"] == "ok", receipt
+    current = json.loads((second / "envelope.json").read_bytes())
+    assert current["price"] is current["quote_as_of"] is None
+    assert current["hurdles"] == json.loads((first / "envelope.json").read_bytes())["hurdles"]
+
+
+def test_partial_holdings_without_price(monkeypatch, tmp_path):
+    company = partial(monkeypatch, "588510.SS")
+    t = company.target
+    t.current_price = t.current_price_fin = None
+    t.source_notes.update(quote_unavailable=str(t.current_price_date), price="行情缺失，暂停现价比较")
+    company.quality.pop("grade", None)
+    monkeypatch.setattr(pipeline, "build_bundle", lambda *a, **kw: company)
+    monkeypatch.setattr(autoprovider, "resolve_target", lambda *a: (t.company, []))
+    p = tmp_path / "out"
+    receipt = export(request_for(p, t.company.key, offline=True)).receipt
+    assert receipt["status"] == "ok", receipt
+    view = json.loads((p / "envelope.json").read_bytes())
+    assert view["price"] is view["quote_as_of"] is None
+    assert view["reference"] and len(view["hurdles"]) == 3

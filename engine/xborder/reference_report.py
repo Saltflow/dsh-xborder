@@ -28,7 +28,7 @@ RULES = {
               ["母公司现金依赖子公司上划，上划可持续性未证，保险资本留存未核。",
                "回购自主非承诺，可能停止或减少，不等同股息。未验证未来回购资金上限。",
                "用 FY2025 期末权益代理起始账面值，调整后盈利与三年平均回报持平，期末按账面回收。"],
-              ["归母盈利、投资损益、权益或三年发行与回购证据缺失或错期", "非美元、报价超过 4 天、封面距报价超过 45 天或等价股本未核"]),
+              ["归母盈利、投资损益、权益或三年发行与回购证据缺失或错期", "非美元、报价超过 4 天、最新申报未核或等价股本未核"]),
     "508091": ("lifecycle_distributions", "CNY/份",
                "四季可供分配现金按项目可租面积分摊，逐季折现至各项目到期",
                ["未分类调整保留原桥净额，延续性未证。面积代理现金权重，季末分派率 90%，增长假设 0%。",
@@ -75,19 +75,45 @@ def group(raw, q, rates):
             and t["price_currency"] == t["financial_currency"] == listing["quote_currency"] == annual["currency"] == "USD"
             and 0 <= (date.fromisoformat(q["as_of"]) - day).days <= 4, "BRK.B 身份、币种或报价时点不符")
     cover = t["share_basis"]["current"]["evidence"]
-    shares = equivalent_shares(cover, day)
-    require(cover["status"] == "ok" and shares == cover["value"] == t["current_shares"]
-            == t["valuation_shares"] == 2124519594 and cover["record_period"] == "2026-10-28"
-            and cover["sha256"] == "12e6dcafe5ea450d62fdc93087f1fa00f52357dc9ad12996b76bc9ac931e4ff9",
-            "封面与已核等价分母不符，禁止重复缩股")
+    fixed = "fixed_observation" in cover
+    shares = equivalent_shares(cover, day, fixed=fixed)
+    if fixed:
+        require(cover["status"] == "rejected" and shares == cover["fixed_observation"]
+                and cover["age_days"] > cover["max_age_days"]
+                and t["current_shares"] is t["valuation_shares"] is None,
+                "历史分母与当前股数混用")
+        note = (f"最新 SEC {cover['form']} 封面 {cover['record_period']} 距报价日 {cover['age_days']} 天，"
+                f"超过当前股本 {cover['max_age_days']} 天限制。仅作固定分母假设，按 {shares:,} 股 B 类等价权益"
+                "计算三档参考值，未核实后续回购或发行。")
+        note += (f" SEC 附注 {cover['ratio']['note']}，A 类 {cover['classes']['A']:,} 股 × "
+                 f"{cover['ratio']['conversion_b_per_a']:,} + B 类 {cover['classes']['B']:,} 股。")
+        cover = dict(cover, status="fixed_reference", disclosure=note, current_shares=None)
+        cover.pop("reason", None)
+        q["limitations"].insert(0, note)
+    else:
+        require(cover["status"] == "ok" and shares == cover["value"] == t["current_shares"]
+                == t["valuation_shares"], "当前等价股本冲突")
+    # SEC may regenerate the wrapper. Match the filing read by this calculation,
+    # while separately publishing the digest of the original HTML.
+    document, = [r for r in raw["cache_manifest"] if r["url"] == cover["url"]]
+    require(document["sha256"] == cover["cache_sha256"] and not document["stale"]
+            and not document["refresh_failed"], "封面回执与本次申报不符")
     source(q, cover, cover["record_period"])
-    require(cover["ratio"]["note"] == 18 and cover["disclosure"], "缺少 A02 权利披露")
+    require(cover["ratio"]["note"] > 0 and cover["disclosure"], "缺少 A02 权利披露")
     source(q, annual, annual["period"])
     fy = t["years"][-1]
     pair = fy["roe_evidence"]
     facts = cover["companyfacts"]
-    for url, period in [(facts["source"], annual["period"]),
-                        ("https://query1.finance.yahoo.com/v8/finance/chart/BRK-B", day.isoformat())]:
+    close = t["identity"].get("us_close")
+    quote_url = "https://query1.finance.yahoo.com/v8/finance/chart/BRK-B"
+    if close:
+        from .providers.us_close import KLINE
+        require(close["code"] == "usBRK.B.N" and close["price"] == t["current_price"]
+                and close["day"] == day.isoformat() and close["directory"] == cover["url"],
+                "B 股收盘日、证券或 SEC 股类证据不一致")
+        quote_url = KLINE
+        q["limitations"].append(f"上市身份取自 SEC 封面，报价取自腾讯 BRK.B.N 美元收盘 {day}。")
+    for url, period in [(facts["source"], annual["period"]), (quote_url, day.isoformat())]:
         receipt, = [s for s in raw["cache_manifest"] if s["url"] == url]
         source(q, receipt, period)
         if url == facts["source"]:
@@ -119,6 +145,8 @@ def group(raw, q, rates):
     inputs = dict(annual=annual, cover=cover, book=book, profit=profit, adjusted_profit=earnings,
                   dividend=dividend, net_repurchase=net, annual_return=paid, fixed_shares=shares,
                   terminal_book=terminal, years=years, quote_date=day.isoformat(), quote=t["current_price"])
+    if close:
+        inputs["us_close"] = {k: close[k] for k in ("code", "day", "price", "directory")}
     return scenarios, inputs, detail
 
 
@@ -127,16 +155,22 @@ def lifecycle(r, q, rates):
     require(not r.get("valuations") and not r.get("scenarios") and not any(
         k in r for k in ("buy_price_reference", "sell_price_reference", "sensitivity_price_reference", "target_price", "zone", "distance")),
         "混入旧估值或参考门槛")
+    absent = (r["price"] is quote.get("price") is quote.get("timestamp") is None
+              and quote.get("status") == "unavailable" and quote.get("missing_close", "").startswith("sh508091:"))
     require(r["code"] == "508091" and "华夏凯德消费" in fund["name"] and r["as_of"] == q["as_of"]
-            and valid_quote(r) and not quote.get("conflict") and quote == fund["quote"] and "508091" in quote["source"]["url"]
-            and quote["source"] in r["input_sources"], "缺有效当期报价、A08 证据或基金身份冲突")
+            and not quote.get("conflict") and quote == fund["quote"]
+            and (absent or (valid_quote(r) and "508091" in quote["source"]["url"]
+                 and quote["source"] in r["input_sources"])), "缺有效当期报价、A08 证据或基金身份冲突")
     backups = [c for c in r["caveats"] if c["code"] == "A08"]
     for c in r["caveats"]:
         if c["code"] == "A01":
             require(c.get("action") == "reject_cache" and c.get("status") == "rejected"
                     and c.get("reason") and c.get("user_text") and c.get("source") and c.get("as_of")
                     and not c.get("replacement_input"), "A01 缓存未明确拒用或证据冲突")
-    if quote["status"].startswith("fallback"):
+    if absent:
+        require(len(backups) == 1 and backups[0]["action"] == "omit_comparison", "缺少现价缺口披露")
+        q["limitations"].insert(0, f"腾讯 {quote['missing_close']} 收盘不可用，暂停现价比较和分派率计算。")
+    elif quote["status"].startswith("fallback"):
         require(len(backups) == 1 and backups[0].get("reason") and quote["source"]["provider"] == "yahoo"
                 and all(backups[0][k] == v for k, v in (("source", quote["source"]["url"]),
                         ("as_of", quote["timestamp"]), ("status", "substituted"), ("trigger", "primary_unavailable"))
@@ -144,9 +178,16 @@ def lifecycle(r, q, rates):
                 and "/chart/508091.SS?" in quote["source"]["url"], "A08 备用来源或替代原因不符")
         q["limitations"].append("A08 备用报价未经交易有效性核验，仅用于分派率核对。")
     else:
-        require(not backups and quote["source"]["provider"] == "eastmoney", "主报价与 A08 来源冲突")
-    stamp = datetime.fromisoformat(quote["timestamp"]).astimezone(timezone(timedelta(hours=8)))
-    source(q, quote["source"], stamp.date().isoformat())
+        from .ah_quotes import KLINE
+        shared = (quote["source"]["provider"] == "tencent"
+                  and quote["source"]["url"] == KLINE + "?param=sh508091%2Cday%2C%2C%2C10%2C")
+        require(not backups and (shared or quote["source"]["provider"] == "eastmoney"), "主报价与 A08 来源冲突")
+        if shared:
+            q["limitations"].append(f"腾讯 {quote['timestamp']} 完整交易日收盘，仅核对分派率。")
+    stamp = datetime.fromisoformat(r["as_of"] if absent else quote["timestamp"])
+    if not absent:
+        stamp = stamp.astimezone(timezone(timedelta(hours=8)))
+        source(q, quote["source"], stamp.date().isoformat())
     source(q, fund["source"], fund["shares_as_of"])
     cash, income, a = r["cash_basis"], r["income"], r["assumptions"]
     rows = cash["adjustments"]
@@ -177,10 +218,10 @@ def lifecycle(r, q, rates):
     detail = [f"{cash['period_start']} 至 {cash['period_end']} 四季原桥含 {count} 行未分类调整，合计每份 {total:.8f} 元。"]
     for key, label in [("historical_paid", "历史实派"), ("annual_available", "年化可分配"), ("forward_12m", "未来12个月假设")]:
         item = income[key]
-        require(positive(item["per_unit"]) and isclose(item["rate"] * r["price"], item["per_unit"])
+        require(positive(item["per_unit"]) and (item["rate"] is None if absent else isclose(item["rate"] * r["price"], item["per_unit"]))
                 and item["period_start"] < item["period_end"] and item["status"] not in ("unknown", "unavailable", None),
                 label + "金额、期间或分派率不符")
-        detail.append(f"{label} {item['period_start']} 至 {item['period_end']} 每份 {item['per_unit']:.8f} 元，{item['rate']:.4%}。")
+        detail.append(f"{label} {item['period_start']} 至 {item['period_end']} 每份 {item['per_unit']:.8f} 元" + ("，缺报价。" if absent else f"，{item['rate']:.4%}。"))
     projects, rule, path = a["projects"], a["_disclosure"]["term_rule"], r["lifecycle"]
     horizon = rule["default_horizon"]
     require(rule["all_project_terms_verified"] and rule["rule"] == "project_weighted"
@@ -205,7 +246,7 @@ def lifecycle(r, q, rates):
             and isclose(income["forward_12m"]["per_unit"], sum(f["amount"] for f in flows
                         if f["date"] <= income["forward_12m"]["period_end"])), "生命周期现金流缺失或冲突")
     detail.append(f"只计 {len(flows)} 期分派，按实际天数/365 折现。原路径期末 {original[-1]['amount']:.6f} 元不计入。")
-    inputs = dict(quote=r["price"], quote_date=quote["timestamp"], quote_source=quote["source"],
+    inputs = dict(quote=r["price"], quote_date=quote["timestamp"], quote_source=quote.get("source"),
                   quote_status=quote["status"], quote_use="distribution_rates_only", cash_basis=cash, income=income,
                   unclassified_rows=count, adjustment_treatment="original_bridge_net", payment_schedule="quarter_end",
                   retained_recovery=0, residual=0, fees_verified=False, liquidation_cost_verified=False,
@@ -242,7 +283,7 @@ def evaluate(code, raw, as_of, hurdles):
                 prices[k].update(label=label, role=role)
                 out[role+"_price_reference"] = prices[k]["price"]
         for c in caveats:
-            if code == "508091" and c["code"] == "A08":
+            if code == "508091" and c["code"] == "A08" and inputs["quote"] is not None:
                 c.update(affected=["三项分派率"], source=inputs["quote_source"]["url"], as_of=inputs["quote_date"],
                          user_text=f"{c['reason']}，改用 Yahoo 在 {inputs['quote_date']} "
                          f"观测的 {inputs['quote']} 元/份，仅核对三项分派率，未经交易有效性核验。")
@@ -282,7 +323,7 @@ def render(result):
             rows.append(text)
     if result["scenarios"]:
         i = result["inputs"]
-        rows.extend(["## 参考区间", f"观测报价 {i['quote']}（{i['quote_date']}），不作为估值输入。"])
+        rows.extend(["## 参考区间", "无有效报价，暂停现价比较。" if i["quote"] is None else f"观测报价 {i['quote']}（{i['quote_date']}），不作为估值输入。"])
         if result.get("reference_note"):
             rows.append(result["reference_note"])
         for key, label, _, title in REIT_ROLES:

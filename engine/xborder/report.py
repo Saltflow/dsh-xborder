@@ -1719,7 +1719,7 @@ def _driver_section(bundle: ReportBundle) -> str:
         lines.extend(["**三情景融资假设（全预测路径；金额/股数分别为百万财报币/百万股）**", ""])
         fields = ["issue_price_fin", "equity_raised", "new_shares", "closing_shares"]
         lines.append(md_table(["情景", "发行价/股", "增发金额", "新增股数", "最终股数", "截至年"],
-            [[k, *[f"{b['funding_summary'][f] / (1 if f == 'issue_price_fin' else 1e6):,.3f}" for f in fields], str(b['funding_summary']['end_year'])]
+            [[k, *["—" if b['funding_summary'][f] is None else f"{b['funding_summary'][f] / (1 if f == 'issue_price_fin' else 1e6):,.3f}" for f in fields], str(b['funding_summary']['end_year'])]
              for k, b in bridges.items() if b.get("funding_summary")]))
     cash_bridge = bridges.get("base") or {}
     coal = cash_bridge.get("coal_reserves")

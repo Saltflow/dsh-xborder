@@ -318,3 +318,15 @@ def test_stale_quote_does_not_produce_rates_or_irr():
     assert result["income"]["annual_available"]["per_unit"] == 1
     assert result["income"]["annual_available"]["rate"] is None
     assert result["lifecycle"]["irr"] is None
+
+
+def test_price_only_changes_yields_and_irr():
+    data, evidence = sample()
+    full = compute_reit(data, evidence, assumptions())
+    data.fund.quote.update(status="unavailable", price=None, timestamp=None, missing_close="fixture")
+    partial = compute_reit(data, evidence, assumptions())
+    for k in ("lifecycle", "five_year"):
+        assert partial[k]["hurdle_prices"] == full[k]["hurdle_prices"]
+        assert partial[k]["cash_inflows"] and partial[k]["irr"] is None
+    data.fund.quote["conflict"] = True
+    assert not compute_reit(data, evidence, assumptions())["lifecycle"]["hurdle_prices"]

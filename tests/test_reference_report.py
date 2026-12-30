@@ -27,7 +27,7 @@ def brk():
     url = "https://www.sec.gov/Archives/edgar/data/1067983/000119312526452412/brka-20260930.htm"
     ratio = dict(field=CONVERSION, split=SPLIT, note=18, effective_from="2010-01-21", source=url,
                  conversion_b_per_a=1500, distribution_b_per_a=1500)
-    cover = dict(receipt(url), sha256="12e6dcafe5ea450d62fdc93087f1fa00f52357dc9ad12996b76bc9ac931e4ff9",
+    cover = dict(receipt(url), cache_sha256="a"*64, sha256="12e6dcafe5ea450d62fdc93087f1fa00f52357dc9ad12996b76bc9ac931e4ff9",
                  companyfacts=dict(facts, source=facts["url"], cik=CIK), submissions=receipt(url),
                  status="ok", value=2124519594, ratio=ratio, cik=CIK, share_class="B", field=FIELD,
                  classes=dict(A=480476, B=1403805594), period="2026-09-30", record_period="2026-10-28",
@@ -39,7 +39,7 @@ def brk():
     target = dict(company="BRK-B", identity=dict(listing=listing), current_shares=2124519594, valuation_shares=2124519594,
                   price_currency="USD", financial_currency="USD", current_price=560.72, current_price_date="2026-12-11",
                   years=[fy], share_basis=dict(current=dict(evidence=cover)))
-    return dict(annual=deepcopy(ref.ANNUAL), target=target, years=7, cache_manifest=[facts, price],
+    return dict(annual=deepcopy(ref.ANNUAL), target=target, years=7, cache_manifest=[facts, price, receipt(url)],
                 valuations=dict(base=dict(price=337.73)), quality=dict(grade="C"))
 
 
@@ -253,3 +253,18 @@ def test_identity_miss_overwrites_both_artifacts(code, monkeypatch, tmp_path):
     assert raw["quality"]["grade"] == "C" and raw["scenarios"] == {}
     assert "身份核验失败" in md.read_text(encoding="utf8") == ref.render(raw)
     assert "337.73" not in ref.render(raw)
+
+
+def test_b_only_reference_when_current_denominator_expired(brk):
+    target = brk["target"]
+    cover = target["share_basis"]["current"]["evidence"]
+    target.update(current_shares=None, valuation_shares=None, current_price_date=DAY)
+    cover.update(quote_date=DAY, status="rejected", fixed_observation=cover.pop("value"))
+    out = result(brk)
+    assert out["inputs"]["cover"]["status"] == "fixed_reference"
+    assert "固定分母假设" in ref.render(out)
+    assert out["inputs"]["fixed_shares"] == cover["fixed_observation"]
+    for field, value in [("cache_sha256", "0"*64), ("fixed_observation", 1), ("stale", True)]:
+        changed = deepcopy(brk)
+        changed["target"]["share_basis"]["current"]["evidence"][field] = value
+        assert not result(changed)["scenarios"]

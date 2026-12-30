@@ -85,7 +85,9 @@ def _compute_reit(data, evidence=None, assumptions=None):
         return result
     result["income"] = income_metrics(data, evidence, price, assumptions)
     reasons = []
-    if quote_error:
+    if quote_error and (not data.fund.quote.get("missing_close") or data.fund.quote.get("conflict")
+                        or data.fund.quote.get("status") != "unavailable"
+                        or data.fund.quote.get("price") is not None):
         reasons.append(quote_error)
     if not data.fund.shares:
         reasons.append("当前精确份额未知")
@@ -242,7 +244,7 @@ def _quote_caveats(result):
     source = quote.get("source") or {}
     attempts, reads = quote.get("attempts", []), quote.get("cache_reads", [])
     affected = ["现价", "历史实派率", "年化可供分配率", "未来12个月预测分派率", "生命周期估值", "五年出售估值"]
-    names = {"eastmoney": "东方财富", "yahoo": "Yahoo"}
+    names = {"eastmoney": "东方财富", "yahoo": "Yahoo", "tencent": "腾讯收盘"}
     chosen = names.get(source.get("provider"), source.get("url") or "来源未知")
     selected = result["price"] is not None
     conflict = quote.get("conflict", False)
@@ -278,9 +280,13 @@ def _quote_caveats(result):
             reason = ("报价晚于估值日或超过四个自然日" if quote.get("timestamp") and quote.get("price")
                       else "报价或有效观察时刻缺失")
         urls = dict.fromkeys(a["url"] for a in [*attempts, *reads, source] if a.get("url"))
-        add("A08", "pause_valuation", "unavailable", "conflict" if conflict else "quote_unavailable",
+        valued = bool(result["lifecycle"].get("hurdle_prices"))
+        if valued:
+            affected = affected[:4] + ["现价 IRR"]
+        add("A08", "omit_comparison" if valued else "pause_valuation", "unavailable", "conflict" if conflict else "quote_unavailable",
             quote, None, reason, "、".join(urls), result["as_of"],
-            f"截至 {result['as_of']}，{reason}。现价不可用，三项分派率不计算，两条估值路径已暂停。")
+            f"截至 {result['as_of']}，{reason}。现价不可用，三项分派率不计算，"
+            + ("仅保留条件折现，不计算现价 IRR。" if valued else "两条估值路径已暂停。"))
     elif source.get("provider") == "yahoo":
         reason = f"东方财富报价不可用（{primary or '原因未知'}）"
         if backup and not cached:

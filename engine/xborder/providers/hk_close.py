@@ -31,7 +31,7 @@ def closing_chart(cache, symbol, day):
 
 
 def monthly_ordinary(pages, identity):
-    """HKEX FF301, section II, only one listed ordinary class, no treasury."""
+    """HKEX FF301, section II, only one listed ordinary class, including treasury reconciliation."""
     text = re.sub(r"\s+", " ", " ".join(pages))
     code = identity["STR_CODEH"].split(".")[0]
     if text.startswith("Monthly Confirmation on Movements in Securities"):
@@ -51,10 +51,9 @@ def monthly_ordinary(pages, identity):
                       r"Total number of issued shares .*?Balance at close of the month "
                       r"([\d,]+) ([\d,]+) ([\d,]+)\b", body)
     require(match, "缺股数或库存字段")
-    net, treasury, gross = (int(v.replace(",", "")) for v in match.groups())
-    require(net == gross > 0 and treasury == 0, "库存或股数不符")
+    balance = triple(match.groups())
     return dict(observed_at=end.isoformat(), submitted_at=sent.isoformat(),
-                issuer=dates[2], code=code, net=net, treasury=treasury, issued=gross)
+                issuer=dates[2], code=code, **balance)
 
 
 def verified_shares(cache, evidence, day, listing):
@@ -62,14 +61,17 @@ def verified_shares(cache, evidence, day, listing):
 
     result = acquire(cache, {"STR_CODEH": listing}, day, single=True)
     month = result.get("monthly") or {}
-    if result["status"] != "single_verified" or month["net"] != evidence["value"]:
+    latest = result.get("latest_balance", month)
+    if result["status"] != "single_verified" or latest["net"] != evidence["value"]:
         raise DataUnavailable("[hk_shares] " + result.get("reason", "股本不一致"))
-    stamp = month["observed_at"]
+    stamp = latest["observed_at"]
+    table = "月报" if latest is month else "股份变动表"
+    basis = f"已发行 {latest['issued']:,} 股，扣库存 {latest['treasury']:,} 股后净额 {latest['net']:,} 股"
     evidence["annual_reports"] = result.get("annual_reports", [])
-    evidence.update(source=month["source_url"], record_period=stamp, as_of=stamp,
-                    monthly=month, reason="港交所月末普通股净额与公司概况一致",
-                    disclosure=f"采用港交所 {stamp} 月报普通股净额，与东方财富 HK_SHARES 一致。"
-                               "未将月报观察日当作报价日，不回填历史股数。")
+    evidence.update(source=latest["source_url"], latest_balance=latest, record_period=stamp, as_of=stamp,
+                    monthly=month, reason="港交所普通股净额与公司概况一致",
+                    disclosure=f"采用港交所 {stamp} {table}，{basis}，与东方财富 HK_SHARES 一致。"
+                               "未将股本观察日当作报价日，不回填历史股数。")
     return evidence
 
 
@@ -92,7 +94,7 @@ def ordinary_confirmation(pages, code, movement=False):
     ends = re.findall("Closing balance " + numbers, body)
     require(ends, "缺股本期末行")
     close = triple(ends[-1])
-    require(close["treasury"] == 0, "库存股须单独核实")
+
     if not movement:
         month, = re.findall(r"Monthly balance of (\w+ \d{4})", text)
         first = english_date("1 " + month)
@@ -111,6 +113,13 @@ def ordinary_confirmation(pages, code, movement=False):
         previous, balance = english_date(day), triple(final)
     totals = re.findall(r"as of today ([\d,]+) Share\(s\)", body)
     require(len(totals) == 3 and triple(totals) == close, "变动表总额不符")
+    buybacks = re.findall(r"Repurchase of shares \(shares held as treasury shares\) -([\d,]+) \+([\d,]+) 0 New\b", body)
+    require(len(buybacks) == body.count("Repurchase of shares (shares held as treasury shares)"),
+            "库存股回购增减列不完整")
+    if buybacks:
+        require(all(a == b for a, b in buybacks) and opening["issued"] == close["issued"]
+                and opening["net"] - close["net"] == sum(int(a.replace(",", "")) for a, _ in buybacks) > 0,
+                "库存股回购不衔接")
     return dict(code=code, issuer=headers[0][0], submitted_at=submitted.isoformat(),
-                observed_at=previous.isoformat(), start=english_date(starts[0][1]).isoformat(),
+                repurchase=bool(buybacks), observed_at=previous.isoformat(), start=english_date(starts[0][1]).isoformat(),
                 opening=opening, **close)

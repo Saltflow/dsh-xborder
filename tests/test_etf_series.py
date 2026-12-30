@@ -66,7 +66,8 @@ def run(monkeypatch, tmp_path):
                     if bad == "pe":
                         rows[-1][2] = None
                 return Response({"data": rows})
-            assert url == GROUP_LIST_URL and (json["category"], json["p"]) == (category, page)
+            assert url == GROUP_LIST_URL and json["p"] == page
+            assert json["category"] == category or (bad == "vendor" and vendor == "SPX.GI" and json["category"] in (6, 8))
             row = dict(gu_code=vendor, gu_name=label, gu_xilv="%" if bad == "yield" else "4%")
             if bad == "vendor":
                 row["gu_code"] = "000015.SH"
@@ -147,3 +148,21 @@ def test_never_relabel_old_prices(run):
     assert not raw["workbench"] and not raw["charts"]["valuation"]["available"]
     assert not raw["assumptions"]["base"] and not raw["driver_model"]["dcf_paths"]
     assert "上证红利" in render_report(b) and "买入价" not in render_report(b)
+
+
+def test_spx_moved_groups_must_agree(monkeypatch):
+    from xborder.providers.etf_series import receipt, yield_observation, series_summary
+    from xborder.cache import DataUnavailable
+    row = dict(gu_code="SPX.GI", gu_name="标普500", gu_xilv="1.09%")
+    groups = {5: [], 6: [row], 8: [dict(row)]}
+    def post(url, json, **kwargs):
+        return Response({"data": dict(list=groups[json["category"]], update_time="2026-12-29")})
+    monkeypatch.setattr(requests, "post", post)
+    e = receipt(US)
+    assert yield_observation(e) == pytest.approx(.0109)
+    assert e["category"] == 6 and e["original_category"] == 5
+    assert "原列表 5" in series_summary(e)
+    for key, val in [("gu_xilv", "9%"), ("gu_name", "标普500信息技术")]:
+        groups[8] = [{**row, key: val}]
+        with pytest.raises(DataUnavailable, match="冲突"):
+            yield_observation(receipt(US))

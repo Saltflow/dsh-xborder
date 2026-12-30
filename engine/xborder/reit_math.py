@@ -93,6 +93,9 @@ def hurdle_prices(inflows, as_of, fee=0.0, fixed=0.0, rates=None):
 
 
 def evaluate_path(price, as_of, inflows, fee=0.0, fixed=0.0, rates=None):
+    if price is None and all(r["date"] >= as_of for r in inflows):
+        return dict(irr=None, status="unreliable", buy_cost_per_unit=None, cash_inflows=inflows,
+                    hurdle_prices=hurdle_prices(inflows, as_of, fee, fixed, rates))
     cost = number(price) * (1 + number(fee)) + number(fixed)
     if cost <= 0 or any(r["date"] < as_of for r in inflows):
         raise ValueError("invalid investment cost or past future-cash-flow date")
