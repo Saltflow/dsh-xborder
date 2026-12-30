@@ -258,6 +258,18 @@ def _bundle_json(bundle: ReportBundle) -> dict:
     }
 
 
+def report_result(bundle):
+    """Research UI and machine export must select the same result and report."""
+    from . import index_workbench
+    from .export_grid import attach
+    from .report import render_report
+    payload = _bundle_json(bundle)
+    if "quality" in payload and index_workbench.eligible(payload):
+        payload = attach(index_workbench.launch(payload))
+        return payload, index_workbench.markdown(payload)
+    return payload, render_report(bundle)
+
+
 def _quote_failure(args, exc, *, report=False):
     key = getattr(args, "resolved_key", exc.symbol)
     payload = exc.failure(key)
@@ -388,8 +400,7 @@ def _report(args: argparse.Namespace) -> int:
         overrides=overrides,
         driver_overrides=driver_overrides,
     )
-    payload = _bundle_json(bundle)
-    markdown = render_report(bundle)
+    payload, markdown = report_result(bundle)
     json_text = (json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
                  if args.json else None)
     out_path = (
@@ -405,6 +416,10 @@ def _report(args: argparse.Namespace) -> int:
         json_path.parent.mkdir(parents=True, exist_ok=True)
         json_path.write_text(json_text, encoding="utf-8")
         print(f"json:   {json_path}")
+    if payload.get("research", {}).get("capability") == "scenario_grid":
+        print(f"{company.key} {payload['workbench']['model']['name']} "
+              f"{bundle.hurdles['buy']:.1%} 现值 {payload['valuations']['base']['buy_price_quote']:.4f} 元/份")
+        return 0
     base = bundle.valuations.get("base")
     if company.key in ("518660.SS", "520550.SS", "520650.SS", "588510.SS"):
         from .fund_coverage import coverage_text
@@ -573,6 +588,9 @@ def cmd_recalculate(args):
         from .reit_report import attach_growth_provenance, render_reit_report
         result = attach_growth_provenance(result, request)
         payload, markdown = result, render_reit_report(result)
+    elif isinstance(result, dict) and result.get("instrument_type") == "etf":
+        from .index_workbench import markdown as index_markdown
+        payload, markdown = result, index_markdown(result)
     elif isinstance(result, dict):
         payload, markdown = {"defaults": result}, ""
     else:

@@ -159,7 +159,9 @@ def capabilities():
     from .workbench import digest
 
     schemas = {PROFILE: profile_schema(), V2: export_schema(V2)}
+    from .export_grid import SCHEMA as GRID
     return dict(capability_version=1, producer_version=__version__, profile_schema=PROFILE,
+                capabilities={"scenario_grid": GRID, "profile_envelope_sha256": True},
                 export_schema=V2, product="stock", model_profile="oil_gas", model_version=version(),
                 field=FIELD, unit=UNIT, scenarios=SCENARIOS, mode="absolute", period=PERIOD,
                 source="user_explicit", tail_policy=TAIL, minimum=0, finite=True,

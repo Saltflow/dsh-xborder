@@ -13,7 +13,8 @@ reit_adjustments reit_growth reit_residual reit_data config workbench""".split()
 
 def fingerprint(model, root=None):
     root = Path(root) if root is not None else Path(__file__).parent.parent
-    modules = {"stock": STOCK_MODULES, "reit": REIT_MODULES}[model]
+    modules = {"stock": STOCK_MODULES, "reit": REIT_MODULES,
+               "index": ["index_math", "index_workbench", "config", "providers/etf", "fund_coverage", "workbench"]}[model]
     files = [f"xborder/{name}.py" for name in modules]
     if model == "stock":
         files.extend(["data/valuation_fx.yaml", "data/manual/split_basis.csv", "data/manual/sales_interim.csv"])

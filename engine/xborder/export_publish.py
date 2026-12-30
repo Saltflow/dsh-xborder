@@ -104,8 +104,9 @@ def _prepare(envelope, markdown, raw):
     from .export_reference import SCHEMA, project_reference
     from .export_fund import SCHEMA as FUND_SCHEMA, project_fund
 
-    if envelope.get("schema") in (SCHEMA, FUND_SCHEMA):
-        project = project_fund if envelope["schema"] == FUND_SCHEMA else project_reference
+    from .export_grid import SCHEMA as GRID, project_grid
+    project = {SCHEMA: project_reference, FUND_SCHEMA: project_fund, GRID: project_grid}.get(envelope.get("schema"))
+    if project:
         expected = project(raw, report)
         _require(_same_json(expected, envelope), "快照与原件或报告标题索引不一致")
         snapshot = json.dumps(expected, ensure_ascii=False, sort_keys=True, allow_nan=False)
@@ -217,4 +218,5 @@ def publish_package(envelope, *, markdown: bytes, raw: bytes, json_path, out_pat
         if not isinstance(exc, Exception):
             raise
         raise ExportError("error", code, detail) from exc
-    return {"package_dir": str(target), "warnings": warnings}
+    return {"package_dir": str(target), "warnings": warnings,
+            "envelope_sha256": sha256(files["envelope.json"])}

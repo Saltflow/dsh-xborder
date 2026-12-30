@@ -43,6 +43,7 @@ def _build_etf_bundle(
     metrics: dict[str, object] = {}
     import json
     from .providers.etf_series import SERIES, validate
+    from .index_math import discount
     provider = EtfProvider(repo.cache)
     anchor = target.current_price
     try:
@@ -168,16 +169,7 @@ def _build_etf_bundle(
             rate = float(hurdle)
             if rate <= terminal_growth:
                 continue
-            pv = sum(
-                earning / ((1.0 + rate) ** (index + 1))
-                for index, earning in enumerate(earnings)
-            )
-            terminal = (
-                earnings[-1] * (1.0 + terminal_growth)
-                / (rate - terminal_growth)
-            )
-            pv += terminal / ((1.0 + rate) ** horizon)
-            hurdle_prices[rate] = pv
+            hurdle_prices[rate] = discount(earnings, rate, perpetual=terminal_growth)["price"]
         if not hurdle_prices:
             continue
         projection = Projection(

@@ -9,6 +9,7 @@ REVIEWED = "2026-12-13"
 SSE = "https://www.sse.com.cn/disclosure/fund/announcement/c/new/"
 CSI = "https://oss-ch.csindex.com.cn/static/html/csindex/public/uploads/indices/detail/files/zh_CN/"
 TRACKING = {
+    "510880.SS": ("上证红利指数", "000015", SSE + "2026-12-09/510880_20261209_XNRR.pdf", CSI + "000015_Index_Methodology_cn.pdf"),
     "512810.SS": ("中证军工指数", "399967", SSE + "2025-12-19/512810_20251219_1VNT.pdf", CSI + "20231208175428-399967_Index_Methodology_cn.pdf"),
     "510300.SS": ("沪深300指数", "000300", SSE + "2026-11-24/510300_20261124_2XJH.pdf", CSI + "000300_Index_Methodology_cn.pdf"),
     "510500.SS": ("中证500指数", "000905", SSE + "2026-03-20/512400_20260320_AS8X.pdf", CSI + "000905factsheet.pdf"),
@@ -62,7 +63,7 @@ def etf_coverage(bundle):
     from .providers.etf_series import SERIES, receipt, series_summary, validate
     from .cache import DataUnavailable
     reference = TRACKING.get(symbol)
-    reviewed = REVIEWED
+    reviewed = "2026-12-30" if symbol == "510880.SS" else REVIEWED
     tracking = m.get("tracking") or {}
     if (not reference and tracking.get("fund") == symbol.split(".")[0]
             and (tracking.get("name"), tracking.get("index")) == (name, code)

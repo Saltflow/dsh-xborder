@@ -583,19 +583,18 @@ def _standard_report(company, peers, settings, profile=None):
         payload = reit_workbench.load(_report_options(company, settings), company)
         return payload, reit_report.render_reit_report(payload)
 
-    from .cli import _bundle_json
+    from .cli import report_result
     from .pipeline import build_bundle
-    from .report import render_report
 
     options = {"export_profile": profile} if profile is not None else {}
     bundle = build_bundle(company, settings, auto_peers=peers, **options)
-    payload = _bundle_json(bundle)  # Prepares the workbench used by the renderer.
+    payload, markdown = report_result(bundle)
     if profile is not None:
         from .export_profile import audit, disclosure
 
         payload["profile_audit"] = audit(payload, profile)
-        return payload, render_report(bundle) + "\n\n" + disclosure(payload["profile_audit"])
-    return payload, render_report(bundle)
+        return payload, markdown + "\n\n" + disclosure(payload["profile_audit"])
+    return payload, markdown
 
 
 def _identity(company):
@@ -667,6 +666,18 @@ def export(request: ExportRequest) -> ExportResult:
             raise ExportError("error", "override_not_applied", "导出原件与请求配方不一致")
         json_text = json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False)
         markdown = report.replace("\r\n", "\n").encode("utf-8")
+        if payload.get("research", {}).get("capability") == "scenario_grid":
+            from .export_grid import project_grid
+            raw = json_text.encode("utf-8")
+            envelope = project_grid(raw, markdown)
+            _require(product == envelope["product"] and symbol == envelope["symbol"]
+                     and company.price_currency == envelope["currency"], "导出身份不符")
+            published = publish_package(envelope, markdown=markdown, raw=raw,
+                                        json_path=request.json_path, out_path=request.out_path)
+            result = _result("ok", product, symbol, warnings=published["warnings"])
+            result.receipt.update(schema=envelope["schema"], reference=False,
+                                  envelope_sha256=published["envelope_sha256"])
+            return result
         standalone = payload.get("schema_version") == "reference-report-1"
         fund = symbol in FUNDS and not (symbol == "508091" and payload.get("schema_version") == "reit-valuation-3")
         if (fund or standalone or (symbol in ROUTES and product != "reit")
@@ -713,6 +724,7 @@ def export(request: ExportRequest) -> ExportResult:
             result.receipt["caveats"] = notices
         if profile is not None:
             result.receipt["profile_hash"] = envelope["profile_audit"]["profile_hash"]
+            result.receipt["envelope_sha256"] = published["envelope_sha256"]
         return result
     except QuoteUnavailable as exc:
         failure = exc.failure(symbol)

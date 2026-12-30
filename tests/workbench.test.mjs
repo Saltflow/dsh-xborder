@@ -1461,6 +1461,38 @@ test('terminal summary only describes valid explicit valuation modes', () => {
   }
 })
 
+test('domestic ETF controls, prices and plot inputs follow the selected Python model', () => {
+  const result = spawnSync(python, ['-B', '-c', `import json, tempfile
+from pathlib import Path
+from pytest import MonkeyPatch
+from tests.test_fund_coverage import etf
+from xborder.cli import _bundle_json
+from xborder.index_workbench import launch
+from xborder.workbench import calculate
+with tempfile.TemporaryDirectory() as tmp, MonkeyPatch.context() as patch:
+    pe = launch(_bundle_json(etf.__wrapped__(patch, Path(tmp))))
+    req = pe["workbench"]["recipe"]
+    print(json.dumps([calculate(calculate(dict(req, model_id=k, action="defaults"))["recipe"])
+                      for k in pe["workbench"]["catalog"]]))`], {
+    encoding:'utf8', env:{...process.env, PYTHONPATH:'engine', PYTHONUTF8:'1'},
+  })
+  assert.equal(result.status, 0, result.stderr)
+  const models = JSON.parse(result.stdout)
+  assert.equal(models.length, 3)
+  for (const data of models) {
+    const w = data.workbench, summary = host.summarize(data)
+    const tree = harness().render('ValuationWorkbench', {workspace:w, summary, onResult(){}, onDirty(){}})
+    assert.equal(summary.terminalBasis, w.model.name)
+    assert.ok(text(tree).includes(summary.buyPrice.toFixed(4)))
+    assert.doesNotMatch(text(tree), /高级假设|每股现金/)
+    for (const p of w.model.parameters) assert.ok(text(tree).includes(p.label))
+    const charts = nodes(tree).filter(n => n.type?.name === 'KpiLineChart')
+    assert.equal(charts.length, 2)
+    assert.equal(charts[0].props.points.find(p => p.x === .07).value, summary.buyPrice)
+    assert.deepEqual(Array.from(charts[1].props.points, p => p.value), w.traces.base.years.map(y => y.cash_per_share))
+  }
+})
+
 test('controls display active parameters and Python hurdle values', () => {
   const h = harness()
   const tree = h.render('ValuationWorkbench', { workspace, summary, onResult() {}, onDirty() {} })

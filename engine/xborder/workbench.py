@@ -477,6 +477,9 @@ def independent_project_returns(bundle, request):
 
 
 def calculate(request):
+    if str(request.get("model_id")).startswith("index_"):
+        from .index_workbench import calculate as calculate_index
+        return calculate_index(request)
     if request.get("model_id") == "reit":
         from .reit_workbench import calculate as calculate_reit
         return calculate_reit(request)

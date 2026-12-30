@@ -2759,7 +2759,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function KpiLineChart({ points, unit, label }) {
+    function KpiLineChart({ points, unit, label, digits = 2 }) {
       const clean = points || []
       const valid = clean.filter(point => finite(point.value) !== null)
       if (valid.length < 2) return null
@@ -2778,7 +2778,7 @@ window.__ModuleLoader__.load({
         pad.top + ((max - value) / span) * (height - pad.top - pad.bottom)
       const path = linePath(clean.map((point, index) => ({ x: x(index), y: finite(point.value) === null ? NaN : y(Number(point.value)) })))
       const display = (value) =>
-        finite(value) === null ? '—' : unit === '%' ? `${(Number(value) * 100).toFixed(1)}%` : Number(value).toFixed(2)
+        finite(value) === null ? '—' : unit === '%' ? `${(Number(value) * 100).toFixed(1)}%` : Number(value).toFixed(digits)
       return h(
         'svg',
         {
@@ -3917,6 +3917,8 @@ window.__ModuleLoader__.load({
         try {
           const file = event.target.files?.[0]; if (!file) return
           const imported = JSON.parse(await file.text())
+          if (output.index_start && imported.snapshot?.data?.target?.company !== summary.symbol)
+            throw new Error('基金代码不一致，请先选择对应基金')
           if (imported.model_version !== editor.recipe.model_version) throw new Error('模型版本不一致，请重新研究')
           if (imported.action === 'project_returns') throw new Error('独立项目收益预览不能导入为当前估值；请在当前快照输入项目资料')
           // Server validation before adoption; importing computes the exported experiment.
@@ -3960,6 +3962,58 @@ window.__ModuleLoader__.load({
         h('table', { className: 'xb-table' },
           h('thead', null, h('tr', null, ...headers.map((x,i) => h('th', { key: i }, x)))),
           h('tbody', null, ...rows.map((row,i) => h('tr', { key: i }, ...row.map((x,j) => h('td', { key: j }, x)))))))
+      const index = output.index_start && output.recipe.snapshot.data.index
+      const money = v => Number.isFinite(v) ? v.toFixed(4) : '—'
+      const percent = v => editNumber(Number((v * 100).toFixed(4))) + '%'
+      function indexHeader() {
+        const discount = output.hurdle
+        const years = output.traces[active].years
+        const last = years.at(-1)
+        const v = output.traces[active].discounts[String(discount)]
+        const ddm = output.model.id === 'index_ddm'
+        const byBook = output.model.id === 'index_pb'
+        const exit = byBook ? '净资产 ' + money(last.book) + ' × PB ' + money(v.pb)
+          : '盈利 ' + money(last.eps) + ' × PE ' + money(v.pe)
+        return h('section', { className: 'xb-business xb-index', 'aria-label':'指数估值' },
+          h('div', { className:'xb-business-heading' }, h('h2', null, index.index_name + ' · ' + output.model.name),
+            h('span', null, '现价 ¥' + money(summary.currentPrice) + ' · ' + summary.asOf)),
+          h('p', {className:'xb-business-lead'}, names[active] + '情景下，第' + years.length + '年每份' +
+            (ddm ? '分红 ' + money(last.cash_per_share) + ' 元，此后分红按 ' + percent(output.recipe.parameters[active].terminal_growth) + ' 永续增长。'
+              : exit + '，预计卖出价 ' + money(v.residual) + ' 元。')),
+          dirty && h('p', {className:'xb-assumption-pending'}, '尚未计算，当前结果和报告仍对应上次已计算假设。'),
+          h('h3', {className:'xb-business-rate'}, '按 ' + percent(discount) + ' 折现的每份现值（元）'),
+          h('div', {className:'xb-business-values'}, ...scenarios.map(sc => h('button', {key:sc, type:'button',
+            'aria-pressed': active === sc, onClick: () => setActive(sc)}, h('small',null,names[sc]),
+            h('strong', null, '¥' + money(output.prices[sc][String(discount)]))))),
+          h('p', {className:'xb-index-sum'}, names[active] + ' · 分红现值 ' + money(v.dividends) +
+            (ddm ? ' + 后续分红现值 ' : ' + 卖出现值 ') + money(v.terminal_pv) + ' ≈ ' + money(v.price) + ' 元/份'),
+          h('details', null, h('summary',null,'起点与七年历史 · ' + index.as_of + ' 配对价 ¥' + money(index.anchor)
+            + ' · PE ' + index.pe + ' · PB ' + index.pb + ' · 股息率 ' + percent(index.dividend_yield)),
+            h('p',null,'起点每份盈利 ' + money(output.index_start.eps) + '，每份净资产 ' + money(output.index_start.book) +
+              '。指数盈利按年均点位除以年均 PE 估计，历史 ROE 为 PB/PE。'),
+            table(['年度','样本日','指数盈利','PE','PB','ROE'], index.annual.map(y =>
+              [y.year, y.sample_days, money(y.eps), money(y.pe), money(y.pb), percent(y.roe)])),
+            h('p',null,output.recipe.snapshot.data.quality.evidence.summary)),
+          h('small',null,'分红采用成分股派息代理，未扣费税和跟踪误差。缺少历史派息率和自由现金流序列。'))
+      }
+      function indexDetails() {
+        const tr = output.traces[active]
+        const v = tr.discounts[String(output.hurdle)]
+        const ddm = output.model.id === 'index_ddm'
+        const rates = Object.keys(tr.discounts).map(Number).sort((a,b) => a-b)
+        return h('div', {className:'xb-index-details'},
+          h('h3',null,output.model.name + ' · 已计算的今日价值（元/份）'),
+          table(['情景',...rates.map(percent)],scenarios.map(sc => [names[sc],...rates.map(r => money(output.prices[sc][String(r)]))])),
+          h('h3',null,names[active] + ' · ' + percent(output.hurdle) + ' 逐年推导（元/份）'),
+          table(['期间','期初净资产','盈利','增速','期初 ROE','派息率','分红','分红现值','期末净资产'],tr.years.map((y,i) =>
+            [y.year,money(y.opening),money(y.eps),percent(y.growth),percent(y.roe),percent(y.payout),money(y.cash_per_share),money(v.pv[i]),money(y.book)])),
+          h('p',null,(ddm ? '后续分红在期末的价值 ' : '期末售价 ') + money(v.residual) + ' 元，折现后 ' + money(v.terminal_pv) +
+            ' 元。对应 PE ' + money(v.pe) + ' 倍，PB ' + money(v.pb) + ' 倍，末年盈利 / 期末净资产 ' + percent(v.end_roe) + '。'),
+          h('div',{className:'xb-index-plots'},
+            ...[['折现率与今日价值', rates.map(r=>({x:r,period:percent(r),value:tr.discounts[String(r)].price}))],
+              ['逐年分红', tr.years.map(y=>({period:y.year,value:y.cash_per_share}))]].map(([label,points]) =>
+              h('div',{key:label},h('h3',null,label + '（元/份）'),h(KpiLineChart,{label,points,digits:5,unit:'元/份'})))))
+      }
       const mineral = editor.recipe.model_id === 'mineral_mining'
       const solid = mineral || editor.recipe.model_id === 'coal'
       const reserveKey = mineral ? 'mineral_reserve_inputs' : 'coal_reserve_inputs'
@@ -4177,10 +4231,11 @@ window.__ModuleLoader__.load({
             view.reference ? h('p', { className: 'xb-reference' }, `基期实际 ${editNumber(view.reference.latest)} ${view.unit} · ${view.reference.points?.at(-1)?.period || ''}`) : null,
             h('details', { className: 'xb-reference' }, h('summary', null, '历史参考与默认依据'),
               ...scenarios.map(sc => h('p', { key: `default-${sc}` }, `${names[sc]}：${format(editor.defaults[sc][p.key], p)} ${view.unit}`)),
-              h('pre', null, JSON.stringify(editor.origins, null, 2))),
+              index ? h('p',null,editor.origins[p.key]) : h('pre', null, JSON.stringify(editor.origins, null, 2))),
           )
       }
       return h('fieldset', { className: 'xb-section xb-workbench', disabled, style: { border: 0, padding: 0, minWidth: 0 } },
+        index && indexHeader(),
         business ? h('section', { className: 'xb-business', 'aria-label': '这门生意' },
           h('div', { className: 'xb-business-heading' }, h('h2', null, '这门生意'),
             h('span', null, `现价 ${price(business.current_price, business.price_currency)}`,
@@ -4223,7 +4278,7 @@ window.__ModuleLoader__.load({
             dirty ? h('button', { type: 'button', onClick: undoDraft },
               '撤销待算修改') : null,
             h('span', { role: 'status' }, message || (dirty ? '有改动待计算。上方现值和情景说明对应上次计算。' : '')))) : null,
-        h(business ? 'details' : 'div', { className: business ? 'xb-research-details xb-model-details' : '' },
+        h(business ? 'details' : 'div', { className: business ? 'xb-research-details xb-model-details' : index ? 'xb-index-editor' : '' },
         business ? h('summary', null, '估值工作台 · 模型、逐年假设与折现明细') : h('h2', null, '估值工作台'),
         business?.sources && h('details', null, h('summary', null, '经营假设的原始资料'),
           ...Object.values(business.sources).filter(s => typeof s === 'string').map((source,i) => {
@@ -4250,12 +4305,13 @@ window.__ModuleLoader__.load({
         h('details', { className: 'xb-formulas' }, h('summary', null, `${editor.model.name}：公式与口径`),
           ...editor.model.formulas.map((formula,i) => h('p', { key: i }, formula)),
           h('p', null, `所需输入：${editor.model.required}`)),
+        index && h('p',{className:'xb-industry-note'},editor.origins[editor.model.parameters[0].key]),
         h('div', { className: 'xb-scenario-tabs', role: 'tablist', 'aria-label': '编辑情景' },
           ...scenarios.map(sc => h('button', { key: `edit-${sc}`, role: 'tab', 'aria-selected': active === sc,
             onClick: () => setActive(sc) }, names[sc]))),
         h('p', { className: 'xb-industry-note' }, '滑块用于快速调整，数值框可输入范围外的假设。修改后点击计算；不会自动排序或改变其他情景。'),
         h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => !advanced.has(p.key)).map(parameterCard)),
-        h('details', { className: 'xb-advanced' }, h('summary', null, '高级假设 · 税费、融资与终值'),
+        !index && h('details', { className: 'xb-advanced' }, h('summary', null, '高级假设 · 税费、融资与终值'),
           h('div', { className: 'xb-parameter-list' }, ...editor.model.parameters.filter(p => advanced.has(p.key)).map(parameterCard))),
         solid ? h('details', { className: 'xb-project-editor', open: true },
           h('summary', null, solidLabel + '有限储量与其他分部现金计划'),
@@ -4294,7 +4350,8 @@ window.__ModuleLoader__.load({
                 : h('p', null, '当前情景没有可展示的项目收益结果。')) : null,
           ),
         )),
-        h('label', null, '折现率 hurdle（%，逗号分隔） ', h('input', { value: rates, onChange: e => { changed(); setRates(e.target.value) } })),
+        index && h('p',{className:'xb-industry-note'}, '可追加比较折现率，保留 ' + [summary.hurdles.sell, output.hurdle, summary.hurdles.sensitivity].map(percent).join('、') + ' 作为参照。'),
+        h('label', null, index ? '折现率（%，逗号分隔） ' : '折现率 hurdle（%，逗号分隔） ', h('input', { value: rates, onChange: e => { changed(); setRates(e.target.value) } })),
         editor.recipe.model_id === 'statement' ? h('details', { className: 'xb-advanced' },
           h('summary', null, '经营 ROIC 拆解与 FCFF 估值对照'),
           h('p', null, '历史 ROIC = 税后经营利润 ÷ 平均经营投入资本 = 税后经营利润率 × 投入资本周转。请填写同币种、同期间、同合并范围的真实数据及来源；不能把归母 ROE 当 ROIC。此对照不替换主估值。'),
@@ -4355,7 +4412,7 @@ window.__ModuleLoader__.load({
             scenarios.map(sc => { const v = taxResult.scenarios?.[sc];
               return [names[sc], ...displayedRates.map(r => price(v?.after_domestic_prices_quote?.[String(r)], currency)), pct(v?.after_domestic_irr)] }))
             : h('p', null, taxResult?.reason || '尚未计算税后情景。')) : null,
-        hasCompanyPrices ? h('div', { className: 'xb-company-valuation' },
+        index ? indexDetails() : hasCompanyPrices ? h('div', { className: 'xb-company-valuation' },
         h('h3', null, `${dividendLabel(summary) || '已计算的今日价值'}（${currency}）`),
         h('p', null, `市场现价 ${price(summary.currentPrice, currency)}。所有下方结果对应上次成功计算。${dividendLabel(summary) ? '仅折现计划分配的现金；未计其余留存资产。' : output.traces.base?.basis === 'fcff' ? '企业现金流代理折现率，不是股东IRR。' : '按模型每股股东现金流折现。'}`),
         table(['情景', ...displayedRates.map(r => `${(r*100).toFixed(2)}%`)], scenarios.map(sc =>
@@ -5967,13 +6024,13 @@ window.__ModuleLoader__.load({
                     h(
                       'p',
                       { className: 'xb-company-meta' },
-                      `${summary.symbol || ''} · ${t('currency', { currency: summary.currency || '—' })}`,
+                      result.workbench?.index_start ? summary.symbol + ' · 人民币 / 份' : `${summary.symbol || ''} · ${t('currency', { currency: summary.currency || '—' })}`,
                     ),
                   ),
                   h(
                     'div',
                     { className: 'xb-company-actions' },
-                    h(
+                    !result.workbench?.index_start && h(
                       'div',
                       { className: 'xb-peer-count' },
                       h('strong', null, String(summary.peers?.length || 0)),
@@ -5994,8 +6051,8 @@ window.__ModuleLoader__.load({
                   key: `${result.workbench.recipe.snapshot.id}:${researchEpoch}`, workspace: result.workbench, summary, disabled: busy, dirty: experimentDirty,
                   onResult: setResult, onDirty: setExperimentDirty,
                 }) : null,
-                experimentDirty && !result.workbench?.business ? h('p', { role: 'status', className: 'xb-warning' }, '尚未计算：下方价格、图表、PDF仍对应上次成功计算的假设。') : null,
-                h(result.workbench?.business ? 'details' : 'div', {
+                experimentDirty && !result.workbench?.business && !result.workbench?.index_start ? h('p', { role: 'status', className: 'xb-warning' }, '尚未计算：下方价格、图表、PDF仍对应上次成功计算的假设。') : null,
+                !result.workbench?.index_start && h(result.workbench?.business ? 'details' : 'div', {
                   className: result.workbench?.business ? 'xb-research-details xb-charts-details' : 'xb-analysis' },
                 result.workbench?.business ? h('summary', null, '历史、同行与估值图表') : null,
                 h(Verdict, { summary, t, language }),
@@ -6248,7 +6305,12 @@ window.__ModuleLoader__.load({
 .xb-business { padding: clamp(14px, 3vw, 26px); border: 1px solid var(--dsw-alias-border-l1, #d5dbe1); border-radius: 15px; }
 .xb-business-heading, .xb-business-action { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .xb-business-heading { justify-content: space-between; }
-.xb-business h2, .xb-business h3 { margin: 0; }
+.xb-business h2, .xb-index-sum { font-weight:600; font-variant-numeric:tabular-nums; }
+.xb-index-plots { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,380px),1fr)); gap:16px; }
+.xb-index-details h3 { margin:20px 0 8px; }
+.xb-index-details td { font-variant-numeric:tabular-nums; }
+.xb-index small { color:var(--dsw-alias-text-secondary,#62718c); }
+.xb-business h3 { margin: 0; }
 .xb-business h2 { font-size: 18px; }
 .xb-business h3 { font-size: 13px; }
 .xb-business h3.xb-business-rate { margin-bottom: 6px; font-size: 12px; }
@@ -6742,6 +6804,9 @@ window.__ModuleLoader__.load({
   .xb-print-area, .xb-print-area * { visibility: visible !important; }
   .xb-print-area { display: block; position: absolute; left: 0; top: 0; width: 100%; max-width: none; padding: 0; }
   .xb-print-area .xb-print-business { display: block; }
+  .xb-print-area .xb-index-editor > :not(.xb-index-details) { display: none !important; }
+  .xb-print-area .xb-index-details .xb-table :is(td, th) { padding:4px; font-size:10px; white-space:normal; }
+  .xb-print-area .xb-index-plots { break-inside:avoid; }
   .xb-print-area .xb-business-action, .xb-print-area .xb-business-sentence,
   .xb-print-area .xb-business-values, .xb-print-area .xb-assumptions, .xb-print-area .xb-assumption-pending, .xb-print-area .xb-other-assumptions,
   .xb-print-area .xb-model-details > :not(.xb-company-valuation), .xb-print-area .xb-research-details > summary { display: none !important; }
