@@ -1,9 +1,8 @@
 """Offline CICT evidence and valuation gates."""
-from datetime import datetime
 import json
+from datetime import datetime
 
 import pytest
-
 from xborder import sg_reit as sg
 from xborder.cache import Cache, CachedResponse
 from xborder.cli import main
@@ -131,3 +130,58 @@ def test_manager_holder_disclosure_keeps_capital_notice_anchor(pages):
     assert observed["notice_ids"][-1] == "2635852"
     notice.payload = notice.payload.replace(title, "Issue of New Units")
     assert "公告列表变动" in feed.observe(Cache(offline=True))["failure"]
+
+
+def test_sgx_directory_and_payment_replacements(pages, monkeypatch):
+    rows, bodies = [], {}
+    for key in feed.SG_NOTICES + [k for group in feed.SG_PAID for k in group] + sorted(feed.SUPERSEDED):
+        release = key in feed.SG_NOTICES
+        day = "11-23" if release else "08-12" if key in feed.SG_PAID[0] else "04-30"
+        url = f"https://links.sgx.com/1.0.0/corporate-announcements/{key}/" + "a"*64
+        rows.append(dict(document_id=key, url=url, published_at=f"2026-{day}T07:08:00+08:00",
+                         title="Announcement", isin="SG1M51904654", type="General" if release else "Capital Distribution"))
+        if release or key in feed.SUPERSEDED:
+            continue
+        i = int(key in feed.SG_PAID[1])
+        j = feed.SG_PAID[i].index(key)
+        amount = (("0.0005", "0.0019", "0.018"), ("0.0006", "0.0027", "0.0365"))[i][j]
+        values = {
+            "Security": "CAPITALAND INTEGRATED COMM TR - SG1M51904654 - C38U",
+            "status": ("New", "Replacement")[i],
+            "Payment Type": ("Tax Not Applicable", "Tax Exempted", "Payment Rate in Gross")[j],
+            "Gross Rate Status": "Actual Rate",
+            "Dividend/ Distribution Period": ("29/04/2026 TO 30/06/2026", "01/01/2026 TO 28/04/2026")[i],
+            "Ex Date": ("19/08/2026", "27/04/2026")[i],
+            "Pay Date": ("25/09/2026", "08/06/2026")[i], "Gross Rate (Per Share)": "SGD "+amount,
+        }
+        html = "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in values.items())
+        bodies[url] = CachedResponse(url, "2026-12-13T05:00:00+00:00", 200, html, False, "a"*64)
+    data = dict(symbol=feed.KEY, start="2026-04-01", retrieved="2026-12-13T14:50:00+08:00", rows=rows)
+    monkeypatch.setenv("XBORDER_SGX_DISCLOSURES", json.dumps(data))
+    bodies.update({pages[k].url: pages[k] for k in ("quote", "exchange")})
+    monkeypatch.setattr(Cache, "get_text", lambda self, url: bodies[url])
+
+    def run():
+        return sg.evaluate(feed.observe(Cache(offline=True)))
+
+    result = run()
+    assert result["status"] == "ok" and "六份分派原文" in sg.report(result)
+    response = bodies[rows[3]["url"]]
+    response.payload = response.payload.replace("0.0005", "0.0006")
+    assert run()["price"] is None
+    response.payload = response.payload.replace("0.0006", "0.0005")
+    for change in (dict(symbol="G3B.SI"), dict(retrieved="2026-12-12T21:50:00+08:00")):
+        monkeypatch.setenv("XBORDER_SGX_DISCLOSURES", json.dumps({**data, **change}))
+        assert "SGX 公告窗口" in run()["quality"]["reason"]
+    new = dict(rows[0], document_id="A"*16, title=feed.HOLDER+"Fund",
+               url=rows[0]["url"].replace(rows[0]["document_id"], "A"*16))
+    rows.insert(0, new)
+    monkeypatch.setenv("XBORDER_SGX_DISCLOSURES", json.dumps(data))
+    assert run()["status"] == "ok"
+    new["title"] = "Issue of new units"
+    monkeypatch.setenv("XBORDER_SGX_DISCLOSURES", json.dumps(data))
+    assert "SGX 公告列表变动" in run()["quality"]["reason"]
+    rows.pop(0)
+    rows.pop(3)
+    monkeypatch.setenv("XBORDER_SGX_DISCLOSURES", json.dumps(data))
+    assert "SGX 分派变动" in run()["quality"]["reason"]

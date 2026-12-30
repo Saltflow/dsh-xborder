@@ -1,14 +1,16 @@
 """Explicit, revocable references for 518660 and the SGD distributing G3B class."""
+import re
 from copy import deepcopy
 from datetime import date, datetime
 from math import isclose
-import re
 from zoneinfo import ZoneInfo
 
 from .cache import DataUnavailable
 from .fund_coverage import coverage, coverage_text, positive
 from .models import Assumptions, ReportBundle
-from .providers import gold_etf as gold, overseas_etf as foreign
+from .providers import gold_etf as gold
+from .providers import overseas_etf as foreign
+from .providers import sg_income
 from .providers.etf_series import receipt, require
 
 SG = "G3B.SI"
@@ -76,6 +78,19 @@ def sg_values(t, e, result, rates):
             and e["index_code"] == "STI" and e["request_code"] == idx["symbol"] == "^STI",
             "G3B 派息柜台、分派单位、币种或 STI 身份冲突")
     require(idx.get("half_day_end") == tick.get("half_day_end"), "基金与指数收市时段不一致")
+    alternate = tick.get("fallback") == "sgx_amova_sina"
+    if alternate:
+        manager = e["manager"]
+        payout = manager["distribution_sheet"]
+        source(payout, payout["source"], day)
+        sg_income.verify_actions(manager["actions"], day, e["payments"])
+        require(tick["sgx_close"] and tick["reason"] and payout["source"].split("?")[0] == sg_income.SHEET
+                and payout["payments"] == e["distributions"] and idx["close_time"] == tick["close_time"]
+                and idx["observations"][foreign.STI_YIELD["observed"]] == e["yield_close"]
+                and idx["observations"][str(day)] == e["close"]
+                and date.fromisoformat(idx["first_day"]) <= date.fromisoformat(foreign.STI_YIELD["observed"])
+                and datetime.fromisoformat(idx["retrieved"]) >= datetime.fromisoformat(idx["close_time"]),
+                "STI 日线、SGX 柜台或 Amova 分派核对失败")
     for row in (idx, tick):
         if row is tick and "sgx_close" in tick:
             from .providers.sg_close import verified
@@ -84,7 +99,7 @@ def sg_values(t, e, result, rates):
             require(receipt["row"]["close"] == tick["price"] and receipt["cutoff"] == tick["close_time"]
                     and all(tick[k] == receipt[k] for k in ("retrieved", "sha256")), "交易所收盘证据不一致")
         else:
-            source(row, foreign.CHART.format(symbol=row["symbol"]), day)
+            source(row, sg_income.SINA if alternate else foreign.CHART.format(symbol=row["symbol"]), day)
         if "next_session_tick" in row:
             later = datetime.fromisoformat(row["next_session_tick"])
             require(row is idx and "sgx_close" in tick and idx["close_time"] == tick["close_time"]
@@ -108,11 +123,18 @@ def sg_values(t, e, result, rates):
     require(tick["observed"] == e["observed"] == str(day) and tick["price"] == t.current_price
             and idx["sha256"] == e["history_sha256"] and positive(e["close"]), "基金与指数报价错期")
     years = {str(y) for y in range(day.year-7, day.year)}
+    # The two dated index closes, not historical growth, determine the distribution cap.
+    # Report partial coverage only for the SGX + Amova reference. Yahoo retains its history gate.
+    if alternate:
+        first = date.fromisoformat(idx["first_day"])
+        years = {y for y in years if int(y) >= first.year}
+        if first.month > 1:
+            years.discard(str(first.year))
     require(set(e["close_days"]) == set(e["year_ends"]) == years and all(
         60 <= e["close_days"][y] <= 262 and date.fromisoformat(d).strftime("%Y-%m") == y+"-12"
         and positive(v) for y, (d, v) in e["year_ends"].items()), "STI 缺七年合格收盘历史")
-    require(e["payments"] == foreign.PAYMENTS and e["distributions"] ==
-            {d: r["amount"] for d, r in foreign.PAYMENTS.items()} and e["ttm"] == sum(e["distributions"].values())
+    require((alternate or e["payments"] == foreign.PAYMENTS) and e["distributions"] ==
+            {d: r["amount"] for d, r in e["payments"].items()} and e["ttm"] == sum(e["distributions"].values())
             and all(0 <= (day-date.fromisoformat(d)).days < 365 for d in e["distributions"]),
             "近一年两笔派息与 SGX 公告不符或已过期")
     m, sheet = e["manager"], e["yield_sheet"]
@@ -148,9 +170,14 @@ def checked(bundle):
     limits.append("仅供参考，不能代表完整内在价值或保证交易收益")
     reject = REJECT + (["缺七年价格、近一年分派或有效指数股息率", "股息率超过 45 天或跟踪期末超过 92 天"]
                        if sg else ["官方单位净值、Au99.99 或基金收盘缺失、非正或错期"])
+    if sg and e.get("quote", {}).get("fallback") == "sgx_amova_sina" and "index_quote" in e:
+        tick, idx = e["quote"], e["index_quote"]
+        limits.insert(0, f"{tick.get('reason')}，改用 SGX 收盘与公告、Amova 实派及新浪 STI 日线（截至 {tick.get('observed')}）。"
+                      f"指数仅从 {idx.get('first_day')} 起，缺七年完整历史，仅按月报日和报价日指数折算分派上限，不推算增长")
+        reject[-2] = "缺月报日或报价日指数、近一年实派或份额变动核验"
     keys = ("quote", "index_quote", "manager", "yield_sheet") if sg else ("identity", "quote_source", "nav_source", "gold_source")
     sources = {k: e[k] for k in keys if isinstance(e.get(k), dict)}
-    if sg and e.get("payments") == foreign.PAYMENTS:
+    if sg and isinstance(e.get("payments"), dict):
         sources.update(e["payments"])
     result, missing, values = {}, [], {}
     try:
@@ -225,7 +252,13 @@ def report(b):
         m, s = e["manager"], e["yield_sheet"]
         if "sgx_close" in e["quote"]:
             from .providers.sg_close import close_label
-            lines.append(f"基金用 {close_label(e['quote']['sgx_close'])}，按 TEK 交易日历核对。Yahoo 仅提供分派和历史资料。")
+            lines.append(f"基金用 {close_label(e['quote']['sgx_close'])}，按 TEK 交易日历核对。")
+            if "distribution_sheet" in m:
+                source_row = m["distribution_sheet"]
+                lines += [f"[管理人分派表]({source_row['source']}) {source_row['retrieved']}",
+                          "STI 使用 SGX 会话收盘时间标示日期，新浪日线不含末笔时刻。"]
+            else:
+                lines.append("Yahoo 仅提供分派和历史资料。")
         if "next_session_tick" in e["index_quote"]:
             lines.append("STI 使用同日已完成的历史日线，时间为市场收市时刻，已剔除后续盘中数据。")
         if "closing_bar" in e["index_quote"]:
@@ -241,7 +274,7 @@ def report(b):
                    for row in (e["quote"], e["index_quote"])):
                 lines.append("按报价日核对半日市日历 " + foreign.SGX_HOLIDAY_NOTICE)
         lines += [f"SGX G3B 派息类，SG1X52941694。基金 {e['quote']['close_time']}，STI {e['index_quote']['close_time']}。",
-                  "STI 七个年度的收盘样本数 / 年末点位（仅作历史门槛） " +
+                  ("STI 可用历史样本数 / 年末点位 " if "distribution_sheet" in m else "STI 七个年度的收盘样本数 / 年末点位（仅作历史门槛） ") +
                   "、".join(f"{y} 年 {n} / {e['year_ends'][y][1]:.2f}" for y, n in e["close_days"].items()),
                   f"{POLICY}，指数分红点数不变，用 {s['observed']} 股息率 {s['dividend_yield']:.2%} "
                   f"× {e['yield_close']:.2f} ÷ {e['close']:.2f}，得估算股息率 {r['rebased_yield']:.4%}。",

@@ -2,7 +2,6 @@
 from datetime import date, datetime
 
 import pytest
-
 from xborder import etf_lookthrough as model
 from xborder.cli import _bundle_json
 from xborder.config import Settings
@@ -208,6 +207,7 @@ def partial(monkeypatch, key):
 @pytest.mark.parametrize("key,weight,verified", [("520550.SS", .264835, .235117), ("588510.SS", .633629, .633629)])
 def test_partial_earnings_reference(monkeypatch, key, weight, verified):
     import json
+
     from xborder import __version__
     from xborder.export import ExportError, project_envelope
 
@@ -289,6 +289,7 @@ def test_partial_invalidations(monkeypatch, key, path, value):
 @pytest.mark.parametrize("code", ["520550", "588510.SS"])
 def test_quote_failure_replaces_old_thresholds(monkeypatch, tmp_path, code):
     import json
+
     from xborder import cli
 
     def unavailable(*args):
@@ -303,3 +304,49 @@ def test_quote_failure_replaces_old_thresholds(monkeypatch, tmp_path, code):
     assert data["quality"]["grade"] == "C" and not data["etf_metrics"] and not data["valuations"]
     assert data["message"] in md.read_text(encoding="utf-8") and "报价来源失败" in data["message"]
     assert all(b"98765" not in p.read_bytes() for p in (md, raw))
+
+
+def test_component_events_original_prices_and_dual_currency():
+    row = {"code": "00390"}
+    bar = ["2026-09-30", "4", "3.22", dict(cqr="2026-09-30", FHcontent="中期息0.06374人民币;相当于0.07366港元;")]
+    payload = {"code": 0, "data": {"hk00390": {"day": [bar]}}}
+    feed.tencent_events(None, row, payload)
+    assert row["close"] == 3.22 and row["dividends"] == [["2026-09-30", .07366]]
+    bar[-1]["FHcontent"] = "中期息0.06374人民币"
+    with pytest.raises(feed.DataUnavailable):
+        feed.tencent_events(None, row, payload)
+    with pytest.raises(TypeError):
+        feed.tencent_events(None, {"code": "00391"}, payload)
+
+
+def test_halt_requires_complete_exchange_days_and_matching_instrument(monkeypatch):
+    days = ["2026-02-06", "2026-02-09", feed.AS_OF]
+    monkeypatch.setattr(feed, "mainland_days", lambda: set(days))
+    def fetch(cache, row, tag, url, params, ref):
+        row[tag] = source(url, **params)
+        return {"result": {"data": [dict(SECURITY_CODE="300442", SECUCODE="300442.SZ",
+                SUSPEND_START_TIME=days[0]+" 09:30:00", SUSPEND_END_TIME=days[1]+" 15:00:00")]}}
+    monkeypatch.setattr(feed, "source", fetch)
+    row = dict(code="300442")
+    bar = [feed.AS_OF, 1, 2, dict(cqr=feed.AS_OF, FHcontent="10派3元转4股")]
+    feed.tencent_events(None, row, dict(code=0, data={"sz300442": dict(day=[bar])}))
+    assert row["sessions"] == 1 and row["suspension"]["days"] == days[:2]
+    assert row["split_events"] == [[feed.AS_OF, 1.4]] and row["dividends"] == [[feed.AS_OF, .3]]
+    for field, bad in (("end", days[0]+" 15:00:00"), ("security", "300502.SZ"), ("days", days[:1])):
+        with pytest.raises(feed.DataUnavailable):
+            feed.check_halt(dict(row, suspension=dict(row["suspension"], **{field: bad})), days[-1:])
+
+
+def test_qq_provenance_in_report_and_replay(monkeypatch):
+    b = partial(monkeypatch, "520550.SS")
+    e = b.quality["evidence"]["inputs"]
+    row = e["components"][0]
+    row["market"] = source(feed.KLINE, **feed.tencent_request(row["code"]))
+    row["session_dates"] = sorted(str(d.date()) for d in feed.exchange_calendar(
+        "XHKG", 2026)[0].sessions_in_range(feed.WINDOW, feed.AS_OF))
+    monkeypatch.setattr(model, "observe", lambda cache, code: e)
+    b = model.build(b.target, type("Cache", (), {"manifest": lambda self: []})(), Settings(), reference=True)
+    assert "腾讯不复权" in render_report(b)
+    assert "腾讯不复权" in _bundle_json(b)["quality"]["limitations"][1]
+    b.quality["evidence"]["inputs"]["components"][0]["market"]["params"] = feed.tencent_request("00152")
+    assert "scenarios" not in _bundle_json(b)["etf_metrics"]

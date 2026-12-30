@@ -1,8 +1,8 @@
 """CICT distribution and ex-distribution asset sensitivity, in SGD per trust unit."""
+import re
 from copy import deepcopy
 from datetime import datetime, timedelta
 from decimal import Decimal
-import re
 
 from .cache import Cache, DataUnavailable
 from .fund_coverage import coverage, coverage_text, positive
@@ -27,13 +27,23 @@ def validate(e, now):
         urls["quote"] = proof["url"]
         require(e["quote"]["price"] == proof["row"]["close"] and e["quote"]["observed"] == proof["cutoff"]
                 and all(e["sources"]["quote"][k] == proof[k] for k in ("sha256", "retrieved")), "SGX 收盘凭据冲突")
+    ids = ["2635853", "2635849", "2635852"]
+    if "sg_directory" in e:
+        from .providers.sg_reit import SG_NOTICES, SG_PAID, directory
+        rows, source, holders = directory(e["sg_directory"], checked)
+        require(source == e["sources"]["notices"] and holders == e["holder_notices"], "SGX 公告凭据冲突")
+        ids = SG_NOTICES
+        urls["notices"] = source["url"]
+        for group in SG_PAID:
+            for key in group:
+                urls["distributions" if key == SG_PAID[0][0] else key] = rows[key]["url"]
     for key, url in urls.items():
         src = e["sources"][key]
         retrieved = datetime.fromisoformat(src["retrieved"])
         require(src["url"] == url and re.fullmatch("[a-f0-9]{64}", src["sha256"])
                 and src["stale"] is False and src["refresh_failed"] is False
                 and timedelta(0) <= now - retrieved < timedelta(days=1), f"{key} 来源缺失、过期或刷新失败")
-    require(e["notice_ids"] == ["2635853", "2635849", "2635852"], "新增公告未审阅")
+    require(e["notice_ids"] == ids, "新增公告未审阅")
     q = e.get("quote") or {}
     require(positive(q.get("price")), "缺少有效报价")
     require((q["counter"], q["currency"], q["unit"], q["timezone"]) ==
@@ -109,6 +119,9 @@ def evaluate(inputs, rates=(.09, .07, .05), *, now=None):
         source = close_label(e["sgx_close"]) if "sgx_close" in e else "管理人延迟报价"
         summary += (f"，{quote['observed']} {source} {quote['price']:.3f}，"
                     "采用截至 2026-06 的连续两半年、9 月业务更新和 11 月 23 日单位数")
+        if "sg_directory" in e:
+            summary += (f"。管理人页面曾返回空正文，按 {e['checked_at'][:10]} SGX 公告目录和六份分派原文"
+                        "核对单位与分派，四月只计替代公告，影响分派及退出估值")
         if e.get("holder_notices"):
             summary += f"。另有 {len(e['holder_notices'])} 份大额持有人变动公告，不作为信托发行单位变动"
     evidence = dict(inputs=e, summary=summary, policy=POLICY, reject_if=REJECT, unit="SGD/trust_unit",
@@ -144,7 +157,7 @@ def report(payload):
         lines.append("不展示旧价格或收益率。请重新核对柜台、公告、分派、负债及报价。")
     else:
         b = inputs["book"]
-        h, a, r = b["halves"], b["group"], b["risk"]
+        h, a = b["halves"], b["group"]
         lines += ["", "## 现金流与退出依据", "",
                   "按归属期统计，2025 下半年分派 5.96 新分，2026 上半年 6.02 新分已含提前分派 3.98 和余款 2.04。",
                   "按以下顺序列示可分派收入、扣除的资本分派及视同现金支付的单位管理费（千新元）。"]
@@ -169,7 +182,7 @@ def report(payload):
             lines.append(f"| {label} | {v['rate_shock_bp']} | {v['discount']:.2%} | {v['net_exit_ratio']:.0%} | "
                          f"{v['dpu']:.6f} | {v['distribution_yield']:.3%} | {v['exit_pv']:.4f} | {v['value_sgd']:.4f} |")
     lines += ["", "## 来源与限制", "", "拒算条件包括" + "、".join(REJECT) + "。",
-              "管理人最新三条公告与 11 月 23 日清单不一致时暂停估值，须重新核对。"]
+              "最近三条非大额持有人变动公告与 11 月 23 日清单不一致时暂停估值，须重新核对。"]
     for key, src in inputs.get("sources", {}).items():
         lines.append(f"- [{key}]({src.get('url')})，抓取 {src.get('retrieved', '未知')}")
     for item in [*BOOK["halves"], BOOK["september"], BOOK["risk"], BOOK["latest"]]:

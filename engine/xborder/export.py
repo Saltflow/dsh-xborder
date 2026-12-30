@@ -13,6 +13,7 @@ from os import PathLike, linesep
 from types import SimpleNamespace
 
 from . import __version__, export_contract
+from .cache import research_snapshot
 from .providers.ah_market import QuoteUnavailable
 from .valuation import classify_price
 
@@ -624,6 +625,7 @@ def _check_identity(company, product, symbol, original, envelope):
         raise ExportError("error", "identity_error", "导出原件与选定证券的身份或报价币种不一致")
 
 
+@research_snapshot()
 def export(request: ExportRequest) -> ExportResult:
     """Resolve and calculate once, publishing only a verified complete package."""
     product = symbol = None
@@ -638,7 +640,8 @@ def export(request: ExportRequest) -> ExportResult:
             company, peers = resolve_target(request.symbol.strip(), settings)
         except ValueError as exc:
             raise ExportError("error", "identity_error", str(exc)) from exc
-        from .export_fund import ROUTES as FUNDS, project_fund
+        from .export_fund import ROUTES as FUNDS
+        from .export_fund import project_fund
 
         symbol = "508091" if company.key == "508091.SS" else company.key
         if symbol in FUNDS:

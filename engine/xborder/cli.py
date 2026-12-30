@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import __version__
 from .autoprovider import resolve_target
+from .cache import research_snapshot
 from .config import Settings, resolve_peer_keys, settings_for
 from .events import events_from_candidates, save_events
 from .fx import cny_per_unit, in_cny
@@ -279,6 +280,7 @@ def _quote_failure(args, exc, *, report=False):
     return 1
 
 
+@research_snapshot()
 def cmd_report(args: argparse.Namespace) -> int:
     from .cache import DataUnavailable
     try:
@@ -452,6 +454,7 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+@research_snapshot()
 def cmd_peers(args: argparse.Namespace) -> int:
     settings = settings_for(
         history_years=args.history_years,
@@ -493,6 +496,7 @@ def cmd_peers(args: argparse.Namespace) -> int:
     return 0
 
 
+@research_snapshot()
 def cmd_data(args: argparse.Namespace) -> int:
     settings = settings_for(
         history_years=args.history_years,
@@ -578,6 +582,7 @@ def cmd_recalculate(args):
     return 0
 
 
+@research_snapshot()
 def cmd_identity(args: argparse.Namespace) -> int:
     """Inspect US/SG identity without triggering peers, financials or valuation."""
     from .cache import Cache
@@ -599,6 +604,7 @@ def cmd_identity(args: argparse.Namespace) -> int:
     return 0 if result["status"] == "ok" else 2
 
 
+@research_snapshot()
 def cmd_reit(args) -> int:
     from .reit_workbench import load
 

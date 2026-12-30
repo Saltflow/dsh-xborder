@@ -24,8 +24,11 @@ import threading
 import time
 import uuid
 from contextlib import contextmanager
-from dataclasses import dataclass
+from contextvars import ContextVar
+from copy import deepcopy
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import wraps
 from pathlib import Path
 from typing import Any
 
@@ -114,6 +117,47 @@ def ttl_for(url: str, params: dict[str, Any] | None = None) -> int:
     if any(host in url for host in ("www1.hkexnews.hk", "www.hkexnews.hk", "www.1823.gov.hk")):
         return 24 * 60 * 60
     return 60 * 60
+
+
+# One top-level report/export owns the observations, even when identity and
+# valuation construct separate Cache objects. Never share this map across calls.
+_snapshot = ContextVar("research_snapshot", default=None)
+
+
+@contextmanager
+def research_snapshot():
+    token = _snapshot.set({})
+    try:
+        yield
+    finally:
+        _snapshot.reset(token)
+
+
+def _once(read):
+    @wraps(read)
+    def get(self, url, **kwargs):
+        observations = _snapshot.get()
+        if observations is None:
+            return read(self, url, **kwargs)
+        key = (self.root.resolve(), read.__name__, self._key(url, kwargs.get("params")))
+        if key not in observations:
+            response = read(self, url, **kwargs)
+            # Failed requests retain their normal retry and rejection behavior.
+            if response.status == 200 and not response.refresh_failed and not response.stale:
+                # Serialize JSON once: provider-specific normalization can mutate nested fields.
+                frozen = _canonical(response.payload) if read.__name__ == "get_json" else response.payload
+                observations[key] = (replace(response, payload=frozen), deepcopy(self._last_manifest[-1]))
+            return response
+        response, receipt = observations[key]
+        if self._quote_close and not usable_receipt(
+            response.retrieved_at, self._quote_close, datetime.now(timezone.utc)
+        ):
+            raise DataUnavailable("本次研究行情未通过收盘时点或有效期核对")
+        self._last_manifest.append(deepcopy(receipt))
+        payload = json.loads(response.payload) if read.__name__ == "get_json" else response.payload
+        return replace(response, payload=payload)
+
+    return get
 
 
 class Cache:
@@ -261,6 +305,7 @@ class Cache:
             request_headers.update(headers)
         return request_headers
 
+    @_once
     def get_json(
         self,
         url: str,
@@ -422,6 +467,7 @@ class Cache:
                                          refresh_failed=reason is not None)
         return self._text_receipt(response, params, reason)
 
+    @_once
     def get_text(
         self, url: str, *, params: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
@@ -484,6 +530,8 @@ class Cache:
     def candidate(self, *, require_fresh=False, quote_close=None):
         """Only accepted sources belong in a valuation's evidence manifest."""
         start, previous = len(self._last_manifest), self.allow_stale
+        observations = _snapshot.get()
+        accepted = set(observations) if observations is not None else set()
         previous_close = self._quote_close
         self._quote_close = quote_close or previous_close
         try:
@@ -496,6 +544,9 @@ class Cache:
                         raise DataUnavailable("候选资料过期或刷新失败")
         except Exception:
             del self._last_manifest[start:]
+            if observations is not None:
+                for key in observations.keys() - accepted:
+                    del observations[key]
             raise
         finally:
             self._quote_close = previous_close
@@ -509,7 +560,7 @@ class Cache:
         # Prefer the responses actually used by this run.  Enumerating every
         # historical cache file makes the report huge and can include unrelated
         # companies' data.
-        if self._last_manifest or self._quote_attempted:
+        if self._last_manifest or self._quote_attempted or _snapshot.get() is not None:
             by_url = {
                 (
                     str(item.get("url")),

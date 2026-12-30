@@ -115,8 +115,19 @@ def sg_closed(stamp, retrieved, session):
 def quote(symbol, cache):
     f = FUNDS[symbol]
     zone = ZoneInfo(f["zone"])
-    response = cache.get_json(CHART.format(symbol=symbol), params=dict(range="10y", interval="1d", events="div,splits"))
-    check(not response.stale and not response.refresh_failed, f"{symbol} 报价过期或刷新失败，拒绝缓存")
+    official = supplied(symbol) if f["exchange"] == "SGX" else None
+    try:
+        response = cache.get_json(CHART.format(symbol=symbol), params=dict(range="10y", interval="1d", events="div,splits"))
+        check(not response.stale and not response.refresh_failed, "Yahoo 日线过期或刷新失败")
+    except DataUnavailable as exc:
+        if not official or cache.offline:
+            raise
+        day = date.fromisoformat(official["row"]["date"])
+        session = sg_session({}, datetime.fromisoformat(official["cutoff"]))
+        return None, [day], dict(symbol=symbol, price=official["row"]["close"], observed=str(day), **session,
+            close_time=official["cutoff"], source=official["url"], retrieved=official["retrieved"],
+            sha256=official["sha256"], sgx_close=official, fallback="sgx_amova_sina",
+            reason="Yahoo HTTP 403" if "403" in str(exc) else "Yahoo 日线不可用或刷新失败")
     result, = response.payload["chart"]["result"]
     meta = result["meta"]
     check(meta["symbol"] == symbol and meta["instrumentType"] == "ETF" and meta["exchangeName"] == f["venue"]
@@ -128,7 +139,6 @@ def quote(symbol, cache):
     dates = [datetime.fromtimestamp(v, zone).date() for v in result["timestamp"]]
     closes = result["indicators"]["quote"][0]["close"]
     singapore = f["exchange"] == "SGX"
-    official = supplied(symbol) if singapore else None
     if official:
         target = date.fromisoformat(official["row"]["date"])
         check(target <= day == dates[-1] and stamp <= now and now.date() - target <= timedelta(days=4)
@@ -168,6 +178,9 @@ def resolve(raw, cache):
 
 
 def chart(company, cache):
+    tick = (company.identity_metadata or {}).get("quote", {})
+    if company.key == "G3B.SI" and tick.get("fallback") == "sgx_amova_sina":
+        return Chart(company.key, "SGD", tick["price"], date.fromisoformat(tick["observed"]), [])
     data, days, tick = quote(company.key, cache)
     adj = data["indicators"]["adjclose"][0]["adjclose"]
     closes = data["indicators"]["quote"][0]["close"]
@@ -220,6 +233,7 @@ def sheet_data(text, day):
 
 def vanguard(cache, day):
     from io import BytesIO
+
     from pypdf import PdfReader
     from pypdf.errors import PyPdfError
     check(not cache.offline, "离线无法核实 Vanguard 最新基金资料")
@@ -244,7 +258,7 @@ PAYMENTS = {
 }
 
 
-def amova(cache):
+def amova(cache, include_sheet=False):
     from bs4 import BeautifulSoup
     r = cache.get_text(G3B)
     text = " ".join(BeautifulSoup(r.payload, "html.parser").stripped_strings)
@@ -260,7 +274,12 @@ def amova(cache):
                         r" Source: Amova Asset Management Asia Limited as of (\d+ [A-Za-z]+ \d{4})", text)
     nav, benchmark, end = match
     check(len(nav.split()) == len(benchmark.split()) == 7, "Amova 回报列错位")
-    return dict(source=r.url, retrieved=r.retrieved_at, sha256=r.sha256, fee=.002, fee_date="2026-06-30",
+    extra = {}
+    if include_sheet:
+        from urllib.parse import urljoin
+        link, = BeautifulSoup(r.payload, "html.parser").select('a[title="Distribution Summary"][href]')
+        extra["distribution_url"] = urljoin(r.url, link["href"])
+    return dict(source=r.url, retrieved=r.retrieved_at, sha256=r.sha256, fee=.002, fee_date="2026-06-30", **extra,
                 tracking_end=datetime.strptime(end, "%d %b %Y").date().isoformat(),
                 nav_return_1y=float(nav.split()[3])/100, benchmark_return_1y=float(benchmark.split()[3])/100)
 
@@ -295,7 +314,13 @@ def sti_close(cache, meta, day, daily):
 
 def inputs(cache, company, e):
     f = FUNDS[company.key]
-    data, days, tick = quote(company.key, cache)
+    snapshot = company.identity_metadata.get("quote", {})
+    alternate = company.key == "G3B.SI" and snapshot.get("fallback") == "sgx_amova_sina"
+    if alternate:
+        tick = snapshot
+    else:
+        data, days, tick = quote(company.key, cache)
+        alternate = tick.get("fallback") == "sgx_amova_sina"
     listing = company.identity_metadata.get("listing", {})
     check(all(listing.get(k) == v for k, v in f.items()) and listing.get("ticker") == company.key
           and listing.get("unit") == "份" and listing.get("quote_currency") == f["currency"]
@@ -304,6 +329,10 @@ def inputs(cache, company, e):
           "报价、上市柜台、指数或计价单位冲突")
     e.update(quote=tick, profile_verified=True, local_fx=1, max_quote_days=4, cny_comparison=cny_per_unit()[f["currency"]],
              fx_policy="valuation_fx.yaml 2026-11-12 固定比较假设", splits=[])
+    if alternate:
+        from .sg_income import inputs as sg_inputs
+        sg_inputs(cache, e, amova(cache, include_sheet=True), STI_YIELD.copy())
+        return
     e["distributions"] = distributions(data.get("events", {}), f, days[-1])
     e["ttm"] = sum(e["distributions"].values())
     if company.key == "VOO":

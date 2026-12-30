@@ -1,8 +1,12 @@
 """C38U trust units. Reviewed filings plus on-demand SGX and manager checks."""
+import hashlib
+import json
+import os
+import re
 from copy import deepcopy
 from datetime import datetime
+from decimal import Decimal
 from math import isfinite
-import re
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
@@ -15,7 +19,8 @@ KEY = "C38U.SI"
 NAME = "CapitaLand Integrated Commercial Trust"
 ZONE = ZoneInfo("Asia/Singapore")
 ROOT = "https://investor.cict.com.sg/"
-SGX = "https://links.sgx.com/1.0.0/corporate-announcements/3PQVW1J3DJO49A76/"
+ANNOUNCEMENTS = "https://links.sgx.com/1.0.0/corporate-announcements/"
+SGX = ANNOUNCEMENTS + "3PQVW1J3DJO49A76/"
 URLS = dict(exchange=SGX, quote=ROOT+"stock_fundamentals.html",
             distributions=ROOT+"distribution_history.html", notices=ROOT+"newsroom.html")
 
@@ -68,14 +73,88 @@ def require(condition, reason):
         raise DataUnavailable(reason)
 
 
-def page(cache, inputs, key):
-    url = URLS[key]
+def page(cache, inputs, key, url=None):
+    url = url or URLS[key]
     response = cache.get_text(url)
     inputs["sources"][key] = dict(url=response.url, sha256=response.sha256, retrieved=response.retrieved_at,
                                  stale=response.stale, refresh_failed=response.refresh_failed)
     require(response.url == url and response.status == 200 and not response.stale and not response.refresh_failed,
             f"{key} 来源不符、过期或刷新失败，拒绝使用旧记录")
     return BeautifulSoup(response.payload, "html.parser")
+
+
+# SGX equivalents of the three reviewed 23 Nov releases and the two 1H26
+# payments in BOOK. April 30 replacements supersede April 20, never add both.
+SG_NOTICES = ["XZ1UKUZB94BDD2F3", "31V31EKJ8MYYU35K", "KPL9JJDILYJA3YVD"]
+SG_PAID = [
+    ("EXD4R5XO1IBM3MC2", "QLMWLZWQ0FFBH5R3", "32M02IXHAEDKC7QB"),
+    ("GREZJ8LO3HGV35NB", "3599DGVQRA2FOCIO", "JSOQS84FWJ3XT2C5"),
+]
+SUPERSEDED = {"9V2CZ1QN3UWKTPF5", "3KQIIA0H277YO0FH", "GKH8ICL1UO5FXGI3"}
+HOLDER = ("Disclosure of Interest/ Changes in Interest of Substantial Shareholder(s)/ "
+          "Unitholder(s)::Change in Interest of Substantial Unitholder: ")
+
+
+def directory(data, checked):
+    stamp = datetime.fromisoformat(data["retrieved"])
+    require(data["symbol"] == KEY and data["start"] == "2026-04-01"
+            and stamp <= checked and stamp.astimezone(ZONE).date() == checked.date(),
+            "SGX 公告窗口或柜台冲突")
+    rows = {}
+    for row in data["rows"]:
+        key = row["document_id"]
+        day = datetime.fromisoformat(row["published_at"])
+        require(row["isin"] == "SG1M51904654" and key not in rows and day <= stamp
+                and day.utcoffset() == checked.utcoffset() and day.date().isoformat() >= data["start"]
+                and re.fullmatch("[A-Z0-9]{16}", key)
+                and re.fullmatch(re.escape(ANNOUNCEMENTS + key + "/") + "[a-f0-9]{64}", row["url"]),
+                "SGX 公告身份、时间或链接冲突")
+        rows[key] = row
+    latest = [r for r in rows.values() if r["published_at"][:10] >= BOOK["latest"]["as_of"]]
+    main = [r["document_id"] for r in latest if not r["title"].startswith(HOLDER)]
+    require(main == SG_NOTICES, "SGX 公告列表变动，须重核单位、资产与分派")
+    actions = {k for k, r in rows.items() if "distribution" in r["type"].lower() or "dividend" in r["type"].lower()}
+    require(actions - SUPERSEDED == set().union(*SG_PAID), "SGX 分派变动，须重新核对")
+    url = ("https://api.sgx.com/announcements/v1.1/securitycode?value=C38U"
+           f"&periodstart=20260401_000000&periodend={stamp.astimezone(ZONE):%Y%m%d}_235959")
+    # Hash the normalized directory receipt delivered by TEK, not the paginated API bytes.
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    source = dict(url=url, sha256=digest, retrieved=data["retrieved"], stale=False, refresh_failed=False,
+                  digest_basis="TEK SGX directory receipt")
+    return rows, source, [r for r in latest if r["title"].startswith(HOLDER)]
+
+
+def sg_payments(cache, e, data):
+    rows, source, e["holder_notices"] = directory(data, datetime.fromisoformat(e["checked_at"]))
+    e["sg_directory"], e["notice_ids"], e["sources"]["notices"] = data, SG_NOTICES.copy(), source
+    e["payments"] = []
+    for i, keys in enumerate(SG_PAID):
+        total = Decimal(0)
+        for key, role in zip(keys, ("Tax Not Applicable", "Tax Exempted", "Payment Rate in Gross")):
+            name = "distributions" if key == SG_PAID[0][0] else key
+            body = page(cache, e, name, rows[key]["url"])
+            fields = {}
+            for term in body.select("dt"):
+                value = term.find_next_sibling("dd")
+                if value:
+                    fields.setdefault(term.get_text(strip=True).casefold(), set()).add(value.get_text(" ", strip=True))
+
+            def unique(label, record=fields):
+                value, = record[label]
+                return value
+
+            require(unique("security") == "CAPITALAND INTEGRATED COMM TR - SG1M51904654 - C38U"
+                    and unique("status") == ("New", "Replacement")[i]
+                    and unique("payment type") == role and unique("gross rate status") == "Actual Rate"
+                    and unique("dividend/ distribution period") == ("29/04/2026 TO 30/06/2026", "01/01/2026 TO 28/04/2026")[i]
+                    and unique("ex date") == ("19/08/2026", "27/04/2026")[i]
+                    and unique("pay date") == ("25/09/2026", "08/06/2026")[i],
+                    "SGX 分派身份、期间或税项冲突")
+            amount = unique("gross rate (per share)")
+            require(re.fullmatch(r"SGD [0-9]+\.[0-9]+", amount), "SGX 分派币种或金额冲突")
+            total += Decimal(amount[4:]) * 100
+        period = ("2026 29 Apr to 30 Jun 2026 19 Aug 2026 25 Sep 2026", "1 Jan to 28 Apr 2026 27 Apr 2026 8 Jun 2026")[i]
+        e["payments"].append(f"{period} {total.normalize():f}")
 
 
 def quote(html):
@@ -110,6 +189,9 @@ def observe(cache):
                                          **{k: receipt[k] for k in ("url", "retrieved", "sha256")})
         else:
             e["quote"] = quote(page(cache, e, "quote"))
+        if "XBORDER_SGX_DISCLOSURES" in os.environ:
+            sg_payments(cache, e, json.loads(os.environ["XBORDER_SGX_DISCLOSURES"]))
+            return e
         notice = page(cache, e, "notices")
         links, holdings = [], []
         for a in notice.select("tr a[href]"):

@@ -1,10 +1,12 @@
 """Reviewed quarterly holdings. Never combine different portfolios to fill a coverage gap."""
+import re
 from copy import deepcopy
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from bs4 import BeautifulSoup
 
+from ..ah_quotes import KLINE, exchange_calendar, tencent_rows, tencent_symbol
 from ..cache import DataUnavailable
 from ..models import Company, CompanyHistory
 from .eastmoney import A_MAIN, EM_BASE, EM_REFERER, HK_MAIN
@@ -174,7 +176,78 @@ def statement_table(code):
     return HK_MAIN if len(code) == 5 else A_MAIN
 
 
-def component(cache, row):
+SUSPEND = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+WINDOW = "2025-10-01"
+
+
+def tencent_request(code):
+    return dict(param=f"{tencent_symbol(code)},day,2025-01-01,{AS_OF},640")
+
+
+def suspend_request(day):
+    return dict(reportName="RPT_CUSTOM_SUSPEND_DATA_INTERFACE", columns="ALL",
+                filter=f"""(MARKET="全部")(DATETIME='{day}')""",
+                pageNumber=1, pageSize=500, source="WEB", client="WEB")
+
+
+def mainland_days():
+    return {d.date().isoformat() for d in exchange_calendar("XSHG", int(AS_OF[:4]))[0].sessions_in_range(WINDOW, AS_OF)}
+
+
+def check_halt(row, days):
+    missing = sorted(mainland_days() - set(days))
+    halt = row["suspension"]
+    require(missing and not set(days) - mainland_days() and missing == halt["days"]
+            and halt["params"] == suspend_request(missing[0])
+            and halt["security"] == issuer(row["code"])[0]
+            and halt["start"] == missing[0]+" 09:30:00"
+            and halt["end"] == missing[-1]+" 15:00:00"
+            and not any(missing[0] <= d <= missing[-1] for d in days),
+            "缺失日与全天停牌不一致")
+
+
+def tencent_events(cache, row, payload):
+    code = row["code"]
+    _, symbol, exchange = issuer(code)
+    hk = exchange == "HKG"
+    bars = tencent_rows(payload, tencent_symbol(code), "day")
+    closes, splits, dividends = {}, [], []
+    for stamp, _, close, *rest in bars:
+        require("2025-01-01" <= stamp <= AS_OF and stamp not in closes and float(close) > 0,
+                "腾讯交易日或不复权收盘异常")
+        closes[stamp] = float(close)
+        for action in (v for v in rest if isinstance(v, dict)):
+            text = action.get("FHcontent", "")
+            if not text:
+                continue
+            require(action["cqr"] == stamp, "除权日与日线冲突")
+            if hk:
+                # Some notices state both the declared RMB amount and HKD equivalent.
+                match = re.fullmatch(r"(?:中期|末期|特别)股?息(?:[0-9.]+人民币;相当于)?([0-9.]+)港元(?:;相当于[0-9.]+人民币)?;?", text)
+                require(match, "港股分派或拆送股口径未知")
+                amount = float(match[1])
+            else:
+                match = re.fullmatch(r"10派([0-9.]+)元(?:转([0-9.]+)股)?", text)
+                require(match, "境内分派或拆送股口径未知")
+                amount = float(match[1])/10
+                if match[2]:
+                    splits.append([stamp, (10 + float(match[2]))/10])
+            if stamp >= WINDOW:
+                dividends.append([stamp, amount])
+    days = sorted(d for d in closes if d >= WINDOW)
+    if not hk and set(days) != mainland_days():
+        first = min(mainland_days() - set(days))
+        records = source(cache, row, "suspension", SUSPEND, suspend_request(first), EM_REFERER)
+        halt, = [item for item in records["result"]["data"] if item["SECURITY_CODE"] == code]
+        row["suspension"].update(security=halt["SECUCODE"], start=halt["SUSPEND_START_TIME"],
+                                 end=halt["SUSPEND_END_TIME"], days=sorted(mainland_days() - set(days)))
+        check_halt(row, days)
+    row.update(symbol=symbol, exchange=exchange, currency="HKD" if hk else "CNY",
+               close=closes[AS_OF], date=AS_OF, sessions=len(days), session_dates=days,
+               splits=[d for d, _ in splits], split_events=splits, dividends=dividends)
+
+
+def component(cache, row, *, domestic=False):
     code = row["code"]
     security, symbol, exchange = issuer(code)
     hk = exchange == "HKG"
@@ -194,6 +267,13 @@ def component(cache, row):
         row["periods"].append(dict(security=a["SECUCODE"], name=a["SECURITY_NAME_ABBR"], end=period,
                               published=a["NOTICE_DATE"][:10], currency=a["CURRENCY_ABBR" if hk else "CURRENCY"],
                               type=a["REPORT_TYPE"], diluted_eps=a["DILUTED_EPS" if hk else "EPSXS"]))
+    if domestic:
+        try:
+            payload = source(cache, row, "market", KLINE, tencent_request(code), "https://gu.qq.com/")
+        except DataUnavailable as exc:
+            row["fallback"] = dict(original=KLINE, reason=str(exc)[:160], replacement=CHART+symbol)
+        else:
+            return tencent_events(cache, row, payload)
     chart = source(cache, row, "market", CHART+symbol, dict(range="2y", interval="1d", events="div,splits"),
                    "https://finance.yahoo.com/")["chart"]["result"][0]
     market_events(row, chart)
@@ -242,7 +322,7 @@ def observe(cache, key):
         row = dict(code=code)
         e["components"].append(row)
         try:
-            component(cache, row)
+            component(cache, row, domestic=key in ("520550.SS", "588510.SS"))
         except (DataUnavailable, KeyError, ValueError, TypeError, IndexError, ArithmeticError) as exc:
             e["errors"].append(f"{code} 成分资料缺失或来源失败，{exc}")
     return e

@@ -1,18 +1,35 @@
 """Dated earnings-power sensitivity for equity ETFs without seven usable index years."""
+import re
 from copy import deepcopy
 from dataclasses import replace
 from datetime import date, datetime
 from math import isclose
-import re
 
 from .cache import DataUnavailable
 from .fund_coverage import coverage, coverage_text, number, positive
 from .models import Assumptions, ReportBundle
-from .providers.etf_holdings import (
-    AS_OF, CHART, COUNTS, EM_BASE, FUND_F10_URL, NOTICES, PUBLISHED, REVIEW, ZONE,
-    issuer, observe, periods, register, require, statement_table,
-)
 from .providers.etf_actions import ACTIONS, restate
+from .providers.etf_holdings import (
+    AS_OF,
+    CHART,
+    COUNTS,
+    EM_BASE,
+    FUND_F10_URL,
+    KLINE,
+    NOTICES,
+    PUBLISHED,
+    REVIEW,
+    SUSPEND,
+    ZONE,
+    check_halt,
+    issuer,
+    observe,
+    periods,
+    register,
+    require,
+    statement_table,
+    tencent_request,
+)
 
 ROUTE = "etf_holdings"
 REFERENCE = "partial_holdings"
@@ -38,18 +55,30 @@ def inspect_row(key, b, i, row, *, reference=False):
     code, name, shares, value, weight = b["positions"][i]
     sec, yahoo, exchange = issuer(code)
     check_source(row["financial"], EM_BASE)
-    check_source(row["market"], CHART+yahoo)
+    qq = row["market"]["url"] == KLINE
+    check_source(row["market"], KLINE if qq else CHART+yahoo)
+    expected = tencent_request(code) if qq else dict(range="2y", interval="1d", events="div,splits")
+    halted = 0
+    if qq:
+        days = row["session_dates"]
+        require(days == sorted(set(days)) and days[-1] == AS_OF and len(days) == row["sessions"],
+                "腾讯交易日缺失或重复")
+    if "suspension" in row:
+        require(qq and exchange != "HKG", "停牌来源不适用")
+        check_source(row["suspension"], SUSPEND)
+        check_halt(row, days)
+        halted = len(row["suspension"]["days"])
     params = row["financial"]["params"]
     hk = exchange == "HKG"
     require(params["reportName"] == statement_table(code)
             and params["filter"] == (f'(SECURITY_CODE="{code}")' if hk else f'(SECUCODE="{sec}")')
-            and row["market"]["params"] == dict(range="2y", interval="1d", events="div,splits"),
+            and row["market"]["params"] == expected,
             "报表或行情请求口径冲突")
     require(row["code"] == code and row["symbol"] == yahoo and row["exchange"] == exchange
             and row["currency"] == b["currency"] and row["date"] == AS_OF, "行情代码、币种或时点冲突")
     fx = b["fx"]["cny_per_100"]/100 if b["currency"] == "HKD" else 1
     require(positive(row["close"]) and abs(row["close"]*fx*shares - value) <= .00501, "收盘价、汇率与公允价值冲突")
-    require(row["sessions"] == (245 if exchange == "HKG" else 241)
+    require(row["sessions"] + halted == (245 if exchange == "HKG" else 241)
             and len(row["dividends"]) == COUNTS[key][i]
             and all("2025-10-01" <= day <= AS_OF and positive(amount) for day, amount in row["dividends"]),
             "除息事件或交易日样本不完整")
@@ -157,16 +186,33 @@ def evaluate(t, e, rates, result, *, reference=False):
     return []
 
 
+def market_note(e):
+    notes = []
+    for row in e.get("components", []):
+        halt = row.get("suspension")
+        if halt:
+            notes.append(f"{row['code']} 东方财富核实 {halt['start'][:10]} 至 {halt['end'][:10]} 全天停牌，"
+                         f"{len(halt['days'])} 日不填价")
+        if row.get("fallback"):
+            notes.append(f"{row['code']} 腾讯取数失败，改查 Yahoo 核对收盘和除权")
+    if any((r.get("market") or {}).get("url") == KLINE for r in e.get("components", [])):
+        notes.insert(0, f"腾讯不复权日线及除权记录核对 {AS_OF} 持仓")
+    return "。".join(notes) + (f"（核验 {e.get('checked')}）" if notes else "")
+
+
 def reference_fields(e, result):
     book = e.get("book") or {}
     keys = ("reports", "fees")
     sources = {k: e[k] for k in keys if k in e}
     sources["portfolio"] = {k: book.get(k) for k in ("url", "published", "retrieved", "sha256", "pages")}
     sources.update({k: book[k] for k in ("fx", "usd_fx") if book.get(k)})
-    sources["components"] = {r["code"]: {k: r.get(k) for k in ("financial", "market")}
+    sources["components"] = {r["code"]: {k: r.get(k) for k in ("financial", "market", "suspension", "fallback") if k in r}
                              for r in e.get("components") or [] if isinstance(r, dict) and r.get("code")}
     sources["transfers"] = {x["code"]: x["transfer"] for x in result.get("verified", []) if "transfer" in x}
     limits = LIMITS + [x["exclusion"] for x in result.get("excluded", [])]
+    details = market_note(e)
+    if details:
+        limits.insert(1, details)
     return dict(reference=True, reference_basis=REFERENCE, as_of=AS_OF, coverage=result.get("coverage"),
                 verified_weight=result.get("verified_weight"), residual_treatment=RESIDUAL,
                 limitations=limits, sources=sources,
@@ -324,6 +370,10 @@ def report(bundle):
     note = hist.get("gap") or f"最早可用 PE 为 {hist['first_pe']}，历史仅用于核实缺口"
     lines += ["", f"[基金三季报]({book['url']})，核验 {REVIEW}。指数 {hist['code']} {note}。"]
     if records:
-        lines.append(f"成分来自[东方财富财务]({EM_BASE})及 [Yahoo 行情与除息]({CHART})，"
+        markets = {r["market"]["url"] for r in records.values() if r.get("market")}
+        links = ([f"[腾讯行情与除权]({KLINE})"] if KLINE in markets else [])
+        if any(url.startswith(CHART) for url in markets):
+            links.append(f"[Yahoo 行情与除息]({CHART})")
+        lines.append(f"成分来自[东方财富财务]({EM_BASE})及 {'、'.join(links)}，"
                      f"核验 {info.get('checked', '日期未知')}，逐项请求、抓取时间和摘要见 JSON。")
     return "\n".join(lines)
