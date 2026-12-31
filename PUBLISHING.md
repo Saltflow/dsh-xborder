@@ -1,6 +1,8 @@
 # XBorder 源码分发与本地安装
 
 本仓库根目录是独立 XBorder bundle。包名 `dsh-xborder`，保持 `private: true`，不发布 npm。
+
+同仓的 [日 K 看板](kline-board/README.md) 使用独立包 `@local/kline-board`。下文安装命令仅安装 XBorder。看板需单独添加 `kline-board/` 的绝对路径，或在该目录执行 `npm pack`。根目录的 `npm run pack:check` 同时预览两份归档。
 源码位置为 [Saltflow/dsh-xborder](https://github.com/Saltflow/dsh-xborder)。发布前单独复核第三方数据与样本的分发范围。
 
 ## 1. 定位包

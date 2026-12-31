@@ -14,4 +14,4 @@ function run(command, args) {
 }
 mkdirSync(resolve(directory, '.tmp'), { recursive: true })
 run(python, ['-X', 'utf8', '-m', 'pytest', '--basetemp=.tmp/pytest', '-o', 'addopts=', '-q'])
-run(process.execPath, ['--test', 'tests/workbench.test.mjs'])
+run(process.execPath, ['--test', 'tests/workbench.test.mjs', 'tests/kline-board.test.mjs'])

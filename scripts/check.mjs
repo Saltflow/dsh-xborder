@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const packages = ['.']
+const packages = ['.', 'kline-board']
 const names = new Set()
 for (const folder of packages) {
   const directory = resolve(root, folder)

@@ -1,0 +1,23 @@
+# 日K蜡烛图看板
+#
+# 监控标的取 config/config.yaml 的 stocks 列表；每只标的一张日K蜡烛图。
+# 数据默认读项目数据接口落盘的 cache/data/<code>.csv，刷新按钮调用
+# 项目自己的 DataSource（sync_kline.py）重新抓取并回写缓存。
+#
+# config 可调项（全部可选）：
+#   projectRoot    项目根目录（含 config/config.yaml）；缺省按本包位置向上查找
+#   configPath     直接指定配置文件路径，优先于 projectRoot
+#   symbols        临时覆盖监控标的；缺省读 config.yaml 的 stocks
+#   maxDays        每个标的回传给前端的最大K线根数（默认 250）
+#   refreshEnabled 是否允许面板触发抓取（默认 true）
+#   pythonCommand  抓取用的 Python 命令（默认 python）
+#   fetchDays      抓取时请求的日历天数（默认 400）
+#   timeoutMs      单次抓取超时毫秒数（默认 900000，即 15 分钟）
+- insert:
+    - id: kline-board
+      name: '@local/kline-board'
+      config:
+        # 按实际安装位置设置数据项目根目录（含 config/config.yaml）；省略时向上查找。
+        # projectRoot: "<data-project-root>"
+        maxDays: 250
+        refreshEnabled: true

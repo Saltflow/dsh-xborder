@@ -42,7 +42,7 @@
     "pack:dry": "npm pack --dry-run",
     "check": "node scripts/check.mjs",
     "test": "npm run check && node scripts/test-xborder.mjs",
-    "pack:check": "npm pack --dry-run --json"
+    "pack:check": "npm pack --dry-run --json . ./kline-board"
   },
   "dsh": {
     "bundle": {

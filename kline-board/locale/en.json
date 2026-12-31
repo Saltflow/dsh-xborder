@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Daily K-Line Board",
+    "description": "One daily candlestick chart per monitored symbol from config/config.yaml, drawn from the project's local K-line cache with a one-click refetch."
+  }
+}

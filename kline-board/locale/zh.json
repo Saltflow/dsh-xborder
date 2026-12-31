@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "日K蜡烛图看板",
+    "description": "按 config/config.yaml 的监控标的逐只渲染日K蜡烛图，数据来自项目数据接口落盘的本地K线缓存，可一键重新抓取。"
+  }
+}
